@@ -1,0 +1,85 @@
+// Save slots for the Lumen Recast launcher.
+// A slot is one game profile folder. The game reads it from TOTK_PROFILE_DIR and keeps account.uid and save/ there.
+// Layout under the launcher's saves root:
+//   <root>/slots.txt            list of slots (tab-separated, see slots.cpp)
+//   <root>/slots/<id>/          folders of slots the launcher created
+//   <root>/backup/<stamp>-*/    copies made before migration and before risky changes
+//   <root>/_deleted/<stamp>-<id>/  slots moved here instead of being deleted
+// A slot adopted from an existing folder keeps its folder where it is. Removing it only drops it from the list.
+#pragma once
+
+#include <filesystem>
+#include <functional>
+#include <string>
+#include <vector>
+
+struct Slot {
+    std::string id;      // "slot-1", "slot-2", ... never shown to the player
+    std::string name;    // shown to the player, may be changed
+    std::filesystem::path folder;
+    bool adopted = false;  // true when the folder is outside <root>/slots (the player's existing save)
+};
+
+class SlotStore {
+public:
+    // is_running(id) must return true while the game runs with that slot (the launcher knows its child process).
+    using IsRunning = std::function<bool(const std::string &id)>;
+
+    SlotStore(std::filesystem::path root, IsRunning is_running);
+
+    bool load();   // reads <root>/slots.txt; a missing file is an empty list, not an error
+    bool save();   // writes <root>/slots.txt via a temp file and rename
+
+    const std::vector<Slot> &slots() const { return slots_; }
+    const Slot *find(const std::string &id) const;
+
+    // Register an existing profile folder as the first slot. Nothing in the folder is moved or changed.
+    // Copies the folder to <root>/backup/<stamp>-migrate first. Fails if the list already has slots.
+    bool adopt_existing(const std::filesystem::path &profile_dir, const std::string &name, const std::string &stamp);
+
+    // New empty slot in <root>/slots/<id>. Its first game start creates a new account.uid and a new save.
+    bool create(const std::string &name);
+
+    // Changes the display name only. The folder is not renamed.
+    bool rename(const std::string &id, const std::string &name);
+
+    // Moves the slot folder to <root>/_deleted/<stamp>-<id> and drops it from the list.
+    // Needs typed_name equal to the slot name. An adopted slot is only dropped from the list, its folder stays.
+    bool remove(const std::string &id, const std::string &typed_name, const std::string &stamp);
+
+    // Copies the whole folder (including account.uid) to a new slot with the given name.
+    bool duplicate(const std::string &id, const std::string &name);
+
+    // Save export and import (v1 "Экспорт" / "Импорт"). Both need the game closed, and both refuse while a finished
+    // commit waits in <profile>/save-tx/ready-N (the game would apply it on the next start and overwrite the import).
+    // Export copies <profile>/save/<UID>/ to dest_parent/<stamp>-<id>-export (copy, the slot is not changed).
+    bool export_save(const std::string &id, const std::filesystem::path &dest_parent, const std::string &stamp);
+    // Import replaces <profile>/save/<UID>/ with the contents of src (a folder in the same layout as save/<UID>).
+    // <UID> is the one in the target slot's account.uid, so the save matches this slot. A missing account.uid is
+    // created first. The current save is copied to <root>/backup/<stamp>-import/<id>/ before anything changes.
+    bool import_save(const std::string &id, const std::filesystem::path &src, const std::string &stamp);
+
+    // Folder to open in the file manager ("Открыть папку сохранения").
+    std::string open_folder(const std::string &id) const { return profile_dir(id); }
+
+    // Value for TOTK_PROFILE_DIR when this slot starts.
+    std::string profile_dir(const std::string &id) const;
+
+    const std::string &last_error() const { return error_; }
+
+private:
+    bool guard(const std::string &id, const char *what);   // false when the slot is running or unknown
+    bool pending_commit(const std::filesystem::path &profile) const;
+    std::string new_id() const;
+    std::filesystem::path root_;
+    IsRunning is_running_;
+    std::vector<Slot> slots_;
+    std::string error_;
+};
+
+// Save folder name under <profile>/save/: the account uid as %016llx%016llx of hi then lo (fs_host.c).
+// account.uid is 16 bytes: lo then hi, little-endian. Returns "" when the file is missing or malformed.
+std::string save_dir_name(const std::filesystem::path &profile);
+
+// A name is usable when it is not empty, has no tab or line break, and is at most 40 characters.
+bool valid_slot_name(const std::string &name);

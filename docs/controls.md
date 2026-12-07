@@ -1,0 +1,162 @@
+# Controls
+
+Input comes from the first SDL3 gamepad, the keyboard and the mouse, merged into one Switch controller (`runtime/input_win.c`). Buttons are ORed; each stick takes the source with the larger deflection. Keys and mouse buttons count only while the game window is in the foreground. `TOTK_INPUT=none` disables both (automated runs). The `TOTK_*` names are the base project's environment variables and still work; `LUMEN_*` is the same name with the new prefix (`LUMEN_INPUT`, `LUMEN_PAD_LAYOUT`, ...). The same settings can be set in `lumen.ini` next to `lumen.exe` (`input = none`, `motion = 0`, `rumble = 0`); the environment overrides the file. `TOTK_RUMBLE_STRENGTH` is the rumble strength in percent (0 to 300, default 130; 0 is the same as `rumble = 0`). `TOTK_RUMBLE_CURVE` is the exponent applied to the amplitude before the strength (0.2 to 1.5, default 0.6; lower makes weak pulses stronger, 1 is linear). `TOTK_RUMBLE_TRIGGERS=1` also drives the impulse triggers of an Xbox pad.
+
+Which of these are checked against Pokémon Legends: Z-A: the mapping tables, the pad layouts, remapping and the window keys are the port's own code (`runtime/input_map.c`, `runtime/input_win.c`) and do not depend on the game. What each Switch button does inside Z-A is not described here (not verified). Features that hook the camera or menus of the base project's first game are not available for Z-A; each section below says so.
+
+`TOTK_PAD_LAYOUT` (`pad_layout`, the *Button layout* row on the Controls tab, live) picks which face button is Switch A:
+
+- `nintendo`: by position, as on a Switch (the table below).
+- `xbox`: south A, east B, west X, north Y, as an Xbox pad labels them; on a PlayStation pad cross is A, circle B, square X, triangle Y.
+- `auto` (default): `nintendo` for a pad whose east button SDL reports labelled A (Switch Pro Controller, Nintendo-layout pads), `xbox` for the others.
+
+The log names the layout in effect (`input: gamepad layout ...`); the menu shows it under *Automatic*. Which controller's buttons the game's prompts show is `TOTK_PROMPTS` (see Xbox button prompts below). An old `pad_layout = xbox_prompts` line is read as `pad_layout = nintendo` with `prompts = xbox`, and the menu writes it that way.
+
+| Switch | Gamepad (by position, Nintendo layout) | Keyboard and mouse |
+|---|---|---|
+| Left stick | left stick | W A S D |
+| Right stick | right stick | mouse; arrow keys as a second source |
+| Y | west | left mouse button, T |
+| ZL | left trigger (over 50%) | right mouse button, Z |
+| ZR | right trigger (over 50%) | F, X |
+| X | north | Space |
+| B | south | Left Shift |
+| A | east | E |
+| L | left shoulder | Q |
+| R | right shoulder | R |
+| Left stick click | left stick click | Left Ctrl |
+| Right stick click | right stick click | C |
+| D-pad left, up, right, down | D-pad | 1 2 3 4 |
+| Plus | Start | Tab |
+| Minus | Back | M |
+
+The table is the default of `input_map` in `runtime/input_map.c`. What each Switch button does in Pokémon Legends: Z-A is the game's own mapping and is not listed here (not verified). The key defaults were chosen for the base project's first game, so they may not suit Z-A; remap them (Remapping, below).
+
+Esc is not bound to a Switch button; it opens the settings menu and releases the mouse cursor (see Mouse camera). Z and X duplicate ZL and ZR so menu pages turn with two neighbouring keys; the menu tabs (L, R) are Q and R. T duplicates Y. The mouse wheel is unbound. The bindings are the tables of `input_map` in `runtime/input_map.c`: the keys (platform-neutral key ids) and one gamepad table per layout (gamepad inputs by position); `runtime/input_win.c` translates Win32 virtual keys and SDL buttons. A further key, G, is bound to `SHAKE` (see Remapping): it swings the right stick left and right, which the base project's first game used for one of its abilities; nothing in Z-A is known to use it.
+
+## Xbox button prompts
+
+`TOTK_PROMPTS` (`prompts`, the *Button prompts* row on the Controls tab, read at start) picks the controller whose buttons the game's prompts show: `nintendo` (default) keeps the game's own, `xbox` shows an Xbox controller's, `pc` the keyboard and mouse (PC button prompts, below), `ps` a PlayStation pad's (PlayStation button prompts, below).
+
+How the prompts are replaced differs by game:
+
+- **The base project's first game** drew Xbox prompts by rewriting its font, layout and message files into a RomFS overlay (`tools/make_romfs_patches.py --prompts xbox` and `--prompts xbox-label`, `tools/button_icons.py`, loaded from `romfs-patches-xbox` and `romfs-patches-xbox-label` next to `romfs-index.bin`, `runtime/romfs.c` `overlay_init`). That tooling edits that game's own files.
+- **Pokémon Legends: Z-A** keeps its UI in `arc/data.trpfs`, which a RomFS overlay cannot patch in parts, so its prompts are replaced at run time instead (see PC button prompts). No Xbox table exists for Z-A: `ui_icons_style_for` in `runtime/ui_icons.c` knows only `pc`, `ps` and `ps-label`. With `prompts = xbox` the game keeps its own prompts; the menu may also note that prompt files are missing, because the Z-A install has no `romfs-patches-xbox` folder (not verified in a run).
+
+For the A, B, X and Y letters the rule is the same in every style: a prompt names the button that the pad layout presses. `pad_layout = nintendo` plays an Xbox pad by position: the right button, labelled B, does Switch A, and the bottom one, labelled A, does Switch B, so the prompts swap A with B and X with Y. `xbox` and `auto` put Switch A on the button labelled A, and the letters stay.
+
+| Switch | `nintendo` layout | `xbox` or `auto` layout |
+|---|---|---|
+| A, B, X, Y | B, A, Y, X | A, B, X, Y |
+| L, R | LB, RB | LB, RB |
+| ZL, ZR | LT, RT | LT, RT |
+| Plus, Minus | Menu, View | Menu, View |
+| D-pad | cross | cross |
+
+The prompts are part of the game's textures, so they follow the layout and not the bindings. A button remapped with a `bind_` line or on the Controls tab keeps the prompt the game draws for it, which then names the wrong button. Use replaced prompts with the default bindings. The game reads its prompts at start, so they change at the next start, also after `pad_layout` changes between `nintendo` and the others (the menu says *prompts change after restart*); the buttons change at once. Under that note the menu offers *Restart now*: after a confirmation it writes `lumen.ini`, closes the game as *Quit game* does and starts the game again with the same command line, which waits until the old process is gone before it opens the log and the saves (`runtime/gfx_present.c`, `gfx_window_closed`; `plat_restart` and `plat_restart_wait` in `runtime/platform/win32.c` and `linux.c`). Progress since the last save is lost, as with *Quit game*; while the game writes a save, the confirmation waits.
+
+The game's own prompts stay, with a note under *Button prompts*, when the files of the chosen style are missing or fail their check, when a `romfs_mods` folder replaces one of their files, or at a game resolution of another shape than 16:9 (*off at a game resolution not 16:9*; that last rule belongs to the RomFS-overlay styles and is not verified for Z-A's icon tables).
+
+## PC button prompts
+
+`prompts = pc` (*PC* on the *Button prompts* row) shows the key or mouse button the default keyboard bindings press each Switch button with, whatever the pad layout. For Z-A the prompts are small button textures (`icon_key_*` images of the game's UI layout archives). `runtime/ui_icons.c` matches each texture the game uploads by an FNV-1a 64 hash of its storage and substitutes a replacement of the same layout and size from a table file, `ui-icons-pc.bin`, next to `romfs-index.bin` (`TOTK_UI_ICONS` names another file; `TOTK_ICON_LOG=1` logs every small BC4/BC5 texture the loader sees). The table is made by `tools/make_za_icons.py`: `survey` reads the game's UI archives from your own RomFS (it needs the Oodle decompressor, ooz) and `make <survey.json> pc <out.bin>` draws the images; nothing of the game is in the script. Nothing in this repository's setup (`installer/prepare_za.py`) runs it, so the table has to be made by hand (not verified in a run).
+
+| Switch | Prompt |
+|---|---|
+| A, B, X, Y | E, Shift, Space, left click |
+| L, R, ZL, ZR | Q, R, right click, F |
+| Plus, Minus | Tab, M |
+| D-pad | 1 (left), 2 (up), 3 (right), 4 (down) |
+| Left stick, its press | W A S D, Ctrl |
+| Right stick, its press | the mouse, C |
+
+These are the `KEYS` of `tools/make_za_icons.py`, the same keys as the default bindings above. Like every replaced prompt they follow the defaults and not your `bind_` lines.
+
+## PlayStation button prompts
+
+`prompts = ps` uses `ui-icons-ps.bin` (a PlayStation pad by position: the Switch A, the east button, is Circle) with `pad_layout = nintendo`, and `ui-icons-ps-label.bin` (by label: A is Cross) with `xbox` or `auto` (`ui_icons_style_for`). L, R, ZL, ZR, Plus and Minus become L1, R1, L2, R2, Options and Create; the sticks' presses L3 and R3. They are made by `make_za_icons.py make <survey.json> ps <out.bin>` or `ps-label`, with the same notes as the PC table.
+
+## Window keys
+
+| Key | Gamepad | Action |
+|---|---|---|
+| F1 or Esc | Minus and Plus together | open or close the settings menu; the game gets no input while it is open |
+| F10 | L3 + R3 (both stick clicks) | performance overlay: off, frame rate, full panel |
+| F11 | | borderless fullscreen on or off, saved to `lumen.ini` |
+
+The Minus+Plus combo never reaches the game. In the menu the arrow keys, the D-pad or the left stick move, Enter or A selects, Q and E or L and R switch tabs, Esc or B goes back (Switch button names, as in the table above).
+
+## Remapping
+
+The *Controls* tab of the settings menu lists, under the button layout, every Switch button, the eight stick directions the keys drive (movement and camera) and the shake key, each with two key cells and a controller cell. Select a cell, press A or Enter, then press the new key, mouse button or controller button; Esc or five seconds without a press cancel, and a controller button cancels a key cell. Delete, Backspace or X clears the selected cell. A key another action has moves to the new one (the description names the action it left); a controller button swaps with the one it replaces. A remapped controller button is physical: from then on the face buttons (A B X Y) stay where they are in both layouts, until the buttons are put back as the layout in use has them or *Reset all buttons* is chosen. F1, F8, F10, F11 and Esc cannot be bound (the menu, the flight recorder and the window keep them). Punctuation keys are named by their place on a US keyboard; the menu shows the character the keyboard layout in use puts there.
+
+The tab writes `lumen.ini` lines, one per Switch button or stick direction: `bind_<button> = <entry>, <entry>, ...`. The button is `A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LCLICK RCLICK`, or a stick direction `LSTICK_LEFT LSTICK_UP LSTICK_RIGHT LSTICK_DOWN` (movement, W A S D by default) and `RSTICK_...` (camera, the arrow keys), or `SHAKE` (keys only, G by default). An entry is `pad:<name>` or `key:<name>`:
+
+- pad names: `south east west north l r zl zr start back lstick rstick dpad_left dpad_up dpad_right dpad_down lpaddle1 rpaddle1 lpaddle2 rpaddle2` (`zl`, `zr` are the triggers; the paddles are the back buttons of an Xbox Elite, DualSense Edge or Steam Controller, upper pair 1, lower pair 2, and no Switch button has them by default)
+- key names: `a` to `z`, `0` to `9`, `f2` to `f7`, `f9`, `f12`, `num0` to `num9`, `space tab enter backspace lshift rshift lctrl rctrl lalt capslock insert delete home end pageup pagedown up down left right`, `num_add num_sub num_mul num_div num_decimal`, `minus equals lbracket rbracket semicolon apostrophe comma period slash backslash grave`, `mouse_l mouse_r mouse_m mouse_x1 mouse_x2`
+- `key:default` and `pad:default` keep that part's defaults (`pad:default` is each layout's own button).
+- `none` leaves the button unbound.
+
+A line replaces every default of that button, pad and keyboard, so list the keys you still want or use `key:default`. Pad names are physical positions, so a line means the same in both layouts and replaces the layout's own button for that Switch button. Stick directions take keys only: the controller's sticks and the mouse camera always work. Buttons without a line keep the table above, less any key a line binds: with `bind_X = key:t`, T presses X only, not also Y. Names are case-insensitive. An invalid entry logs one `input: bind ...` line and is skipped; a line without a valid entry changes nothing. The `TOTK_BIND_<button>` environment variables work like any other setting. A changed line applies at once (`runtime/input_win.c` builds the tables again at its next poll).
+
+A pad that reports its face buttons swapped (A/B and X/Y, as some GuliKit models do) is fixed with:
+
+```
+bind_A = pad:south, key:E
+bind_B = pad:east, key:lshift
+bind_X = pad:west, key:space
+bind_Y = pad:north, key:mouse_l
+```
+
+## Mouse camera
+
+`mouse_mode = direct` (the default setting) turns the camera by the raw mouse motion through hooks in the game's camera code (`runtime/mouse_direct.c`). Those hooks are code patch sets that exist only for the base project's first game (`recomp/patches-v143.txt`, `recomp/patches-v121.txt`); `recomp/patches-v202.txt`, the table Z-A is lifted with, has no `mouse_direct` set, so in a Z-A build `direct` has nothing to hook (`direct_mode()` needs that set to be switched on) and the camera takes the stick emulation below. The other direct-mode settings (`mouse_deg`, `mouse_aim_scale`, the per-camera behaviour, the mouse shake) belong to the same hooks and do nothing for Z-A; they are listed in `lumen.ini.example` and [settings.md](settings.md) for the base project's game. Not verified in a run on Z-A.
+
+In stick-emulation mode, mouse motion (raw input) becomes right-stick deflection. Each presented frame takes the counts moved since the last frame, divides by the frame time and sets the deflection to `counts per second * TOTK_MOUSE_SENS / 3000` of full, held for that frame, so the turn rate does not depend on the frame rate. This is not mouselook: the game's stick curve and dead zone still apply, so very slow movements do nothing and a fast flick saturates. The mouse deflection competes with the gamepad and arrow keys by the larger-deflection rule. The Controls tab switches between *Direct* and *Stick emulation* (`mouse_mode = stick`).
+
+`TOTK_MOUSE_SENS` (0 to 10, default 1; higher turns faster, 0 turns the mouse camera and the cursor capture off). While the window is the foreground window the cursor is hidden and confined to the client area. It is released on focus loss, minimise, while F11 changes the window, during a size or move loop and while a text entry is open. Esc releases it by hand: the cursor shows, the mouse camera and mouse buttons stop, and the window can be moved, minimised or closed. A mouse click inside the client area captures it again; that click does not reach the game. Activating the window by a click on its title bar or border does not capture, so it can be dragged or closed right away; Alt+Tab or a click in the client area captures as before. `TOTK_INPUT=none` disables the capture too.
+
+`TOTK_STICK_SENS` (`stick_sens`, 0.1 to 3) multiplies the camera speeds in the camera parameter pack of the base project's first game (`runtime/camera_speed.c`, `runtime/romfs.c` `camera_overlay`, member `Pack/Actor/PlayerCamera.pack.zs`). Z-A has no such file known to this port, so the setting is not verified to do anything there.
+
+`TOTK_STICK_DEADZONE` (0 to 50, default 8) is the gamepad stick dead zone in percent of full deflection, the same for both sticks. It is round: a stick inside the circle reads centred, and the rest of its travel is scaled to start at 0 at the edge, so full deflection still reaches full. Raise it for a stick that drifts. The game's own dead zone applies after it. `TOTK_LSTICK_DEADZONE` and `TOTK_RSTICK_DEADZONE` (the *Left/Right stick dead zone* rows under *Analog sticks* on the Controls tab) set one stick each and fall back to `TOTK_STICK_DEADZONE` while unset, so a worn stick can get a larger zone than the other. With a gamepad connected each row shows its stick's deflection now, before the dead zone (*stick now*): let go of the stick and set the row a few percent above the value it rests at.
+
+The stick direction bits (`StickLLeft` to `StickRDown`) are derived from the sticks at 50% deflection. A gamepad plugged in later is picked up within one second; with none connected the log says `input: no gamepad`.
+
+`walk_key` and `walk_scale` (`lumen.ini.example`) shrink the keyboard-driven stick values while a key is held, so the keyboard can walk instead of run; the Controls tab sets both.
+
+## Mouse in the game's menus
+
+The mouse pointer in the game's own menus (`runtime/menu_cursor.c`, `menu_cursor = 1`, `TOTK_MENU_CURSOR_LOG=1` logs what it reads) reads the menu screen objects of the base project's first game at fixed addresses of that game's 1.4.3 build and runs only there (`RT_V143` requires that game). In Z-A it is off whatever the setting says: the menus are driven by the keys and the pad. The *Mouse in the game's menus* row of the Controls tab and `menu_cursor` have no effect on Z-A (read from the code, not tested in a run).
+
+## Nintendo Switch 2 controllers
+
+Windows does not present the Switch 2 Pro Controller as a gamepad SDL can open (the log says `input: no gamepad`), so it needs a bridge program that wakes it and creates a virtual gamepad. The DS4Windows fork by hbashton ([github.com/hbashton/DS4Windows](https://github.com/hbashton/DS4Windows), tested with release VIIPERRC4.5.1, a pre-release) with the output set to an emulated DualSense gives buttons, rumble, gyro and accelerometer, and reads the sticks through the controller's calibration (they rest at 0 to 2%). The game reads its virtual DualSense directly; the log then shows `input: gamepad "DualSense Wireless Controller" (rumble, gyro and accelerometer, ...)` and `input: motion sensors on`. Its release notes also list Joy-Con 2 support, which is untested here.
+
+Bridges that output a ViGEm DualShock 4 (ProCon2Windows, connectyourpro as tested) give buttons and rumble but no motion: their virtual DualShock 4 reports a gyro and an accelerometer that never change, so gyro and accelerometer input does nothing. Run one bridge at a time; Steam Input can also claim the controller, so close Steam if the bridge does not find it.
+
+## Scripted input
+
+`TOTK_INPUT_SCRIPT=<file>` replays presses. It is ORed with real input and still applies under `TOTK_INPUT=none`. One event per line, `#` starts a comment:
+
+```
+<frame> <button> [hold_frames]            # A B X Y L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN LCLICK RCLICK; hold defaults to 4
+<frame> LSTICK|RSTICK <x> <y> [hold_frames]   # -32767..32767, up is +y
+<frame> MOUSE <dx> <dy>                  # direct-mode raw counts, once; down is +dy
+@<ms> <button> [hold_ms]                  # timed on the world clock
+@<ms> LSTICK|RSTICK <x> <y> [hold_ms]
+@<ms> MOUSE <dx> <dy>
+```
+
+`<frame>` counts 60 Hz ticks of game time since the first frame (presented frames at 60 fps), so the title menus get the presses at the same game time at any frame limit. `@<ms>` counts milliseconds of the world clock: game time stepped since the end of the first save load, so a timed event lands at the same game time at any frame rate and load length. A later load, such as fast travel, still shifts what follows. The base project's game decides that the load has ended from its player actor (`frame_rate.c`, `frame_step_world_us`); whether the clock ever starts in Z-A is not verified, so scripts for Z-A should use `<frame>` lines. In a script with timed lines the untimed ones stop when the world clock starts, as the load ends at another tick in each run. Each event logs once (`input: script frame N tick T: A`). `tools/input/load_save.txt` loads the first save from the title screen of the base project's first game; it has not been checked against Z-A's title screen.
+
+`TOTK_INPUT_RECORD=<file>` (`input_record` in `lumen.ini`, or Input recording in the menu) writes the merged input in the same format, one line per button press and per stick segment: events before the world clock starts by tick, the rest timed; a button or stick held when the world clock starts is cut there and goes on as a timed event. The file replays as a script, which makes it the repro to attach to a bug report.
+
+In direct mouse mode the recording also writes one `MOUSE` event per consumed raw displacement. These are one-shot
+displacements rather than held stick segments. They replay without cursor capture, including with `input = none`;
+the game must be accepting camera input when the event reaches its camera update.
+
+`TOTK_TEST_PAD=<lx>,<ly>,<rx>,<ry>` attaches an SDL virtual gamepad at start whose sticks rest at these raw SDL axis values (-32768 to 32767, down is +y), so a drifting or held stick can be tested without a controller: the values go through the gamepad mapping and `TOTK_STICK_DEADZONE` like a real pad's, and `TOTK_INPUT_RECORD` shows what reached the game.
+
+## RenderDoc capture (blocked)
+
+`TOTK_RDOC=<frame>[,...]` (`runtime/rdoc.c`; `TOTK_RDOC_DIR`, `TOTK_RDOC_DLL`) loads RenderDoc before `vkCreateInstance`. RenderDoc hides `VK_EXT_external_memory_host`, which the back end requires for guest pool imports (`runtime/vk_memory.c`), so device creation fails under it. A capture needs a copy-based pool fallback first.

@@ -1,0 +1,225 @@
+"""Headless --prepare for Pokemon Legends: Z-A 2.0.2, called by LumenRecast.exe --prepare (and by RecompLauncher's prepare step).
+
+  python installer/prepare_za.py --base GAME.nsz --update UPDATE.nsz --keys prod.keys [--out DIR]
+
+Steps, each stopping with its own exit code:
+  0  ready: the game is built in --out (the folder LumenRecast.exe starts the game from)
+  1  the ExeFS is missing or unreadable
+  2  the game is not 2.0.2: the message names the file, the expected Build ID and the one found
+  3  lifting or build_game.py failed (see its output)
+  4  extracting the ExeFS or RomFS from the player's files failed
+
+Layout of --out after a successful run (the game folder):
+  lumen.exe, totk-*.dll and the runtime's files from build_game.py, romfs-index.bin
+  exefs/                 the 2.0.2 ExeFS (main, main.npdm, rtld, sdk)
+  romfs/                 romfs.bin and index.json of the base game with the 2.0.2 update merged
+  tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader preparation (needs ooz/ooz.pyd, fetched with --ooz-consent)
+  pipeline-keys-starter.bin  the starter pipeline key set (280 records)
+  .lumen-ready           written last, only after the build succeeded
+
+The release folder (--root) carries everything this needs: tools/, recomp/, games/, runtime/ (libtotkrt.a and the
+install-side sources), llvm/, bin/ (hactool.exe, ninja.exe) and runtime/deps/. Nothing is fetched.
+
+The 2.0.2 check reads the Build ID and title ID (installer/za_check.py). No SHA-256 of the player's files is shipped:
+the expected module hashes are written to a local file in --out from the player's own ExeFS.
+Shader preparation itself runs at the game's first start (runtime/boot.c), with a progress window.
+"""
+import argparse
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import za_check  # noqa: E402
+
+OK, MISSING, NOT_2_0_2, BUILD_FAILED, EXTRACT_FAILED = 0, 1, 2, 3, 4
+READY_MARKER = '.lumen-ready'
+GAME_VERSION = 'v202'
+# shipped in the release's shader-prep/ folder, copied next to lumen.exe at prepare time
+# ooz is not in the release (GPLv3): fetched on the player's PC with --ooz-consent (see fetch_ooz).
+SHADER_PAYLOAD = [('prepare_shaders.py', 'tools/prepare_shaders.py'),
+                  ('za-shader-list.bin', 'data/za-shader-list.bin'),
+                  ('pipeline-keys-starter.bin', 'pipeline-keys-starter.bin')]
+
+
+def copy_shader_payload(root, out):
+    """Copies the first-start shader preparation next to lumen.exe. Missing files only cost that preparation."""
+    src_dir = root / 'shader-prep'
+    for name, dst in SHADER_PAYLOAD:
+        src = src_dir / name
+        if not src.is_file():
+            print(f'prepare: warning: {src} missing; the first-start shader preparation will not run', file=sys.stderr)
+            continue
+        target = out / dst
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, target)
+
+
+# the runtime's DLLs and the shader translator, from the release's bin/ (the game does not start without the DLLs)
+BIN_PAYLOAD = ['SDL3.dll', 'libopus-0.dll', 'totk_xlate.exe', 'totk_xlate.id']
+
+
+def copy_bin_payload(root, out):
+    for name in BIN_PAYLOAD:
+        src = root / 'bin' / name
+        if not src.is_file():
+            raise SystemExit(f'prepare: {src} missing from the release folder')
+        shutil.copyfile(src, out / name)
+
+
+def fetch_ooz(root, out, consent):
+    """The Oodle decompressor for the warm-up: ooz/ooz.pyd (pyooz 0.0.8, GPLv3) from PyPI, with the player's consent,
+    hash-checked by shader-prep/ooz_fetch.py. The release does not carry it. Without it the warm-up reports an error at
+    the first start and the game still starts."""
+    if (out / 'ooz' / 'ooz.pyd').is_file():
+        return
+    if not consent:
+        print('prepare: no download of ooz (the warm-up needs it); the first start skips the shader warm-up', flush=True)
+        return
+    sys.path.insert(0, str(root / 'shader-prep'))
+    import ooz_fetch
+    try:
+        ooz_fetch.ensure_ooz(str(out), ask_consent=lambda question: True, log=print)
+    except ooz_fetch.OozFetchError as e:
+        print(f'prepare: ooz not fetched: {e}', file=sys.stderr, flush=True)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument('--root', type=Path, default=HERE.parent, help='the release folder (or the repository)')
+    ap.add_argument('--exefs', type=Path, help='the extracted 2.0.2 ExeFS; skips extracting it from --update')
+    ap.add_argument('--base', '--game', dest='base', type=Path, help='the base game NSP/NSZ (title 0100F43008C44000); RecompLauncher passes it as --game')
+    ap.add_argument('--update', type=Path, help='the 2.0.2 update NSP/NSZ (title 0100F43008C44800)')
+    ap.add_argument('--keys', type=Path, help='prod.keys of the player (never printed)')
+    ap.add_argument('--hactool', type=Path, help='hactool.exe (default: bin/hactool.exe of the release)')
+    ap.add_argument('--out', type=Path, help='game folder (default: build/lumen-prepare of the release)')
+    ap.add_argument('--work', type=Path, help='scratch folder (default: prepare-work inside --out; unpacked NSPs are deleted at the end)')
+    ap.add_argument('--gen', type=Path, help='generated C of 2.0.2 (default: lifted into the scratch folder)')
+    ap.add_argument('--romfs', type=Path, help='an already extracted RomFS folder: skips extracting it from --base/--update')
+    ap.add_argument('--toolchain', type=Path, help='llvm-mingw directory (default: llvm/ of the release)')
+    ap.add_argument('--ninja', type=Path, help='ninja.exe (default: bin/ninja.exe of the release)')
+    ap.add_argument('--deps', type=Path, help='Vulkan, SDL3, Opus, libvpx and VMA headers and libraries (default: runtime/deps)')
+    ap.add_argument('--runtime-lib', type=Path, help='libtotkrt.a (default: runtime/libtotkrt.a of the release)')
+    ap.add_argument('--check-only', action='store_true', help='only the version check and the local hash file')
+    ap.add_argument('--ooz-consent', action='store_true', help='the player agreed to download ooz (GPLv3, PyPI) for the warm-up')
+    a = ap.parse_args(argv)
+
+    root = a.root.resolve()
+    out = (a.out or root / 'build' / 'lumen-prepare').resolve()
+    work = (a.work or out / 'prepare-work').resolve()
+    hactool = a.hactool or root / 'bin' / 'hactool.exe'
+    toolchain = a.toolchain or root / 'llvm'
+    ninja = a.ninja or root / 'bin' / 'ninja.exe'
+    deps = a.deps or root / 'runtime' / 'deps'
+    runtime_lib = a.runtime_lib or root / 'runtime' / 'libtotkrt.a'
+    exefs_is_ours = a.exefs is None
+    exefs = a.exefs
+
+    sys.path.insert(0, str(root / 'tools'))   # za_recon, extract_game_romfs, build_game
+    if exefs is None:
+        if not (a.update and a.keys):
+            print('prepare: give --exefs, or --update and --keys to extract it', file=sys.stderr)
+            return MISSING
+        try:
+            import za_recon
+            # an NSZ holds compressed NCZ entries: unpack it to an NSP first, the extractor reads only .nca
+            work.mkdir(parents=True, exist_ok=True)
+            container = za_recon.plain_container(a.update, work, 'update')
+            exefs = za_recon.extract_exefs(container, a.keys, work, 'update', update=True)
+        except (SystemExit, Exception) as e:
+            print(f'prepare: extracting the ExeFS failed: {e}', file=sys.stderr)
+            return EXTRACT_FAILED
+    try:
+        za_check.check_exefs(exefs)
+    except za_check.VersionMismatch as e:
+        msg = str(e)
+        print(f'prepare: {msg}', file=sys.stderr)
+        return NOT_2_0_2 if 'does not match' in msg or 'not found' in msg or 'not an' in msg else MISSING
+    except OSError as e:
+        print(f'prepare: cannot read the ExeFS: {e}', file=sys.stderr)
+        return MISSING
+
+    out.mkdir(parents=True, exist_ok=True)
+    (out / READY_MARKER).unlink(missing_ok=True)   # a rerun starts unready until the build succeeds again
+    expected = za_check.write_local_expected(exefs, out / 'expected-local.json')
+    print(f'prepare: 2.0.2 confirmed; local module hashes in {expected}')
+    if a.check_only:
+        return OK
+
+    # ---- the game folder: exefs/ and romfs/ beside lumen.exe, where the runtime looks by default
+    game_exefs = out / 'exefs'
+    if exefs_is_ours:
+        if not (game_exefs / 'main').is_file():
+            if game_exefs.exists():
+                shutil.rmtree(game_exefs)
+            shutil.move(str(exefs), str(game_exefs))
+    else:
+        if not (game_exefs / 'main').is_file():
+            shutil.copytree(exefs, game_exefs, dirs_exist_ok=True)
+    romfs = a.romfs
+    if romfs is None:
+        romfs = out / 'romfs'
+        if not (romfs / 'index.json').is_file():
+            if not (a.base and a.update and a.keys and hactool.is_file()):
+                print('prepare: give --romfs, or --base, --update, --keys (and bin/hactool.exe) to extract the RomFS',
+                      file=sys.stderr)
+                return EXTRACT_FAILED
+            try:
+                import extract_game_romfs
+                import za_recon
+                # NSZ files hold compressed NCZ entries: unpack both to NSP first, as for the ExeFS
+                work.mkdir(parents=True, exist_ok=True)
+                base_nsp = za_recon.plain_container(a.base, work, 'base')
+                update_nsp = za_recon.plain_container(a.update, work, 'update')
+                if romfs.exists():
+                    shutil.rmtree(romfs)   # an unfinished earlier extraction; the extractor needs a new folder
+                code = extract_game_romfs.main(['--game', 'za', '--base', str(base_nsp), '--update', str(update_nsp),
+                                                '--keys', str(a.keys), '--hactool', str(hactool), '--out', str(romfs)])
+            except (SystemExit, Exception) as e:
+                print(f'prepare: extracting the RomFS failed: {e}', file=sys.stderr)
+                return EXTRACT_FAILED
+            if code not in (None, 0):
+                print('prepare: extracting the RomFS failed', file=sys.stderr)
+                return EXTRACT_FAILED
+
+    # ---- lift the 2.0.2 ExeFS to C (recomp/gen.py), unless a lifted folder was given
+    gen = a.gen
+    if gen is None:
+        gen = work / 'gen'
+        if not (gen / 'layout.json').is_file():
+            patches = root / 'recomp' / f'patches-{GAME_VERSION}.txt'
+            cmd = [sys.executable, str(root / 'recomp' / 'gen.py'), '--exefs', str(game_exefs), '--out', str(gen),
+                   '--patches', str(patches)]
+            print('prepare: lifting the ExeFS to C (about 5 minutes)...', flush=True)
+            if subprocess.run(cmd).returncode != 0:
+                print('prepare: recomp/gen.py failed', file=sys.stderr)
+                return BUILD_FAILED
+
+    copy_bin_payload(root, out)
+    copy_shader_payload(root, out)
+    fetch_ooz(root, out, a.ooz_consent)
+
+    # ---- build lumen.exe into the game folder
+    cmd = [sys.executable, str(root / 'tools' / 'build_game.py'), '--game', 'za', '--version', GAME_VERSION,
+           '--gen', str(gen), '--out', str(out), '--expected', str(expected),
+           '--exefs', str(game_exefs), '--romfs', str(romfs),
+           '--runtime-lib', str(runtime_lib), '--toolchain', str(toolchain), '--ninja', str(ninja),
+           '--deps', str(deps)]
+    if subprocess.run(cmd).returncode != 0:
+        print('prepare: build_game.py failed', file=sys.stderr)
+        return BUILD_FAILED
+
+    # The unpacked NSPs are large and only the extraction needed them.
+    if work.is_dir():
+        for p in work.glob('*.unpacked.nsp'):
+            p.unlink(missing_ok=True)
+    # The marker is written only after a successful build, so an old lumen.exe left in --out never counts as ready.
+    (out / READY_MARKER).write_text('ready\n', encoding='utf-8')
+    print(f'prepare: ready in {out}')
+    return OK
+
+
+if __name__ == '__main__':
+    sys.exit(main())

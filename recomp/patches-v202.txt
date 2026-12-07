@@ -1,0 +1,3 @@
+# Z-A 2.0.2 frame mode 60 (idea: MonZaMac tools/patches.py, MIT, Copyright (c) 2026 Peiikai). Pass to recomp/gen.py --patches.
+set fps60 TOTK_FPS60 1
+site fps60 main 1b296d8 39c08134 52800014   # ldrsb w20, [x9, #0x20] -> mov w20, #0: frame mode 0 (present every vsync)

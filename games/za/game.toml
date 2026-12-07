@@ -1,0 +1,24 @@
+# Game profile: Pokémon Legends: Z-A (Nintendo Switch 1). Format: tools/game_profile.py.
+# Values only (ids, addresses, counts); no game data. What is known so far comes from nxnative
+# (github.com/seedds/nxnative, MIT) dm/games/0100F43008C44000: modules main and sdk, SDK 19.3.11, NVN 55,
+# Game Freak's Trinity engine. Stage-0 recon of a 1.0.0 + 2.0.2 dump (tools/za_recon.py) found ExeFS modules rtld,
+# main and sdk; SDK 19.3.11; 2.0.2 build ids main b1f12fd919ea..., sdk df7a3960c74c... (the ones nxnative targets),
+# 1.0.0 main 7222e13ecf6a... with the same sdk. Boot checkpoints and init_array sizes are not known yet: the runtime
+# runs DT_INIT of every loaded module in load order and checks no counts.
+
+[game]
+name = "Pokémon Legends: Z-A"
+program_id = "0100F43008C44000"
+update_id = "0100F43008C44800"
+
+# main.npdm of 1.0.0 and 2.0.2 (identical): checked at boot.
+[npdm]
+priority = 44
+core = 0
+stack = 0x100000
+
+[versions.v0]
+display = "1.0.0"
+
+[versions.v202]
+display = "2.0.2"

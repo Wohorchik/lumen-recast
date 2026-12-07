@@ -1,0 +1,731 @@
+{
+ "files": [
+  {
+   "path": "romfs/ui/data/bag/bag_top_00.arc",
+   "size": 2646312,
+   "sha256": "09f9ec29b2d7547b9c5e7f6f19b325891d516acc40c9ae80ee9037e791c85ab1"
+  },
+  {
+   "path": "romfs/ui/data/bag/bag_top_00_eng.arc",
+   "size": 2646312,
+   "sha256": "09f9ec29b2d7547b9c5e7f6f19b325891d516acc40c9ae80ee9037e791c85ab1"
+  },
+  {
+   "path": "romfs/ui/data/box/box_list_00.arc",
+   "size": 949012,
+   "sha256": "8a10cf90a6e6447b60672ebd9cad123555f33a131dc420ab75bc9811f360cb09"
+  },
+  {
+   "path": "romfs/ui/data/box/box_list_00_eng.arc",
+   "size": 949012,
+   "sha256": "8a10cf90a6e6447b60672ebd9cad123555f33a131dc420ab75bc9811f360cb09"
+  },
+  {
+   "path": "romfs/ui/data/box/box_search_00.arc",
+   "size": 575264,
+   "sha256": "1e4741b333d231c7a9089a580683cae1234734167b9d4d4949932dc4b1c1007a"
+  },
+  {
+   "path": "romfs/ui/data/box/box_search_00_eng.arc",
+   "size": 575264,
+   "sha256": "1e4741b333d231c7a9089a580683cae1234734167b9d4d4949932dc4b1c1007a"
+  },
+  {
+   "path": "romfs/ui/data/box/box_top_00.arc",
+   "size": 2420348,
+   "sha256": "e0ae9e074b2306b39f80d73a67ffc698c37b0bbd9178285216ca05609bd3d12b"
+  },
+  {
+   "path": "romfs/ui/data/box/box_top_00_eng.arc",
+   "size": 2420348,
+   "sha256": "e0ae9e074b2306b39f80d73a67ffc698c37b0bbd9178285216ca05609bd3d12b"
+  },
+  {
+   "path": "romfs/ui/data/btl_app/btl_app_finish_00.arc",
+   "size": 3558020,
+   "sha256": "366a9f456195f10d48c9c4e529ea1997725367879810b5a4a58961b486290586"
+  },
+  {
+   "path": "romfs/ui/data/btl_app/btl_app_finish_00_eng.arc",
+   "size": 3558960,
+   "sha256": "2cb0b980da64591595d59c34bc7d8cb86115768c2793c4fff5c0d8ef98411ffe"
+  },
+  {
+   "path": "romfs/ui/data/btl_app/btl_app_pokeplate_enemy_00.arc",
+   "size": 1396360,
+   "sha256": "f2932e9b614355f4304cb51da724082b5f910e7b530496399dbea2febdc26db6"
+  },
+  {
+   "path": "romfs/ui/data/btl_app/btl_app_pokeplate_enemy_00_eng.arc",
+   "size": 1396360,
+   "sha256": "f2932e9b614355f4304cb51da724082b5f910e7b530496399dbea2febdc26db6"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_edit_title_00.arc",
+   "size": 859124,
+   "sha256": "ecad98161978ec9c72829e16a2910f2931cfcaf845144dc3c88e1da98b3bc7cc"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_edit_title_00_eng.arc",
+   "size": 859124,
+   "sha256": "ecad98161978ec9c72829e16a2910f2931cfcaf845144dc3c88e1da98b3bc7cc"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_matching_00.arc",
+   "size": 7516532,
+   "sha256": "36926d2abe760649ae514031755f2e11c5d5807bb596ef549cc0cf32a38b3668"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_matching_00_eng.arc",
+   "size": 7516532,
+   "sha256": "313cd3ca5a4905dd9a31296f9eea0ab1ff64316bb51bd516ad56398ee44a0192"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_rankup_00.arc",
+   "size": 7664196,
+   "sha256": "7aad2a619d43a68178c89af7009cc2b3bed925e7ae9c3ed52569047579fa6d1f"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_rankup_00_eng.arc",
+   "size": 7664196,
+   "sha256": "7aad2a619d43a68178c89af7009cc2b3bed925e7ae9c3ed52569047579fa6d1f"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_season_end_01.arc",
+   "size": 7318848,
+   "sha256": "db1ee4ec41bab7796b7d666700fd81140de293a5225312146334d6110deb97d5"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_season_end_01_eng.arc",
+   "size": 7318848,
+   "sha256": "db1ee4ec41bab7796b7d666700fd81140de293a5225312146334d6110deb97d5"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_top_00.arc",
+   "size": 8528472,
+   "sha256": "454c96067325ba56c918d0894d41e4b12c14544db0634caab5322b7e6a27dd96"
+  },
+  {
+   "path": "romfs/ui/data/btlspot/btlspot_top_00_eng.arc",
+   "size": 8528472,
+   "sha256": "6f9c409bc4a782fcd113f6413303799273a71c995560504ef749201c64acfd18"
+  },
+  {
+   "path": "romfs/ui/data/cmn_opguide/cmn_opguide_body_00.arc",
+   "size": 5394300,
+   "sha256": "e161b227a1019bf8968d0ab9d2b690c6effd0cf56647ac7c4636b790ca0cf031"
+  },
+  {
+   "path": "romfs/ui/data/cmn_opguide/cmn_opguide_body_00_eng.arc",
+   "size": 5394300,
+   "sha256": "e161b227a1019bf8968d0ab9d2b690c6effd0cf56647ac7c4636b790ca0cf031"
+  },
+  {
+   "path": "romfs/ui/data/cmn_opguide/cmn_opguide_header_00.arc",
+   "size": 6081560,
+   "sha256": "a0463a2455a92733ab9c930fcef81a2a38bab44dc49bf3d061e1f5702a89f595"
+  },
+  {
+   "path": "romfs/ui/data/cmn_opguide/cmn_opguide_header_00_eng.arc",
+   "size": 6081560,
+   "sha256": "c0e147ee72faaa0736276a90a03936974211c8bceac075535fc8668df832c2d1"
+  },
+  {
+   "path": "romfs/ui/data/dress_up/dress_up_choice_01.arc",
+   "size": 2387036,
+   "sha256": "b0e762c0f9fafbef201842d81e1d7e8a9efa1109960eb60e1c2692f73922deb0"
+  },
+  {
+   "path": "romfs/ui/data/dress_up/dress_up_choice_01_eng.arc",
+   "size": 2387036,
+   "sha256": "b0e762c0f9fafbef201842d81e1d7e8a9efa1109960eb60e1c2692f73922deb0"
+  },
+  {
+   "path": "romfs/ui/data/dress_up/dress_up_top_00.arc",
+   "size": 291220,
+   "sha256": "d0357d2f294bd6bb4e574758d1da943d2a142e19f5f895a7187886379e74f74e"
+  },
+  {
+   "path": "romfs/ui/data/dress_up/dress_up_top_00_eng.arc",
+   "size": 291220,
+   "sha256": "d0357d2f294bd6bb4e574758d1da943d2a142e19f5f895a7187886379e74f74e"
+  },
+  {
+   "path": "romfs/ui/data/dress_up/dress_up_top_01.arc",
+   "size": 2431908,
+   "sha256": "d56823284c44e79e530e6eb44c8f9ee24eea612553762ed3bd2b2088cfefb1d3"
+  },
+  {
+   "path": "romfs/ui/data/dress_up/dress_up_top_01_eng.arc",
+   "size": 2431908,
+   "sha256": "d56823284c44e79e530e6eb44c8f9ee24eea612553762ed3bd2b2088cfefb1d3"
+  },
+  {
+   "path": "romfs/ui/data/dummy/dummy_icon_sick.arc",
+   "size": 130964,
+   "sha256": "e56845704efcde51ab5b3fa0b40d5bbd354ae169400b7d9df49f5a9414acb3b2"
+  },
+  {
+   "path": "romfs/ui/data/dummy/dummy_icon_sick_eng.arc",
+   "size": 130964,
+   "sha256": "585fb159bcdbac59838cbba3b34b8204c4b261bff879695c43963d40bd644ccd"
+  },
+  {
+   "path": "romfs/ui/data/dummy/dummy_icon_type.arc",
+   "size": 473304,
+   "sha256": "fe91b0b481b818061280f976176b5dc19bd7605b0095d8d7f62a86089eae0cbc"
+  },
+  {
+   "path": "romfs/ui/data/dummy/dummy_icon_type_eng.arc",
+   "size": 340096,
+   "sha256": "49750f184c595d1a8a68688f2867dc3b2485866a0245e6092399ba0d79492d9e"
+  },
+  {
+   "path": "romfs/ui/data/hud_itemget/hud_itemget_00.arc",
+   "size": 474072,
+   "sha256": "affc3f125b691b9cec205442ba9e48d7b2cd724a03760cc497ab4e4199c04ff1"
+  },
+  {
+   "path": "romfs/ui/data/hud_itemget/hud_itemget_00_eng.arc",
+   "size": 474072,
+   "sha256": "affc3f125b691b9cec205442ba9e48d7b2cd724a03760cc497ab4e4199c04ff1"
+  },
+  {
+   "path": "romfs/ui/data/hud_msg/hud_msg_quest_00.arc",
+   "size": 452128,
+   "sha256": "539c525f21bba6e5a3d0cfa29472d0e267dd824da9105f0a41971506fee0b299"
+  },
+  {
+   "path": "romfs/ui/data/hud_msg/hud_msg_quest_00_eng.arc",
+   "size": 452128,
+   "sha256": "539c525f21bba6e5a3d0cfa29472d0e267dd824da9105f0a41971506fee0b299"
+  },
+  {
+   "path": "romfs/ui/data/hud_result/hud_result_00.arc",
+   "size": 683368,
+   "sha256": "913cc9eaf922f20fdcb676e1601d777f0872e475b6fb8de97458f2533af4d82e"
+  },
+  {
+   "path": "romfs/ui/data/hud_result/hud_result_00_eng.arc",
+   "size": 683368,
+   "sha256": "913cc9eaf922f20fdcb676e1601d777f0872e475b6fb8de97458f2533af4d82e"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_btlintro_00.arc",
+   "size": 6860928,
+   "sha256": "142e73a9b829105f5a04bafdf2d22d1b2479c93a70a56a1944ffbc673aea2c70"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_btlintro_00_eng.arc",
+   "size": 6860928,
+   "sha256": "d4e7c72f354a2569abca3c80bde359ad4836beac5b205d5273f2eea0e6fc171b"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_info_00.arc",
+   "size": 6415528,
+   "sha256": "dd4c650c48930b95334baadb1b0e4eded7e63f8e586ad6f62f8ada3aa38585c1"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_info_00_eng.arc",
+   "size": 6415528,
+   "sha256": "dd4c650c48930b95334baadb1b0e4eded7e63f8e586ad6f62f8ada3aa38585c1"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_rankup_00.arc",
+   "size": 17761968,
+   "sha256": "1597e58364f145d05b81a0d58e24bbdc365b42eda368e435637508e972d4e0bb"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_rankup_00_eng.arc",
+   "size": 17761968,
+   "sha256": "1597e58364f145d05b81a0d58e24bbdc365b42eda368e435637508e972d4e0bb"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_result_00.arc",
+   "size": 10087876,
+   "sha256": "de5e0472cbeb47475bcf0acfe4bb16b06e9c811af5bbabac3accdbbe142e6052"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_result_00_eng.arc",
+   "size": 10087876,
+   "sha256": "4c573e321341ab65d2b0f502a67f3cfbdea3434b2a3ad3edc7c32ed8c49c33e6"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_time_end_00.arc",
+   "size": 2472920,
+   "sha256": "1c0b243e94064b582ac97f120a79a3f5b75dc4107ab68bf99ed0370c0ae54d57"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_time_end_00_eng.arc",
+   "size": 2472920,
+   "sha256": "1c0b243e94064b582ac97f120a79a3f5b75dc4107ab68bf99ed0370c0ae54d57"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_time_start_00.arc",
+   "size": 3958380,
+   "sha256": "004a8b3867ebeb47a9e1c7a220096b4d0e99a2d1ad70cb80a7e5da5a50b08b22"
+  },
+  {
+   "path": "romfs/ui/data/hud_ryl/hud_ryl_time_start_00_eng.arc",
+   "size": 3958380,
+   "sha256": "004a8b3867ebeb47a9e1c7a220096b4d0e99a2d1ad70cb80a7e5da5a50b08b22"
+  },
+  {
+   "path": "romfs/ui/data/hud_spmg/hud_spmg_window_00.arc",
+   "size": 1266704,
+   "sha256": "69984bbcc73f0b4771bbc8160536d0636b37ae00221f54cf6dc783ab37ec2980"
+  },
+  {
+   "path": "romfs/ui/data/hud_spmg/hud_spmg_window_00_eng.arc",
+   "size": 1266704,
+   "sha256": "69984bbcc73f0b4771bbc8160536d0636b37ae00221f54cf6dc783ab37ec2980"
+  },
+  {
+   "path": "romfs/ui/data/information/information_00.arc",
+   "size": 1313380,
+   "sha256": "3cfea1f61d22709dc165c02c8935a80c67cce91c89bce3a5c42f01bc3a60f581"
+  },
+  {
+   "path": "romfs/ui/data/information/information_00_eng.arc",
+   "size": 1313380,
+   "sha256": "40d21f5ac112d3d7d2ce233a83c566076560731e3b3fa149c36cc4956d936036"
+  },
+  {
+   "path": "romfs/ui/data/language_select/language_select_00.arc",
+   "size": 896988,
+   "sha256": "52ee9457fda700d1530903a2e838562c215450fd345dead2892b9f29b5f17441"
+  },
+  {
+   "path": "romfs/ui/data/language_select/language_select_00_eng.arc",
+   "size": 896988,
+   "sha256": "52ee9457fda700d1530903a2e838562c215450fd345dead2892b9f29b5f17441"
+  },
+  {
+   "path": "romfs/ui/data/main_menu/main_menu_report_00.arc",
+   "size": 1475676,
+   "sha256": "3611ed5df880a4ba2c4959012b78999213d4b7de4265c98ca9ae677bb58f2c9e"
+  },
+  {
+   "path": "romfs/ui/data/main_menu/main_menu_report_00_eng.arc",
+   "size": 1475676,
+   "sha256": "3611ed5df880a4ba2c4959012b78999213d4b7de4265c98ca9ae677bb58f2c9e"
+  },
+  {
+   "path": "romfs/ui/data/main_menu/main_menu_top_00.arc",
+   "size": 3105596,
+   "sha256": "f7e4cb49a4cae118e4ed161d528912b70fe12f8d4afba033a87e228bcd5d0b38"
+  },
+  {
+   "path": "romfs/ui/data/main_menu/main_menu_top_00_eng.arc",
+   "size": 3105596,
+   "sha256": "57de0d7a00744847222df0ad027118a181e8049af9e397a39a80c1e8988bee6e"
+  },
+  {
+   "path": "romfs/ui/data/map/map_info_00.arc",
+   "size": 3126372,
+   "sha256": "a66bc05810ce6884f3670653c2da2a8be7a0f39f7f1a4f1750ac6af0a49b68e6"
+  },
+  {
+   "path": "romfs/ui/data/map/map_info_00_eng.arc",
+   "size": 3126372,
+   "sha256": "a66bc05810ce6884f3670653c2da2a8be7a0f39f7f1a4f1750ac6af0a49b68e6"
+  },
+  {
+   "path": "romfs/ui/data/map/map_top_00.arc",
+   "size": 31531784,
+   "sha256": "3074024d2c6a682d02becedf42fd7c3a8f0ff6d0e54a5174a4058444874d0c29"
+  },
+  {
+   "path": "romfs/ui/data/map/map_top_00_eng.arc",
+   "size": 31531784,
+   "sha256": "3074024d2c6a682d02becedf42fd7c3a8f0ff6d0e54a5174a4058444874d0c29"
+  },
+  {
+   "path": "romfs/ui/data/mresearch/mresearch_top.arc",
+   "size": 7447752,
+   "sha256": "ab9ddc4e258505a422b60a31d4b018d2494d6acc84a755c8ab614e54169f6f2b"
+  },
+  {
+   "path": "romfs/ui/data/mresearch/mresearch_top_eng.arc",
+   "size": 7447752,
+   "sha256": "c09c60dc2d229cbe56a30f8541fd04e127309831537f30dbfa2d45473c637484"
+  },
+  {
+   "path": "romfs/ui/data/msg_itemget/msg_itemget_pd_00.arc",
+   "size": 1064860,
+   "sha256": "8e04f57922cc48a0b8778f64980c4e28d82e6637d1d84e08b679f8ca87b786fb"
+  },
+  {
+   "path": "romfs/ui/data/msg_itemget/msg_itemget_pd_00_eng.arc",
+   "size": 1064860,
+   "sha256": "8e04f57922cc48a0b8778f64980c4e28d82e6637d1d84e08b679f8ca87b786fb"
+  },
+  {
+   "path": "romfs/ui/data/msg_itemget/msg_itemget_sp_00.arc",
+   "size": 1041584,
+   "sha256": "7c2467e8901563d6952bb98dbe050fd03ee0880908e6c32832ac9b94dd808ef8"
+  },
+  {
+   "path": "romfs/ui/data/msg_itemget/msg_itemget_sp_00_eng.arc",
+   "size": 1041584,
+   "sha256": "7c2467e8901563d6952bb98dbe050fd03ee0880908e6c32832ac9b94dd808ef8"
+  },
+  {
+   "path": "romfs/ui/data/option/option_controlsetting_00.arc",
+   "size": 985696,
+   "sha256": "1ba6d923456780198e368dca556e3f945842b65a946ce3bda508ca475d91bde6"
+  },
+  {
+   "path": "romfs/ui/data/option/option_controlsetting_00_eng.arc",
+   "size": 985696,
+   "sha256": "ff92d6209a870124c4ee0da15a78d56ec7099032df3a4ec4f20cce7c950af192"
+  },
+  {
+   "path": "romfs/ui/data/option/option_gamesetting_00.arc",
+   "size": 389876,
+   "sha256": "23cc3f5b6b9fba1d4f768bd57e62a096c070f9cac2c97d9e7752ffa7a51b8fb3"
+  },
+  {
+   "path": "romfs/ui/data/option/option_gamesetting_00_eng.arc",
+   "size": 389876,
+   "sha256": "88417c3fa93b5630ae7e8baf5c0dd90d7515fa46dccc11892d2d41a463cb3e9b"
+  },
+  {
+   "path": "romfs/ui/data/option_top/option_top_top_00.arc",
+   "size": 506220,
+   "sha256": "d1a4d9463742f8b4d54bec8665605d11ff8efbe02f484c00d7db7fb20d55753c"
+  },
+  {
+   "path": "romfs/ui/data/option_top/option_top_top_00_eng.arc",
+   "size": 506220,
+   "sha256": "98f6c4d123aa5f84a356788fd605237c2af33bf6655667b4119bd08601d3a178"
+  },
+  {
+   "path": "romfs/ui/data/player_select/player_select_00.arc",
+   "size": 1254004,
+   "sha256": "ba40da74e414332d094c1318777b8be808570b38333a543440bc49510c69a518"
+  },
+  {
+   "path": "romfs/ui/data/player_select/player_select_00_eng.arc",
+   "size": 1254004,
+   "sha256": "ba40da74e414332d094c1318777b8be808570b38333a543440bc49510c69a518"
+  },
+  {
+   "path": "romfs/ui/data/player_select/player_select_confirm_00.arc",
+   "size": 1709292,
+   "sha256": "cc51e3f270ba46849e62959c97f7d274ea0cd2b8619d2912848a93303173afdf"
+  },
+  {
+   "path": "romfs/ui/data/player_select/player_select_confirm_00_eng.arc",
+   "size": 1709292,
+   "sha256": "cc51e3f270ba46849e62959c97f7d274ea0cd2b8619d2912848a93303173afdf"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/common_wt_16px_00^r.png",
+   "size": 132,
+   "sha256": "8ba9d457b6e82fc893638e6b9c5ac4d1f640a17c5bf847d300599e239fbbd995"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/dummy_ofsc_pokedex_top_00^o.png",
+   "size": 48243,
+   "sha256": "dd8e01d69b9ee75d6404916752a1116791648efd2438ea63612f287a445f138e"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/grptext_pokedex_title_00^t.png",
+   "size": 192158,
+   "sha256": "822ff965a1f7b191a020a982ea264502d9374599ed8cddd05057f679ee799e3d"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_complete_00^t.png",
+   "size": 12046,
+   "sha256": "861f068d27af32e805841229e767ea5ce9fd182f880636b22ecec31ca534286e"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_icon_find^s.png",
+   "size": 753,
+   "sha256": "f9c65993a851672463e6b9fa9080fcb868d50c85595e7f6c8bf0b83ca67d5aa8"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_icon_get^t.png",
+   "size": 1044,
+   "sha256": "fde451344f182806ed666bd038d03f528f6d3a107b2ef68272a9beceeccc94a8"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_title_deco_00^t.png",
+   "size": 916,
+   "sha256": "6dc8e8201a42633407bf77154f049851f42484f6aef29963f047c96aa95efa68"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_00^o.png",
+   "size": 3383,
+   "sha256": "a6d6cf46bf6ff6d5f3e99d5bc0f5f1e69bfb9b8a1859aadb22311477b3157117"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_01^o.png",
+   "size": 13333,
+   "sha256": "12117513fa5cafc568a689e09e0c8645cf34600b767bac4b8ff9c87f0a7fee9d"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_02^o.png",
+   "size": 4389,
+   "sha256": "19be5968798cc557f7f21990d4ee885fea671d1eaccebc2518db47f92bd8dd08"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_03^o.png",
+   "size": 5566,
+   "sha256": "7d2e6b7ccb4718b37b0cfcb418744e4e1fed73f56759692923eeec21c33cf8e3"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_04^o.png",
+   "size": 9640,
+   "sha256": "dd52fc61677119d439744c1904559ba2ca4dc9e6101a973fdb43d6866f8d9376"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_10^t.png",
+   "size": 34635,
+   "sha256": "0db38cb65665a4d2ea8a44b5fd1739dbcca1a1a56e1582cf926ebef5f5fdb2e5"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_11^s.png",
+   "size": 9871,
+   "sha256": "f15ee62bcc2a8707283bf4aa7ad9235984081edab76dda260385cb1252fa8aaa"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_mask_00^s.png",
+   "size": 4639,
+   "sha256": "c8f8781109cae630b76c169102ccbf6a18b8dccde31c2e9ff1a65acb08ec8ad3"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_mask_01^s.png",
+   "size": 1191,
+   "sha256": "48bfb5cfea11b9fa672f0f0244ec462f9699820323ea7d8fc6f87d05f5ddcf41"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_color_00^o.png",
+   "size": 1096,
+   "sha256": "7301dcc4654d0f59d952591d46b2960dc375f2b6366c658267d45171d2b74cfb"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_color_01^o.png",
+   "size": 1055,
+   "sha256": "0ebaa04b28f527b98d58c483829b1805165e24e5a84739e2cc28aebfad1772a0"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_color_pattern_scan_line_00^s.png",
+   "size": 143,
+   "sha256": "66118337a0bb8da377e727f6b75539adbbc7ae9419b3658e544bf5a5d6515716"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_counter_grow_00^t.png",
+   "size": 3274,
+   "sha256": "2811b0f8221bba0053626db0ff11fa1d954b345bebf0e6cafab7098b20357c12"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_00^o.png",
+   "size": 6684,
+   "sha256": "9a359a2af7b47f26f6b1ecd752070cb8e3c3defdeae2b19b03d934181709b668"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_01^o.png",
+   "size": 7354,
+   "sha256": "cdc615e6c50cbcfef796902394561a77562b4981ca49468899e907715ab89d30"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_02^o.png",
+   "size": 10140,
+   "sha256": "50ed440d478478590e3e84db215c8164e4c1b09056c31bd262e77416bf85754e"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_03^o.png",
+   "size": 9764,
+   "sha256": "795a705208f1b3891a0a38e305a45613fdd2a5c8e19d11902ac0d007fc05f2cd"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_04^o.png",
+   "size": 9546,
+   "sha256": "155416d3814854f23a93837053db5b09c59fa87ea7fb7d8b90f5260723245d65"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_icon_00^t.png",
+   "size": 151418,
+   "sha256": "e76163ee7ddc4f50c78998e8081b9a9b2cca17326684341ac570d0e63caeaf81"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_moji_00^s.png",
+   "size": 4334,
+   "sha256": "9501161a0e51111a7c18c858e377a56bd9dba844a75624b40e8b63f57372db08"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_dim_00^o.png",
+   "size": 10202,
+   "sha256": "9b17cae027ecb7304e0f233ff28d6aacaadb6e8f055e40b6c52b2244cf6bb687"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_line_00^o.png",
+   "size": 6264,
+   "sha256": "c95b2922f33b1f5d04a2e63215e815add873d26726c2173ab30822b1ba012dd1"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_radial_00^o.png",
+   "size": 4007,
+   "sha256": "2ebe6978b8137ba42d95a93244cc00e83c1b760b1ca5837c3ffc0b59348b3e2a"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_radial_01^o.png",
+   "size": 4216,
+   "sha256": "798a62095e4ce3a2c6bcc41a184eb4802eb98e1c6e266dd10cf9f840ee405744"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_radial_02^o.png",
+   "size": 3923,
+   "sha256": "f84814911295637f185d94f3ed0f4e975517246bf83917b10a1c12ca82eb7a77"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_radial_03^o.png",
+   "size": 3392,
+   "sha256": "276686a1d9ddda0170574bf46ceae38a2ec12f7b36860789eb399c8c1e0660c0"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/pokedex_top.arc",
+   "size": 11320216,
+   "sha256": "197a2e773d9b0bdd4415938e97b6cdeae148ee1726c43791b80499028f0776dd"
+  },
+  {
+   "path": "romfs/ui/data/pokedex/pokedex_top_eng.arc",
+   "size": 11320216,
+   "sha256": "9ab05977a6434d2197b5847495e76be57c9ba805a6860a203762e31049200c24"
+  },
+  {
+   "path": "romfs/ui/data/quest_info/quest_info_clear_00.arc",
+   "size": 4088828,
+   "sha256": "35b7a78f7dcc4f7e6cb80814de7a008c901b1866f47111a1e48ed769228a0f7e"
+  },
+  {
+   "path": "romfs/ui/data/quest_info/quest_info_clear_00_eng.arc",
+   "size": 4088828,
+   "sha256": "35b7a78f7dcc4f7e6cb80814de7a008c901b1866f47111a1e48ed769228a0f7e"
+  },
+  {
+   "path": "romfs/ui/data/quest_info/quest_info_order_00.arc",
+   "size": 2714180,
+   "sha256": "390cd89d8d4894eab3a034a680b7903c788630888f5ecbbb98f57dc3fa2f11d3"
+  },
+  {
+   "path": "romfs/ui/data/quest_info/quest_info_order_00_eng.arc",
+   "size": 2726468,
+   "sha256": "ee40197dede0de0379000c364660e8b761b707e5971ebf90813de030080d1c28"
+  },
+  {
+   "path": "romfs/ui/data/ryl/ryl_top_00.arc",
+   "size": 31974508,
+   "sha256": "5c8bfad20a0482b8387ec7db3a4a0d9ca51254daf33a8937a8d07525fc3ac37a"
+  },
+  {
+   "path": "romfs/ui/data/ryl/ryl_top_00_eng.arc",
+   "size": 31974508,
+   "sha256": "358e99bb0e7f4e5a48d65f75f1b32edc8cc78e89ee52de7bc96c735e0b41612b"
+  },
+  {
+   "path": "romfs/ui/data/tips/tips_top_00.arc",
+   "size": 335252,
+   "sha256": "a3ce94b54170b544e2c87746e60130a6e2a71f3d2a491ac8bf2ad9f28e35e90d"
+  },
+  {
+   "path": "romfs/ui/data/tips/tips_top_00_eng.arc",
+   "size": 335252,
+   "sha256": "a3ce94b54170b544e2c87746e60130a6e2a71f3d2a491ac8bf2ad9f28e35e90d"
+  },
+  {
+   "path": "romfs/ui/data/title_menu/title_menu_00.arc",
+   "size": 11415500,
+   "sha256": "9397a14a28afb624c73a3b6191c6b4be2e94ce9cf86fdea7b2c4700ee6589035"
+  },
+  {
+   "path": "romfs/ui/data/title_menu/title_menu_00_eng.arc",
+   "size": 11372804,
+   "sha256": "118567afe4f4faebbd7572a812eaf13c01738ef0af9c5cb397698aa5cff3a059"
+  },
+  {
+   "path": "romfs/ui/font/bin/FOT-RodinNTLGPro-B.bfotf",
+   "size": 3627440,
+   "sha256": "b50ac644bb785798981eb1db8f6f72edb33bd62cb9d63563bd9a8dc62a0c9024"
+  },
+  {
+   "path": "romfs/ui/font/bin/FOT-RodinNTLGPro-DB.bfotf",
+   "size": 3440016,
+   "sha256": "23cde516a658f49a07bc133cba999da56748e6ce74029c6fda9953f143b53084"
+  },
+  {
+   "path": "romfs/ui/font/bin/FOT-UDKakugoC80Pro-B.bfotf",
+   "size": 3346336,
+   "sha256": "ba841e5745e912700904a523ee1b2e7c15000c391e86a30bc4d24902e18457fb"
+  },
+  {
+   "path": "romfs/ui/font/bin/FOT-UDKakugoC80Pro-DB.bfotf",
+   "size": 3272356,
+   "sha256": "451eb3a0ad1dbe8b36cc2f75fc00f7f573be512a3291541fedd90f5235f16e72"
+  },
+  {
+   "path": "romfs/ui/font/bin/UniversNextPro-BoldCond.bfotf",
+   "size": 96404,
+   "sha256": "377afd44b6d6845b56f705b4065a2e4260f86a9a4ddfa238652a8d0a7bc6dd0e"
+  },
+  {
+   "path": "romfs/ui/font/bin/UniversNextPro-Cond.bfotf",
+   "size": 96404,
+   "sha256": "377afd44b6d6845b56f705b4065a2e4260f86a9a4ddfa238652a8d0a7bc6dd0e"
+  },
+  {
+   "path": "romfs/ui/font/bin/font_din_24_28.bffnt",
+   "size": 1063164,
+   "sha256": "2c208ebfab78fb1ca7c920c09f1ccebe663d49e04dbea065c022052f8deb7f12"
+  },
+  {
+   "path": "romfs/ui/font/bin/font_din_26_30.bffnt",
+   "size": 1063164,
+   "sha256": "2c208ebfab78fb1ca7c920c09f1ccebe663d49e04dbea065c022052f8deb7f12"
+  },
+  {
+   "path": "romfs/ui/font/bin/font_din_26_30_bold.bffnt",
+   "size": 1063164,
+   "sha256": "2c208ebfab78fb1ca7c920c09f1ccebe663d49e04dbea065c022052f8deb7f12"
+  },
+  {
+   "path": "romfs/ui/font/bin/font_din_30_34_bold.bffnt",
+   "size": 1063164,
+   "sha256": "2c208ebfab78fb1ca7c920c09f1ccebe663d49e04dbea065c022052f8deb7f12"
+  },
+  {
+   "path": "romfs/ui/font/bin/font_din_38_42_bold.bffnt",
+   "size": 1063164,
+   "sha256": "2c208ebfab78fb1ca7c920c09f1ccebe663d49e04dbea065c022052f8deb7f12"
+  },
+  {
+   "path": "romfs/ui/font/bin/font_din_42_52_bold.bffnt",
+   "size": 1063164,
+   "sha256": "2c208ebfab78fb1ca7c920c09f1ccebe663d49e04dbea065c022052f8deb7f12"
+  },
+  {
+   "path": "romfs/ui/font/bin/font_din_52_64_bold.bffnt",
+   "size": 1063164,
+   "sha256": "2c208ebfab78fb1ca7c920c09f1ccebe663d49e04dbea065c022052f8deb7f12"
+  },
+  {
+   "path": "romfs/ui/font/bin/font_din_num.bffnt",
+   "size": 279144,
+   "sha256": "48019ac4cfa04f92ac7f7198b80de67c0715f7665e142e8180cdaa3a1c1e99a0"
+  },
+  {
+   "path": "romfs/ui/font/bin/or_font.bfotf",
+   "size": 9168,
+   "sha256": "c490c35eabefdea8daa4b47717347941d9574569f60e42416f3f75b9444bb6d0"
+  },
+  {
+   "path": "romfs/ui/font/bin/or_font_eng.bfotf",
+   "size": 8712,
+   "sha256": "6d444444b24d42cfd095dcea0fdb4db2afa8d89b594ecf0a07965a1e81e5a1d7"
+  }
+ ],
+ "count": 145,
+ "total_bytes": 479542635
+}

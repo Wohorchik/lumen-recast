@@ -1,0 +1,75 @@
+// Checks IniFile against the runtime's reading rules (cfg.c cfg_load/add) and the launcher's in-place writing.
+#include <cstdio>
+#include <string>
+
+#include "../ini.h"
+
+static int fails;
+#define CHECK(c, what)                                                                                                 \
+    do {                                                                                                               \
+        if (!(c)) {                                                                                                    \
+            printf("FAIL: %s\n", what);                                                                                \
+            fails++;                                                                                                   \
+        } else printf("ok:   %s\n", what);                                                                             \
+    } while (0)
+
+int main() {
+    IniFile f;
+    std::string v;
+
+    f.parse("\xEF\xBB\xBF[display]\r\nfullscreen = 1\r\nupscaler = fsr\r\ndlaa = 1\r\n");
+    CHECK(f.get("fullscreen", &v) && v == "1", "BOM and CRLF are read");
+    CHECK(f.get("TOTK_DLAA", &v) && v == "1", "TOTK_ prefix and case are ignored");
+    CHECK(!f.get("fps_limit", &v), "missing key is unset");
+
+    f.parse("a = 1\nA = 2\n");
+    CHECK(f.get("a", &v) && v == "2", "the later line wins");
+
+    f.parse("fps_limit = 30\nfps_limit =\nq = 5\nq = \"\"\n");
+    CHECK(f.get("fps_limit", &v) && v == "30" && f.get("q", &v) && v == "5",
+          "a later empty value is skipped and keeps the earlier one (cfg.c add)");
+    f.unset("fps_limit");
+    CHECK(!f.get("fps_limit", &v), "unset clears a key that also has an empty line");
+
+    f.parse("x = \"quoted value\"\ny =\n# z = 5\n; w = 6\nnoequals\n");
+    CHECK(f.get("x", &v) && v == "quoted value", "quotes are dropped");
+    CHECK(!f.get("y", &v), "empty value counts as unset");
+    CHECK(!f.get("z", &v) && !f.get("w", &v), "comment lines are not settings");
+
+    f.parse("[display]\r\n# fps_limit = 60\r\nfullscreen = 1\r\n\r\n[audio]\r\nvolume = 80\r\n");
+    f.set("fullscreen", "0", "display");
+    CHECK(f.text() == "[display]\r\n# fps_limit = 60\r\nfullscreen = 0\r\n\r\n[audio]\r\nvolume = 80\r\n",
+          "set rewrites the existing line in place and keeps CRLF");
+    f.set("vk_present", "fifo", "display");
+    CHECK(f.text() ==
+              "[display]\r\n# fps_limit = 60\r\nfullscreen = 0\r\nvk_present = fifo\r\n\r\n[audio]\r\nvolume = 80\r\n",
+          "set adds a new key at the end of its section, before the blank line");
+    f.set("gpu", "vulkan", "z-a");
+    CHECK(f.get("gpu", &v) && v == "vulkan" && f.text().find("\r\n\r\n[z-a]\r\ngpu = vulkan\r\n") != std::string::npos,
+          "set creates a missing section at the end");
+    CHECK(f.unset("volume") && !f.get("volume", &v) && f.text().find("# volume = 80") != std::string::npos,
+          "unset comments the line out");
+
+    f.parse("dlaa = 0\nDLAA = 1\n");
+    f.set("dlaa", "0", "display");
+    CHECK(f.text() == "# dlaa = 0\ndlaa = 0\n" && f.get("dlaa", &v) && v == "0",
+          "set comments out earlier duplicates and keeps LF");
+
+    f.parse("fullscreen = 1\n");
+    f.set("fullscreen", "1", "display");
+    CHECK(!f.dirty(), "setting the same value does not mark the file changed");
+
+    f.parse("");
+    f.set("fps_limit", "60", "frame rate");
+    CHECK(f.text() == "[frame rate]\r\nfps_limit = 60\r\n", "an empty file gets a section and CRLF");
+
+    // round trip through the disk, in the current folder (the build folder)
+    f.parse("\xEF\xBB\xBF[display]\nfullscreen = 1\n");
+    f.set("dlaa", "1", "display");
+    CHECK(f.save(L"test-roundtrip.ini"), "save writes the file");
+    IniFile g;
+    CHECK(g.load(L"test-roundtrip.ini") && g.text() == f.text(), "load reads back the same bytes, BOM and LF kept");
+    CHECK(g.load(L"no-such-file.ini") && g.lines().empty(), "a missing file loads as empty");
+    printf("%s\n", fails ? "FAILED" : "ALL OK");
+    return fails != 0;
+}

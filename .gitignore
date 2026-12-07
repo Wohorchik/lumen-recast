@@ -1,0 +1,77 @@
+# Game data and anything derived from it: never commit these.
+# The tools write them under build/ and generated/ (see docs/building.md).
+build/
+generated/
+*.nsp
+*.nsz
+*.xci
+*.nca
+*.nso
+*.nro
+*.keys
+prod.keys
+title.keys
+romfs/
+exefs/
+romfs-index.bin
+romfs-patches*/
+ui-icons*.bin
+shader-cache/
+*.trpfd
+*.trpak
+*.bffnt
+*.bfttf
+
+# Local configuration and personal paths
+config.local.toml
+totk.ini
+profile/
+profile-*/
+mystery_gift/
+logs/
+*.log
+*.etl
+*.dmp
+
+# Caches and tool state
+__pycache__/
+*.pyc
+.venv/
+.venv-py314/
+.codex/
+.claude/
+.mcp.json
+AGENTS.md
+CLAUDE.md
+.vs/
+.idea/
+*.user
+
+# Build outputs
+*.o
+*.obj
+*.exe
+*.dll
+*.lib
+*.a
+*.pdb
+CMakeCache.txt
+CMakeFiles/
+build.ninja
+.ninja_*
+
+# Local toolchains and upstream checkouts (not in this repository)
+toolchain/
+refs/
+
+# Lumen Recast settings file, working leftovers, local-only material
+lumen.ini
+*.bak
+*.bak-*
+*.orig-*
+*.tmp
+recomplauncher-submit-draft.md
+recomplauncher.draft.json
+tools/ultrawide_layout.py
+# the Russian font skeletons are our own drawn glyphs, not game fonts
+!ru-patcher/data/fonts-skel/*.bffnt

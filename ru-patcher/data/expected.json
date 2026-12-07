@@ -1,0 +1,18 @@
+{
+  "arc/data.trpfd": {
+    "size": 9877520,
+    "sha256": "D1BEB3763DEAB33691C5930E026006278F4586DAC094F8D0EA2494ECB6F851F8",
+    "romfs_offset": 512
+  },
+  "data_trpfd_after_inplace_sha256": "07B98A26228CDC8BE2F7193B125574390F9EDDD6E7B44AE219FDB67A9C0BE650",
+  "fonts": {
+    "font_din_24_28.bffnt": "6611d43161eeddd1110e6fdd53c73c11d16cf4c7b4578284d07d23584bc05146",
+    "font_din_26_30.bffnt": "f5cef3559e44e616a1bd8a62bd065d822346a0f08e98cd1ee045d12497645b13",
+    "font_din_26_30_bold.bffnt": "00428a6112c8ed2a1bb0e922de5f286a82b8310b8c4b4b1f0b9bb20e90a520b3",
+    "font_din_30_34_bold.bffnt": "75b6abfbb7fe355a7882357e0e782d972b8c1fde1d6842ccab4bc7552e127f6d",
+    "font_din_38_42_bold.bffnt": "79c53e2cfaeeda63dd1cf6355824427a0ab3e54d3f54d740024cbaac9f3d0763",
+    "font_din_42_52_bold.bffnt": "2f54a39d3d62185e857dc0fd121c970608a3acf3d2ff2f00b6a21cb63c1d23c0",
+    "font_din_52_64_bold.bffnt": "e31dcb5726fe29a2e9264fa9968138d48c156f09ac32d73f1a06be776bc167de"
+  },
+  "data_trpfd_after_inplace_sha256_base": "ACB39A6751D29EE89263406EC641D5D1715FF0D3D90FB02D7746E21DE480592E"
+}

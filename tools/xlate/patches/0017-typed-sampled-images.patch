@@ -1,0 +1,124 @@
+--- a/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
++++ b/src/Ryujinx.Graphics.Shader/IGpuAccessor.cs
+@@ -421,4 +421,6 @@
+             return SamplerType.Texture2D;
+         }
++
++        AttributeType QuerySampledTextureType(int handle, int cbufSlot, bool separate) => AttributeType.Float;
+ 
+         /// <summary>
+--- a/src/Ryujinx.Graphics.Shader/StructuredIr/TextureDefinition.cs
++++ b/src/Ryujinx.Graphics.Shader/StructuredIr/TextureDefinition.cs
+@@ -11,4 +11,5 @@
+         public TextureFormat Format { get; }
+         public TextureUsageFlags Flags { get; }
++        public AttributeType SampledType { get; }
+ 
+         public TextureDefinition(
+@@ -20,5 +21,6 @@
+             SamplerType type,
+             TextureFormat format,
+-            TextureUsageFlags flags)
++            TextureUsageFlags flags,
++            AttributeType sampledType = AttributeType.Float)
+         {
+             Set = set;
+@@ -30,4 +32,5 @@
+             Format = format;
+             Flags = flags;
++            SampledType = sampledType;
+         }
+ 
+@@ -38,5 +41,5 @@
+         public TextureDefinition SetFlag(TextureUsageFlags flag)
+         {
+-            return new TextureDefinition(Set, Binding, ArrayLength, Separate, Name, Type, Format, Flags | flag);
++            return new TextureDefinition(Set, Binding, ArrayLength, Separate, Name, Type, Format, Flags | flag, SampledType);
+         }
+     }
+--- a/src/Ryujinx.Graphics.Shader/Translation/ResourceManager.cs
++++ b/src/Ryujinx.Graphics.Shader/Translation/ResourceManager.cs
+@@ -382,5 +382,8 @@
+                 meta.Type,
+                 info.Format,
+-                meta.UsageFlags);
++                meta.UsageFlags,
++                !isImage && meta.Type != SamplerType.None && arrayLength == 1 && !meta.Type.HasFlag(SamplerType.Shadow)
++                    ? _gpuAccessor.QuerySampledTextureType(handle, cbufSlot, separate)
++                    : AttributeType.Float);
+ 
+             if (isImage)
+--- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SamplerDeclaration.cs
++++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/SamplerDeclaration.cs
+@@ -10,4 +10,6 @@
+         public readonly Instruction Image;
+         public readonly bool IsIndexed;
++        public readonly Instruction SampledScalarType;
++        public readonly bool IntegerSampled;
+ 
+         public SamplerDeclaration(
+@@ -16,5 +18,7 @@
+             Instruction sampledImagePointerType,
+             Instruction image,
+-            bool isIndexed)
++            bool isIndexed,
++            Instruction sampledScalarType,
++            bool integerSampled)
+         {
+             ImageType = imageType;
+@@ -23,4 +27,6 @@
+             Image = image;
+             IsIndexed = isIndexed;
++            SampledScalarType = sampledScalarType;
++            IntegerSampled = integerSampled;
+         }
+     }
+--- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Declarations.cs
++++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Declarations.cs
+@@ -163,4 +163,10 @@
+                 SpvInstruction imageType;
+                 SpvInstruction sampledImageType;
++                SpvInstruction sampledScalarType = sampler.SampledType switch
++                {
++                    AttributeType.Uint => context.TypeU32(),
++                    AttributeType.Sint => context.TypeS32(),
++                    _ => context.TypeFP32(),
++                };
+ 
+                 if (sampler.Type != SamplerType.None)
+@@ -177,5 +183,5 @@
+ 
+                     imageType = context.TypeImage(
+-                        context.TypeFP32(),
++                        sampledScalarType,
+                         dim,
+                         sampler.Type.HasFlag(SamplerType.Shadow),
+@@ -214,5 +220,7 @@
+                     sampledImagePointerType,
+                     sampledImageVariable,
+-                    sampler.ArrayLength != 1));
++                    sampler.ArrayLength != 1,
++                    sampledScalarType,
++                    sampler.SampledType is AttributeType.Uint or AttributeType.Sint));
+                 context.SamplersTypes.Add(new(sampler.Set, sampler.Binding), sampler.Type);
+ 
+--- a/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
++++ b/src/Ryujinx.Graphics.Shader/CodeGen/Spirv/Instructions.cs
+@@ -1417,5 +1417,5 @@
+             bool colorIsVector = isGather || !isShadow;
+ 
+-            SpvInstruction resultType = colorIsVector ? context.TypeVector(context.TypeFP32(), 4) : context.TypeFP32();
++            SpvInstruction resultType = colorIsVector ? context.TypeVector(declaration.SampledScalarType, 4) : context.TypeFP32();
+ 
+             if (intCoords)
+@@ -1467,4 +1467,10 @@
+             if (colorIsVector)
+             {
++                // Sampled integers are register bits, not numeric float conversions.
++                if (declaration.IntegerSampled)
++                {
++                    result = context.Bitcast(context.TypeVector(context.TypeFP32(), 4), result);
++                }
++
+                 swizzledResultType = texOp.GetVectorType(swizzledResultType);
+ 

@@ -1,0 +1,3 @@
+/* The icon of LumenRecast-Setup.exe: runtime/lumen.ico, the Lumen Recast icon. tools/make_release.py compiles this file with
+   llvm-windres -I runtime and links it with launcher.c. */
+1 ICON "lumen.ico"
