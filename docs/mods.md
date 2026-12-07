@@ -24,7 +24,7 @@ The mod loader (`runtime/mods.c`, `runtime/romfs.c`) is shared with the base pro
    An archive laid out for a Switch SD card or an emulator works as it is. Inside the mod's folder the port also finds
    `atmosphere\contents\0100F43008C44000\romfs`, `contents\0100F43008C44000\romfs` and `0100F43008C44000\romfs`, the
    same places for `exefs`, and `atmosphere\exefs_patches\<name>\` for code patches.
-3. Start the game. A mod that patches the game's code makes the game rebuild itself first (see Code patches below).
+3. Start the game. A mod that patches the game's code does not work yet (see Code patches below).
 4. Open the Mods tab to check the mod. Each row says how many game files the mod replaces and adds, and why a part of it is not used.
 
 ## Order and switches
@@ -44,32 +44,16 @@ The port merges the game's resource size table on its own when the RomFS has one
 
 ## Code patches (ExeFS)
 
-A mod with `.ips` or `.pchtxt` files patches the game's code. A patch is for one game update: an `.ips` file is named
-after the build id of the update's code (for Z-A 2.0.2, `B1F12FD919EAE86A`), a `.pchtxt` file names it on its `@nsobid` line. The game's code is compiled
-ahead of time, so these patches are built into `lumen.exe`:
-
-1. The first start after such a mod is added closes the game and opens the setup's rebuild window. The rebuild takes
-   a few minutes (the shaders stay prepared), then the game starts again. Saves and settings are kept.
-2. Until the rebuild succeeds, the whole mod stays off, its other files included.
-3. After the rebuild the mod switches on and off from the Mods tab like any other, without another rebuild.
-
-The rebuild needs the setup folder the game was installed from. When that folder was moved or deleted, run
-the setup again on the same install folder. `mods_rebuild = off` under `[mods]` in
-`lumen.ini` turns the automatic rebuild off. Not verified for Z-A: the headless setup that builds a Z-A install (`installer/prepare_za.py`, [installer.md](installer.md)) does not run `tools/exefs_patches.py` and does not write `build-cache\rebuild.txt`, which the game's rebuild step needs, so a mod with code patches probably stays off on a Z-A install ("no build-cache/rebuild.txt" in the log).
-
-A code patch over one of the port's own patches (the 60 FPS patch and the other entries under
-**Built into the port**) turns that built-in patch off while the mod is on. The mod's row names it.
-
-A patch file may also change the game's data (constants and tables in its `.rodata` and `.data`). Those bytes are
-stored into the loaded game at start, before it runs. When two mods write the same bytes, the higher one wins,
-as with files.
+Code patches (`.ips`, `.pchtxt`) are not applied by a game built with this release. The game's code is compiled ahead
+of time, so a patch has to be built into `lumen.exe`, and the setup (`installer/prepare_za.py`,
+[installer.md](installer.md)) does not do that. Going by the code (not tried), a mod with code patches stays off, its other files included, and the
+log says why ("no build-cache/rebuild.txt").
 
 ## Renaming a mod folder
 
 The port keys a mod by its folder name. A renamed folder counts as a new mod:
 
-- it moves below the mods the list names, and comes back switched on;
-- its code patches are built again, so the next start runs the rebuild.
+- it moves below the mods the list names, and comes back switched on.
 
 Rename mod folders before you set them up in the menu, not after.
 

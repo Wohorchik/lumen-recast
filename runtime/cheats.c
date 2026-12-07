@@ -441,7 +441,7 @@ static void plain_name(char *s) {
 }
 
 // ---- rebuild: code cheats and ExeFS patches the build lacks
-// The setup writes build-cache\rebuild.txt (installer/steps.py write_rebuild_command), the command that starts its
+// The base project's setup wrote build-cache\rebuild.txt (this release's does not), the command that starts its
 // window in rebuild mode on this install folder, one argument per line. When an enabled mod has code cheats this build
 // lacks (CHEAT_REBUILD) or ExeFS patch files it lacks (mods_exefs_pending), the game runs it and exits; the setup lifts
 // and compiles them in and starts the game again.

@@ -334,7 +334,7 @@ static const char *raw_get(const char *name) {
 
 // ---- the screen's shape (desktop): a primary display of another shape than 16:9 gives output_res a default of that
 // shape while neither the environment nor lumen.ini sets it, so the first start fills the screen instead of a 16:9
-// picture between black bars. The sizes are the ones the installer lays the HUD out for (installer/steps.py
+// picture between black bars. The sizes are the ones the base project lays the HUD out for (its
 // ASPECT_SIZES, ui/menu.cpp row_output_res): of the display's shape within 1%, the smallest at least 1080 high that fits
 // the display, else the largest that fits. A 16:9 display, an unknown one or one of another shape keeps 1920x1080.
 // Xbox or keyboard prompts keep 1920x1080 too: the setup builds their folders for 16:9 only (romfs.c overlay_init), so

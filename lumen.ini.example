@@ -365,9 +365,8 @@
 # mods_order =
 # Mods switched off, names separated by |.
 # mods_disabled =
-# auto: when an enabled mod has cheats that change the game's code and the game was built without them, the game starts
-# the setup's rebuild at start (a few minutes) and starts again after it. off: the game starts with the code it has.
-# A rebuild that failed or was cancelled is not started again for the same cheats. Default: auto.
+# Inherited: rebuild the game for mods with code changes. It needs a command the setup of this release does not write,
+# so nothing is rebuilt. auto or off. Default: auto.
 # mods_rebuild = auto
 # Extra room in MiB (0 to 4096) for the heap the world's textures stream into, for HD texture packs. Packs made for
 # emulators with 8 GB of DRAM grow it in their own HeapDef table (System/HeapSize/Product.Nin_NX_NVN.HeapDef.byml.zs):

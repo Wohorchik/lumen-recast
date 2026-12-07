@@ -18,7 +18,7 @@ from it may be shared.
 2. Check the build without the game: `lumen.exe --selftest` must print a pass.
 3. To run the build on another of your machines, package a portable folder ([building.md](building.md), "Portable
    folder"). The folder holds game code: for your own machines only.
-4. The installer ([installer.md](installer.md)) is the other route to a machine without the toolchain: it builds the
+4. The setup ([installer.md](installer.md)) is the other route to a machine without the toolchain: it builds the
    game there from your own files. No installer release is published yet.
 
 ## Run and collect the log
@@ -75,8 +75,8 @@ report a problem with mods, list them with their download links.
 
 ## Steam Deck
 
-Build or install on Linux ([installer.md](installer.md), "Linux release"), in Desktop Mode. The game then runs in either
-mode; for Game Mode, add `totk` (the game's executable name on Linux) from the install folder to Steam as a non-Steam game. The Linux build has not been checked with Pokémon Legends: Z-A.
+Build on Linux ([building.md](building.md), "Linux (in progress)"), in Desktop Mode. The game then runs in either
+mode; for Game Mode, add `totk` (the game's executable name on Linux) from the build folder to Steam as a non-Steam game. The Linux build has not been checked with Pokémon Legends: Z-A.
 
 The game recognises the Deck (LCD and OLED) and uses its device profile for every setting `lumen.ini` does not set:
 fullscreen, the screen's own 1280x800 (16:10: the camera and interface take that shape), the game's own 3D scale,

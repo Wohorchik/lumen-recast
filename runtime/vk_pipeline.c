@@ -3096,7 +3096,7 @@ static void lb_warm_prepared(const char *dir) {
     else
         printf("prepare-shaders: %zu variants built into the driver cache on %d threads in %.0f ms\n", tried, k,
                now_ms() - LB.t0);
-    if (skipped)   // installer/steps.py Prepare reads this line
+    if (skipped)   // the count the setup can report
         printf("prepare-shaders: %llu variants skipped: the graphics driver crashed while building them in an earlier "
                "run (shader-prepare-skip.txt); they build at their first draw\n", skipped);
     free(LB.e), LB.e = NULL, LB.n = 0, LB.next = 0, LB.done = 0, LB.skipped = 0;

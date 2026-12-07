@@ -48,7 +48,7 @@ PATH:
 - `unicode.patch`: a manifest with `<activeCodePage>UTF-8</activeCodePage>`, so paths under a non-ASCII user profile
   reach it intact;
 - `mbedtls-asm-clobbers.patch`: the `memory` and `cc` clobbers the bundled mbedtls 2.6.1's x86-64 multiply asm lacks.
-  Without them a clang build (the Linux release) fails every RSA signature check and the update merge stops.
+  Without them a clang build (a Linux build) fails every RSA signature check and the update merge stops.
 
 hactool reads `-k <prod.keys>`; MSYS2 shells set `HOME`, which hides its default key location, so pass `-k` there.
 

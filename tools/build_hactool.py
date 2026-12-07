@@ -131,7 +131,7 @@ def main():
     ap.add_argument('--src', type=Path, default=ROOT / 'toolchain' / 'src' / 'hactool', help='source checkout')
     ap.add_argument('--out', type=Path, default=ROOT / 'toolchain' / 'hactool', help='where hactool(.exe) goes')
     ap.add_argument('--cc', help='Linux: the C compiler command for hactool and its bundled mbedtls, for example '
-                                 '"clang --sysroot=DIR" (tools/make_release_linux.py); default cc')
+                                 '"clang --sysroot=DIR"; default cc')
     ap.add_argument('--toolchain', type=Path, help='Windows: an llvm-mingw directory; builds without MSYS2 or make')
     ap.add_argument('--direct', action='store_true', help='build without make using --cc and --ar (any system)')
     ap.add_argument('--ar', default='ar', help='with --direct: the archiver command (default ar)')
