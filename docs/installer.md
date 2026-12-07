@@ -1,6 +1,6 @@
 # Installer
 
-A public release that turns the player's own game files into a playable Pokémon Legends: Z-A folder (version 2.0.2). The release carries no game data and no code derived from the game: the setup builds the game on the player's machine. The installed folder holds only the game; the setup and its tools stay outside it.
+A public release that turns the player's own game files into a playable Pokémon Legends: Z-A folder (version 2.0.2). The release carries no game data and no code derived from the game: the setup builds the game on the player's machine. The setup and its tools stay outside the game folder; only its work files (`prepare-work\`) go inside it unless `--work` names another place.
 
 The setup is `installer/prepare_za.py`, which `LumenRecast.exe --prepare` runs. It has no window of its own; the Lumen Recast launcher starts it and reports its exit code. The description below comes from reading its code.
 
@@ -11,7 +11,7 @@ The setup is `installer/prepare_za.py`, which `LumenRecast.exe --prepare` runs. 
    - the base game (NSP or NSZ, title `0100F43008C44000`) and the 2.0.2 update (NSP or NSZ, title `0100F43008C44800`); an NSZ is unpacked by the setup itself;
    - their `prod.keys` (read by the tools, never printed);
    - optionally an output folder (`--out`; the default is `build\lumen-prepare` of the release folder, where the launcher looks for the game).
-3. `LumenRecast.exe --prepare --base <game> --update <update> --keys <prod.keys> [--out DIR]` runs the bundled `python\python.exe installer\prepare_za.py --root <release folder>` with the same arguments, without a console window. The launcher asks, in a dialog (skipped once `buildumen-prepareoozooz.pyd` exists; with another `--out` it asks every run), whether the Oodle decompressor ooz (GPLv3, not shipped) may be downloaded from PyPI for the shader warm-up (`pyooz 0.0.8`, hash-checked); a yes adds `--ooz-consent`.
+3. `LumenRecast.exe --prepare --base <game> --update <update> --keys <prod.keys> [--out DIR]` runs the bundled `python\python.exe installer\prepare_za.py --root <release folder>` with the same arguments, without a console window. The launcher asks, in a dialog (skipped once `build\lumen-prepare\ooz\ooz.pyd` exists; with another `--out` it asks every run), whether the Oodle decompressor ooz (GPLv3, not shipped) may be downloaded from PyPI for the shader warm-up (`pyooz 0.0.8`, hash-checked); a yes adds `--ooz-consent`.
 4. Waits for the setup, one time. It exits with a code the launcher passes on: 0 ready, 1 the ExeFS is missing or unreadable (also a file missing from `bin`, or the bundled Python not starting), 2 the game is not 2.0.2 (the message names the file, the expected build id and the one found), 3 lifting or `build_game.py` failed, 4 extracting the ExeFS or RomFS failed.
 5. Plays `lumen.exe` from the output folder. The source NSP, NSZ or XCI can be deleted.
 
@@ -26,6 +26,8 @@ The game folder after a successful run (`prepare_za.py` writes `.lumen-ready` la
   expected-local.json            SHA-256 of the modules of your own ExeFS (made on your machine, never shipped)
   tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader warm-up
   ooz/ooz.pyd                    only when you agreed to the download
+  pipeline-keys-starter.bin      the starter pipeline keys
+  prepare-work/                  the setup's work files (the lifted code)
   .lumen-ready
 ```
 
@@ -57,7 +59,7 @@ The unpacked release; `tools/make_release.py` assembles it and `--zip` packs it:
 ```
 LumenRecast.exe       the launcher (launcher-lumen/: Dear ImGui over DirectX 11); --prepare runs installer/prepare_za.py
 installer/            prepare_za.py and za_check.py
-python/               Python 3.14.9 embeddable + numpy, lz4, cryptography, cffi, pycparser (+ tkinter)
+python/               Python 3.14.9 embeddable + numpy, lz4, cryptography, cffi, pycparser, fontTools, Pillow (+ tkinter)
 recomp/, tools/       the lifter and the build, extraction and shader scripts the setup runs (copied from the repo)
 games/                the game profiles (games/za: ids and version values, no game data)
 shader-prep/          Z-A's first-start shader warm-up: prepare_shaders.py, ooz_fetch.py, za-shader-list.bin

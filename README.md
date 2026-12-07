@@ -26,7 +26,7 @@ A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game'
 | `ru-patcher/` | Builds the Russian mod from your own RomFS (`make-russian.bat`). |
 | `tools/` | Extraction, build and check scripts. `tools/vendor/` holds unmodified upstream code (MacNativeGames, Ryujinx), see its licence files. `tools/xlate/` is the shader translator. |
 | `games/za/` | The game profile (ids and version values, no game data). |
-| `tests/` | Tests for the recompiler, the runtime helpers and the installer. |
+| `tests/` | Tests for the recompiler, the runtime helpers and the extraction tools. |
 | `docs/` | Build, architecture and user notes. |
 
 ## Building
@@ -84,7 +84,7 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 | `ru-patcher/` | Собирает русский мод из вашего RomFS (`make-russian.bat`). |
 | `tools/` | Скрипты извлечения, сборки и проверки. В `tools/vendor/` лежит неизменённый код других проектов (MacNativeGames, Ryujinx), см. их файлы лицензий. `tools/xlate/` это транслятор шейдеров. |
 | `games/za/` | Профиль игры (идентификаторы и значения версий, без данных игры). |
-| `tests/` | Тесты рекомпилятора, вспомогательного кода среды выполнения и установщика. |
+| `tests/` | Тесты рекомпилятора, вспомогательного кода среды выполнения и инструментов распаковки. |
 | `docs/` | Заметки по сборке, архитектуре и для пользователей. |
 
 ## Сборка

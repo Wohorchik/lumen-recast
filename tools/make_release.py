@@ -117,7 +117,7 @@ LLVM_BIN = {'clang.exe', 'clang++.exe', 'clang-23.exe', 'ld.lld.exe', 'llvm-ar.e
 LLVM_SKIP_DIRS = {'aarch64-w64-mingw32', 'armv7-w64-mingw32', 'i686-w64-mingw32', 'busybox', 'python', 'share'}
 LLVM_SKIP_SUFFIXES = {'.idl', '.tlb'}
 
-# tools/ files the installer steps run (and what they import), copied from the repo.
+# tools/ files copied from the repo into the release folder.
 TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_content.py', 'check_isa.py', 'extract.py',
                'hostmem.py', 'make_romfs_patches.py', 'ncz.py', 'pack_shader_cache.py',
                'romfs_index.py', 'shader_census.py', 'shader_list.py', 'cheats.py',
@@ -131,7 +131,7 @@ OPTIONAL_TOOLS_FILES = ['ultrawide_layout.py']
 # ooz is not shipped: GPLv3, and the project is MIT. prepare_za.py fetches ooz/ooz.pyd on the player's PC (ooz_fetch.py).
 SHADER_PREP_FILES = ['prepare_shaders.py', 'ooz_fetch.py', 'za-shader-list.bin', 'pipeline-keys-starter.bin']
 TOOLS_DIRS = ['vendor/macnativegames', 'data']   # data/: expected hashes
-RUNTIME_SUFFIXES = {'.h', '.inc', '.ico'}   # .ico: the installer window icon
+RUNTIME_SUFFIXES = {'.h', '.inc', '.ico'}   # .ico: the exe icons
 
 PROBES = ['--probe-kernel', '--probe-vkexec', '--probe-nvn-tex', '--probe-shader']
 
