@@ -203,10 +203,10 @@ The same trace logs up to eight stencil sampled-view bindings to identify draws 
 
 These are read straight from the environment. `lumen.ini` has no key for them.
 
-- `LUMEN_CONSOLE=1` (or `TOTK_CONSOLE=1`): keeps the console window that the game otherwise closes or does not open.
+- `LUMEN_CONSOLE` (or `TOTK_CONSOLE`), set to anything but 0: keeps the console window that the game otherwise closes or does not open.
 - `LUMEN_PYTHON=<python.exe>`: the Python that runs the first-start shader preparation; without it, `python` from PATH. The launcher sets it.
 - `TOTK_MOUSE_LOOK=0`: turns off the Z-A mouse look, so the mouse only drives the virtual right stick.
-- `TOTK_CRASH_SELF_DUMP=<file>`: on a crash, writes a small minidump to that file.
+- `TOTK_CRASH_SELF_DUMP=<file>`: on a crash, writes a minidump (with the data segments) to that file.
 - `TOTK_FIRST_FAULT_FILE=<file>`: appends the first exceptions of the process to that file, with registers and stack words.
 - `TOTK_WATCH_FN=0x<address>,...`: logs the first entry of each listed game function with its caller (up to 16).
 - `TOTK_PREP_SPLASH_MONITOR=secondary`: shows the first-start progress window on the second monitor (for test runs).
