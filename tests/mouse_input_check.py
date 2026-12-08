@@ -43,11 +43,13 @@ int64_t frame_step_world_us(void) { return test_world; }
 void rt_log(const char *fmt, ...) { (void)fmt; }
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
-static int foreground;
-int ikb_captured(void) { return 0; }
+static int foreground, captured, raw_x, takes;
+static uint64_t now=1000000000ull;
+int ikb_captured(void) { return captured; }
 int ikb_foreground(void) { return foreground; }
-void ikb_mouse_take(int32_t *x,int32_t *y) { *x=*y=0; }
-uint64_t plat_now_ns(void) { return 1000000000ull; }
+void ikb_mouse_take(int32_t *x,int32_t *y) { takes++; *x=raw_x; *y=0; }
+uint64_t plat_now_ns(void) { return now; }
+void input_mouse_stick(int32_t dx,int32_t dy,double dt,float sens,int32_t out[2]) { (void)dt;(void)sens; out[0]=dx;out[1]=dy; }
 int main(int argc,char **argv) {
     assert(argc==2); script_path=argv[1];
     uint64_t buttons=0; int32_t left[2]={0},right[2]={0},dx,dy;
@@ -80,6 +82,17 @@ int main(int argc,char **argv) {
     rt_za_mouse_look(&c);
     assert(fabs(add[0]+100*rad)<1e-6 && fabs(add[1]+40*rad)<1e-6);
     puts("mouse input: mouse look adds the counts to the camera angles once passed");
+
+    // The mouse as the right stick: not while the mouse look runs, again once the camera updates stop
+    int32_t stick[2];
+    captured=1; raw_x=500; takes=0;
+    gfx_counters.frames=1; mouse_camera(stick);
+    assert(!stick[0] && !stick[1] && !takes);
+    now+=200000000ull; gfx_counters.frames=2; mouse_camera(stick);
+    assert(stick[0]==500 && !stick[1] && takes==1);
+    captured=0; mouse_camera(stick);
+    assert(!stick[0] && !stick[1]);
+    puts("mouse input: stick emulation off during the mouse look, back after it passed");
 }
 '''
 
