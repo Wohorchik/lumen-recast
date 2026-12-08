@@ -690,6 +690,12 @@ def write_zip(out, path):
                 info.external_attr = 0o644 << 16
                 z.writestr(info, p.read_bytes(), compresslevel=6)
     print(f'{path}: {mib(path.stat().st_size)}')
+    # Published beside the zip, in the sha256sum format, so a download can be checked.
+    sums = path.with_name(path.name + '.sha256')
+    sums.write_text(f'{sha256_file(path)}  {path.name}
+', encoding='ascii', newline='
+')
+    print(f'{sums}: written')
 
 
 def prove(out, cpu='v3'):
@@ -722,7 +728,7 @@ def prove(out, cpu='v3'):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--out', type=Path, required=True, help='release folder (replaced)')
-    ap.add_argument('--zip', type=Path, help='also write the folder as this zip')
+    ap.add_argument('--zip', type=Path, help='also write the folder as this zip, with <zip>.sha256 beside it')
     ap.add_argument('--prove', action='store_true', help='only run the compile-and-probe check on an existing folder')
     ap.add_argument('--cpu', choices=('v2', 'v3'), default='v3',
                     help='--prove: build and run the check for this CPU level (default v3)')
