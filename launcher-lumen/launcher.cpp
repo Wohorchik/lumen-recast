@@ -115,9 +115,9 @@ static const Choice kRes[] = {{"", "Авто"},
                               {"1920x1080", "1920 × 1080"},
                               {"2560x1440", "2560 × 1440"},
                               {"3840x2160", "3840 × 2160"}};
-static const Choice kFps[] = {{"30", "30"}, {"60", "60"}, {"display", "Без ограничения"}};
+static const Choice kFps[] = {{"30", "30"}, {"60", "60"}};
 static const Choice kScene[] = {{"off", "Выкл"}, {"fsr3", "FSR 3"}};
-static const Choice kDlss[] = {{"dlaa", "DLAA (без масштабирования)"},
+static const Choice kDlss[] = {{"dlaa", "DLAA (рекомендуется)"},
                                {"quality", "DLSS Качество"},
                                {"balanced", "DLSS Баланс"},
                                {"performance", "DLSS Производительность"}};
@@ -149,16 +149,16 @@ struct Item {
 };
 
 static Item g_items[] = {
-    {"output_res", "display", P_MAIN, K_CHOICE, "Разрешение игры",
-     "Авто — по размеру экрана. Применяется при запуске.", CH(kRes), 0, 0, ""},
+    {"output_res", "display", P_MAIN, K_CHOICE, "Размер окна",
+     "Авто — по размеру экрана. На чёткость 3D не влияет.", CH(kRes), 0, 0, ""},
     {"fullscreen", "display", P_MAIN, K_BOOL, "Полный экран", "F11 в игре тоже переключает.", nullptr, 0, 0, 0, "0"},
-    {"fps_limit", "frame rate", P_MAIN, K_CHOICE, "Лимит кадров", "30 и 60 — точные. Без ограничения — как есть.",
+    {"fps_limit", "frame rate", P_MAIN, K_CHOICE, "Лимит кадров", "Выше 60 эта игра не работает.",
      CH(kFps), 0, 0, "60"},
     {"vk_present", "display", P_MAIN, K_CHOICE, "Вывод кадров", "VSync убирает разрывы кадра.",
      CH(kPresent), 0, 0, "mailbox"},
     {"dlaa", "display", P_GFX, K_BOOL, "DLAA (сглаживание NVIDIA)",
      "Видеокарты RTX и nvngx_dlss.dll рядом с игрой.", nullptr, 0, 0, 0, "0"},
-    {"dlss", "display", P_GFX, K_CHOICE, "Режим DLSS", "Нужен включённый DLAA и nvngx_dlss.dll рядом с игрой.",
+    {"dlss", "display", P_GFX, K_CHOICE, "Режим DLSS", "Разрешение 3D от режима пока не меняется. Нужен включённый DLAA.",
      CH(kDlss), 0, 0, "dlaa"},
     {"scene_upscaler", "display", P_GFX, K_CHOICE, "Масштабирование FSR", "Выкл — без FSR. FSR 3 — апскейлер сцены.",
      CH(kScene), 0, 0, "off"},
@@ -259,6 +259,10 @@ static void load_model() {
     for (int i = 0; i < kItemCount; i++)
         if (!strcmp(g_items[i].key, "prompts") && g_items[i].loaded.empty() && legacy_xbox_prompts())
             g_items[i].loaded = g_items[i].value = "xbox";
+    // Z-A runs at 30 or 60: another rate in the file (display, 120) gives 60, shown so and left as written.
+    for (int i = 0; i < kItemCount; i++)
+        if (!strcmp(g_items[i].key, "fps_limit") && !g_items[i].loaded.empty() && g_items[i].loaded != "30")
+            g_items[i].loaded = g_items[i].value = "60";
     // «Авто» is kept as a marker (output_res_auto = 1) next to the size the launcher wrote at the last start.
     std::string auto_mark;
     if (g_game.ini.get("output_res_auto", &auto_mark) && auto_mark == "1") {
@@ -377,7 +381,7 @@ static bool launch_game(std::string *err) {
         g.ini.set("window_size", v, "display");
         g.ini.set("output_res_auto", "1", "display");
         if (g.ini.dirty() && !g.ini.save(g.ini_path)) {
-            *err = "Не удалось записать " + narrow(g.ini_path) + " с авто-разрешением. Снимите защиту с файла.";
+            *err = "Не удалось записать " + narrow(g.ini_path) + " с авто-размером окна. Снимите защиту с файла.";
             return false;
         }
     }
@@ -1303,7 +1307,7 @@ static void screen_settings(ImVec2 size, float s) {
     ImGui::PopStyleVar();
     ImGui::Dummy(ImVec2(0, 6 * s));
     switch (g_page) {
-    case P_GFX: page_note("Масштаб сцены, FSR, цвет, HDR и тени меняются в игре: F1."); break;
+    case P_GFX: page_note("FSR, цвет, HDR и тени меняются в игре: F1."); break;
     case P_LANG: page_note("Русский текст игры ставится модом."); break;
     case P_INPUT: page_note("Клавиши назначаются в игре: F1, «Управление»."); break;
     case P_PATHS: page_note("Относительный путь считается от папки игры."); break;
