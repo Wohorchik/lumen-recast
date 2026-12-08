@@ -282,7 +282,7 @@ static int ml_on(void) {
 static int ml_active(uint64_t now) {
     return ml_on() && ml_seen_ns && now - ml_seen_ns < 150000000ull;
 }
-// The camera's yaw and pitch deltas for this update: the mouse counts times TOTK_MOUSE_DEG (MOUSE_DEG row, default 0.10
+// The camera's yaw and pitch deltas for this update: the mouse counts times TOTK_MOUSE_SENS times TOTK_MOUSE_DEG (MOUSE_DEG row, default 0.10
 // degrees a count, range 0.025 to 0.275), in radians. Counts are taken once here.
 static unsigned ml_deg_seen;
 static double ml_deg = 0.10;
@@ -304,7 +304,7 @@ void rt_za_mouse_look(Cpu *c) {
     // focus governs real device counts.
     input_direct_mouse_sample(ikb_foreground() || getenv("TOTK_INPUT_SCRIPT") != NULL, &dx, &dy);
     ml_seen_ns = plat_now_ns();
-    const double rad = ml_deg_get() * 3.14159265358979323846 / 180.0;
+    const double rad = ml_deg_get() * mouse_sens_get() * 3.14159265358979323846 / 180.0;
     float *add = (float *)(uintptr_t)(c->x[0] + 0x158);   // the camera's yaw delta; pitch delta is at +0x15c
     static int ml_log_n;
     float before0 = add[0], before1 = add[1];

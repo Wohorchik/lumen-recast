@@ -83,6 +83,13 @@ int main(int argc,char **argv) {
     assert(fabs(add[0]+100*rad)<1e-6 && fabs(add[1]+40*rad)<1e-6);
     puts("mouse input: mouse look adds the counts to the camera angles once passed");
 
+    // the sensitivity slider scales the camera too
+    add[0]=add[1]=0; mouse_sens=2; script_mouse[0]=100;
+    rt_za_mouse_look(&c);
+    assert(fabs(add[0]+200*rad)<1e-6);
+    mouse_sens=1;
+    puts("mouse input: mouse sensitivity scales the mouse look passed");
+
     // The mouse as the right stick: not while the mouse look runs, again once the camera updates stop
     int32_t stick[2];
     captured=1; raw_x=500; takes=0;
