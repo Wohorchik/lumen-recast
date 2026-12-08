@@ -307,18 +307,11 @@
 # tab shows each stick's deflection now, so a drifting stick's resting value can be read off.
 # lstick_deadzone = 8
 # rstick_deadzone = 8
-# Mouse camera mode: direct (default) or stick. Direct turns the camera by the raw mouse motion, the same on both axes,
-# with no stick dead zone or response curve. Z-A has no direct hook yet, so it uses stick emulation. Stick makes the
-# mouse a right stick. Neither changes the gamepad. The Controls tab changes this while the game runs.
-# mouse_mode = direct
-# Mouse camera sensitivity (0 to 10; 0 = no mouse camera and no cursor capture). With mouse_mode = direct, 1 turns the
-# camera 0.08 degrees per count, the same in every camera mode (about 14.3 cm a turn at 800 DPI).
+# Mouse camera sensitivity (0 to 10; 0 = no mouse camera and no cursor capture). It sets the speed where the mouse acts
+# as the right stick; the gameplay camera's speed is mouse_deg.
 # mouse_sens = 1
-# Degrees the mouse camera turns per mouse count (0.025 to 0.275; mouse_mode = direct). Changes while the game runs.
+# Degrees the gameplay camera turns per mouse count (0.025 to 0.275). Changes while the game runs.
 # mouse_deg = 0.10
-# The mouse's camera motion times this while aiming (0.1 to 3; mouse_mode = direct, not hooked for Z-A), on top of
-# the 0.08 degrees per count every camera turns. Changes while the game runs.
-# mouse_aim_scale = 1
 # The keyboard's sticks are all or nothing, so the game only sees a full tilt from them; while this key is held the
 # keyboard-driven stick values shrink and the keyboard can walk instead of run. Key names as in the bind_ lines below,
 # none turns it off. 0.2 to 0.9, the default holds for anything else. Only the keyboard is scaled: the mouse camera and

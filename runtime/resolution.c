@@ -1,7 +1,7 @@
 // Game resolution: the size the game composes its frame in (its output: canvas, UI and swapchain) and the size of its
 // 3D scene, above the shipped 1920x1080 and 1600x900. The game does the rendering itself, as with the community
-// resolution mods (UltraCam, Visual Fixes): the patch sets output and scene (recomp/patches-v121.txt,
-// patches-v143.txt; MacNativeGames games/totk/runtime/game_patches.c and game_patches_v143.c, MIT, Copyright (c) 2026
+// resolution mods (UltraCam, Visual Fixes): the patch sets output and scene (the base project's TotK patch tables, not in this
+// port; MacNativeGames games/totk/runtime/game_patches.c and game_patches_v143.c, MIT, Copyright (c) 2026
 // MacNativeGames contributors) make the game read both sizes from the patch page, and the texture heap that holds the
 // output- and scene-sized render targets grows with them.
 //
@@ -421,7 +421,7 @@ void res_heapdef_served(void) { R.heapdef_ok = 1; }
 
 // ---- sun shadow map size: each frame the engine sizes its shadow cascades to the area they cover, down to about 400 near
 // the ground, which draws foliage shadows blocky, and each change of size moves the shadow texels, so leaf shadows jump.
-// A fixed size (the shadow set, recomp/patches-v121.txt) keeps them still and sharper. Page +92.
+// A fixed size (the shadow set) keeps them still and sharper. Page +92.
 static void shadow_init(uint8_t *page) {
     if (!R.shadow) {
         rt_log("resolution: sun shadow map sized by the game (TOTK_SHADOW_RES=game)");
@@ -442,7 +442,7 @@ static void shadow_init(uint8_t *page) {
 static uint64_t pack(unsigned w, unsigned h) { return (uint64_t)h << 32 | w; }
 
 // TOTK_SHADOW_RANGE (percent, 50 to 400; 100 = the game's): the sun's shadow cascades end at 20, 40, 80 and 160 m.
-// Other values multiply those distances through the cascade patch set (recomp/patches-v143.txt), so the sharp first
+// Other values multiply those distances through the cascade patch set, so the sharp first
 // cascade reaches further and the visible steps between cascades move away from the player, at the cost of shadow
 // texels per metre (TOTK_SHADOW_SCALE pays that back).
 static void res_shadow_range(void) {
@@ -489,8 +489,8 @@ void res_init(void) {
     rt_patch_switch(output, R.ow != BASE_W || R.oh != BASE_H);
     rt_patch_switch(scene, scene_on);
     R.on = 1;
-    // Another shape than 16:9 (more than 1% off): the camera takes the output's ratio (recomp/patches-v121.txt and
-    // patches-v143.txt, set aspect), so a 21:9 output shows more of the world at the sides instead of a stretched 16:9 view. The HUD's layouts
+    // Another shape than 16:9 (more than 1% off): the camera takes the output's ratio (patch
+    // set aspect), so a 21:9 output shows more of the world at the sides instead of a stretched 16:9 view. The HUD's layouts
     // for that shape come from romfs-patches-<w>x<h> (romfs.c overlay_init, tools/make_romfs_patches.py --aspect).
     double ratio = (double)R.ow / R.oh, game = (double)BASE_W / BASE_H;
     int aspect = rt_patch_set("aspect");
@@ -532,7 +532,7 @@ int res_wants_wide_overlay(const unsigned out[2]) {
 }
 
 // Field of view (TOTK_FOV, percent of the game's own, 70..140, live): the camera's vertical view angle times the
-// factor on page +60 (recomp/patches-v143.txt, set fov). The horizontal angle follows through the aspect ratio. 100
+// factor on page +60 (patch set fov). The horizontal angle follows through the aspect ratio. 100
 // switches the set off, so the camera code is the game's own. Runs on a settings change (gfx_present.c
 // window_settings_live), the first time at the first present.
 #define FOV_MIN 70

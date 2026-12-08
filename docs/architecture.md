@@ -53,7 +53,7 @@ Pokémon Legends: Z-A is a third game on the same runtime. `games/za/game.toml` 
 - Portable C from MacNativeGames: threads and synchronisation, IPC, memory services, fs/RomFS, time, account, applet, audio renderer and effects. The Apple pieces (mach VM, CommonCrypto, AudioToolbox, GameController) are replaced with Win32 and SDL3.
 - SDK boundary at the `nn::*` function level, matching MacNativeGames. Only `audren:u` and `sm:` are real IPC services.
 - Window, keyboard and mouse: Win32 (`gfx_window_win.c`, `input_win.c`). Gamepad and audio output: SDL3. Voice: libopus (BSD). Movies: the SDK's `movie::Decoder` is replaced by a host VP9 decoder over libvpx (BSD, static; `runtime/ov_movie.c`), because FFmpeg from MSYS2 is a GPL build.
-- zstd: most RomFS files of the base project's game (1.4.3) are zstd frames. Its patch set `zstd` (`recomp/patches-v143.txt`) sends the game's two decoder entry points to
+- zstd: most RomFS files of the base project's game (1.4.3) are zstd frames. Its patch set `zstd` (in its patch table, not in this port) sends the game's two decoder entry points to
   libzstd on the host (`ov_zstd.c`, `TOTK_ZSTD_NATIVE`); the lifted decoder took almost three times as long. `recomp/patches-v202.txt` has no `zstd` set, so none of this applies to Z-A. Z-A's data sits in Oodle-compressed packs of `arc/data.trpfs` (`shader-prep/prepare_shaders.py` reads them with the ooz decompressor).
 - Settings and menu: every key with its default is in one table (`cfg.c`), read from `lumen.ini` and `TOTK_*`
   variables and written back when the in-game menu changes it. The menu and the performance overlay are Dear ImGui,

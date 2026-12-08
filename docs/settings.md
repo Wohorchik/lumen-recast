@@ -213,12 +213,11 @@ These are read straight from the environment. `lumen.ini` has no key for them.
 
 ## Generated-code patches
 
-These names are code patch sets built into the generated game code (`recomp/patches-*.txt`). `recomp/patches-v202.txt`, the table for Pokémon Legends: Z-A, defines only `fps60` so far, so the sets in the rows below (`aspect`, `fov`, `output`, `scene`, `mouse_direct`) have no site in a Z-A build; they belong to the base project's first game. `rt_patches_init` reads the environment name at start, then the resolution and mouse code switches some sets itself.
+These names are code patch sets built into the generated game code (`recomp/patches-*.txt`). `recomp/patches-v202.txt`, the table for Pokémon Legends: Z-A, defines only `fps60` so far, so the sets in the rows below (`aspect`, `fov`, `output`, `scene`) have no site in a Z-A build; they belong to the base project's first game. `rt_patches_init` reads the environment name at start, then the resolution code switches some sets itself.
 
 | Setting | What it does | Effect of changing it | Safety |
 | --- | --- | --- | --- |
 | `aspect_patch` (default `0`) | Patch set that feeds the camera the output's aspect ratio when it is not 16:9. | The resolution code switches this set on or off itself at start, so a value here is replaced; the code does not settle what a manual value does. | Unknown |
 | `fov_patch` (default `0`) | Patch set that scales the camera's vertical view angle by the field-of-view setting. | The resolution code switches this set itself whenever the field of view is not 100 percent; a manual value is replaced. | Unknown |
-| `mouse_direct_patch` (default `1`) | Patch set of the hooks in the game's camera code behind `mouse_mode = direct`. Only the base project's first game has those hooks (`recomp/patches-v143.txt`, `recomp/patches-v121.txt`); `recomp/patches-v202.txt` for Pokémon Legends: Z-A has no such set, so the setting has no effect there. | `0` stops `mouse_mode = direct` from taking effect; other mouse modes are unaffected. | Safe |
 | `patch_output` (default `0`) | Patch set that makes the game use the configured output size for its swapchain and display configuration. | The resolution code switches this set whenever the output differs from the base size; a manual value is replaced. | Unknown |
 | `patch_scene` (default `0`) | Patch set that makes the game use the configured scene render size. | The resolution code switches this set from the render size setting; a manual value is replaced. | Unknown |

@@ -648,7 +648,7 @@ ZA_BUNDLE = [
     'tools/ncz.py', 'tools/romfs_index.py', 'tools/vendor/macnativegames/extract_exefs.py',
     'tools/vendor/macnativegames/extract_romfs.py',
     'recomp/gen.py', 'recomp/patches-v202.txt', 'games/za/game.toml', 'games/za/patches-v202.txt',
-    'runtime/libtotkrt.a', 'runtime/romfs.c', 'runtime/patches.c', 'runtime/ov_zstd.c', 'runtime/mouse_direct.c',
+    'runtime/libtotkrt.a', 'runtime/romfs.c', 'runtime/patches.c', 'runtime/ov_zstd.c',
     'runtime/deps/include/vulkan', 'runtime/deps/lib',
     'bin/hactool.exe', 'bin/ninja.exe', 'bin/SDL3.dll', 'bin/libopus-0.dll', 'bin/totk_xlate.exe',
     'llvm/bin/clang++.exe', 'llvm/bin/ld.lld.exe',

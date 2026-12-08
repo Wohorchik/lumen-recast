@@ -200,10 +200,8 @@ extern const int rt_exefs_sha256_count;
 extern const char rt_default_exefs[], rt_default_romfs[], rt_default_profile[];
 extern const int rt_game_version;                          // the game build from its profile: 143 (TotK 1.4.3), 202 (Z-A 2.0.2)
 extern const char rt_port_version[];                       // VERSION at the build's root: 0.1.0, 0.1.0+973c626 in a release
-// The base project's mouse tables (mouse_direct.c) apply to TotK alone: for another game (games/<game>/game.toml)
-// RT_V143 is false.
+// The base project's first game; false for another game (games/<game>/game.toml).
 #define RT_TOTK (rt_game.program_id == 0x0100F2C0115B6000ull)
-#define RT_V143 (RT_TOTK && rt_game_version >= 143)
 
 // ---- kernel (kernel.c)
 typedef struct RtThread RtThread;
@@ -262,8 +260,6 @@ void account_uid(uint64_t out[2]);                         // the local user's n
 // ---- movies (ov_movie.c)
 void movie_tick(Cpu *c);                                   // at every present, on the presenting guest thread: hands
                                                            // decoded movie frames over when due, signals their events
-// mouse_direct.c divides the mouse's stick by a stick camera speed factor; this port has no such setting.
-static inline float cam_speed_applied(void) { return 1.0f; }
 // ---- game resolution (resolution.c): TOTK_OUTPUT_RES, TOTK_RENDER_SCALE
 uint64_t res_heap_extra_bytes(void);                       // added to the application pool (mem_init), 2 MiB steps
 uint64_t res_heap_extra_kib(void);                         // added to the HeapDef texture heap and its parent; 0 = none

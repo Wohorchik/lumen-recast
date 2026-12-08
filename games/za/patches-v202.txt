@@ -1,2 +1,2 @@
-# Patch sites for Pokémon Legends: Z-A 2.0.2 (format: recomp/patches-v143.txt). None yet: TotK's sites do not apply.
+# Patch sites for Pokémon Legends: Z-A 2.0.2 (format: recomp/patches.py). None yet: TotK's sites do not apply.
 # Pass this file to recomp/gen.py --patches so the patch page is placed after the modules.

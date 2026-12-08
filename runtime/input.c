@@ -365,41 +365,12 @@ static void walk_get(void) {
     }
 }
 
-static int mouse_selector;
-int input_direct_mouse_selector_active(void) { return __atomic_load_n(&mouse_selector, __ATOMIC_RELAXED) != 0; }
-
-// Selector 1 is a radial wheel, 2..4 are distinct horizontal quick lists; only a wheel retains a virtual cursor.
-// Under `lock`.
-static void mouse_camera(int32_t out[2], int selector) {
+// The mouse as the right stick, while the mouse look does not take it. Under `lock`.
+static void mouse_camera(int32_t out[2]) {
     static uint64_t frame = ~0ull, t0;
     static int32_t held[2];
-    static int was_selector;
-    static float cursor[2];
-    static InputMouseRow row;
     uint64_t now = plat_now_ns();
     int32_t dx, dy;
-    if (!input_direct_mouse_enabled() || !ikb_captured()) selector = 0;
-    __atomic_store_n(&mouse_selector, selector, __ATOMIC_RELAXED);
-    if (selector) {
-        if (was_selector != selector) cursor[0] = cursor[1] = 0, row = (InputMouseRow){0};
-        was_selector = selector;
-        ikb_mouse_take(&dx, &dy);
-        if (selector == 1) input_direct_mouse_radial(dx, dy, mouse_sens_get(), cursor, out);
-        else input_direct_mouse_row(dx, mouse_sens_get(), now, &row, out);
-        held[0] = held[1] = 0; frame = ~0ull;
-        return;
-    }
-    if (was_selector) {
-        was_selector = 0; cursor[0] = cursor[1] = 0; row = (InputMouseRow){0};
-        ikb_mouse_take(&dx, &dy);   // release the wheel without sending its last movement to the camera
-        held[0] = held[1] = out[0] = out[1] = 0; frame = ~0ull;
-        return;
-    }
-    if (input_direct_mouse_active()) {
-        held[0] = held[1] = out[0] = out[1] = 0;
-        frame = ~0ull;
-        return;   // the camera update takes the raw counts itself, once, outside the HID stick path
-    }
     if (!ikb_captured()) {
         ikb_mouse_take(&dx, &dy);
         held[0] = held[1] = 0;
@@ -638,8 +609,6 @@ int input_pad_stick_percent(double pct[2]) {
     return ok;
 }
 
-static uint64_t g_buttons_last;   // the merged buttons of the last poll (input_buttons_last)
-
 static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     uint64_t b = 0;
     int32_t sl[2] = {0, 0}, sr[2] = {0, 0};
@@ -673,15 +642,11 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
             input_map_stick(down, 1, k);
             if (walk) k[0] = (int32_t)(k[0] * walk_scale), k[1] = (int32_t)(k[1] * walk_scale);
             pick(&sr[0], &sr[1], k[0], k[1]);
-            int selector = b & (1ull << B_L) ? 1 : b & (1ull << B_UP) ? 2 :
-                           b & (1ull << B_LEFT) ? 3 : b & (1ull << B_RIGHT) ? 4 : 0;
-            mouse_camera(k, selector);
+            mouse_camera(k);
             pick(&sr[0], &sr[1], k[0], k[1]);
             ikb_wheel_take();   // the scroll wheel is unbound: its notches are dropped
             int32_t shake = shake_stick(input_map_held(down, B_SHAKE));
             if (shake) sr[0] = shake, sr[1] = 0;
-            // A mouse shake (mouse_direct.c) moves the stick with the mouse, side by side, and lets go when it rests
-            else if (input_direct_mouse_shake()) sr[0] = input_direct_mouse_shake() * STICK_MAX, sr[1] = 0;
         }
     }
     script_apply(&b, sl, sr);
@@ -698,11 +663,8 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     if (overlay) menu_perf_cycle();
     stick_bits(&b, sl[0], sl[1], B_SL_LEFT);
     stick_bits(&b, sr[0], sr[1], B_SR_LEFT);
-    __atomic_store_n(&g_buttons_last, b, __ATOMIC_RELAXED);
     *buttons = b; *lx = sl[0]; *ly = sl[1]; *rx = sr[0]; *ry = sr[1];
 }
-
-uint64_t input_buttons_last(void) { return __atomic_load_n(&g_buttons_last, __ATOMIC_RELAXED); }
 
 // Text entry (swkbd_*.c): while it is open the game reads no input, as behind the keyboard applet; after it closes
 // the game reads none until every button and stick direction is released, so the press that closed it stays there.
