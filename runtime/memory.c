@@ -299,7 +299,7 @@ uint32_t mem_set_heap_size(uint64_t size, uint64_t *addr) {
     return R_OK;
 }
 
-// The runtime's readers of game objects (menu_cursor.c, mouse_direct.c) check every pointer before they follow it. An
+// The runtime's readers of game objects (mouse_direct.c) check every pointer before they follow it. An
 // OS query (plat_mem_readable: VirtualQuery) costs tens of microseconds in this process, and a reader that checks a
 // few dozen pointers at a time stalls the game thread for milliseconds. The game's objects live in the committed heap
 // and its globals in the modules' images, which are readable for as long as they are mapped: those answer from the

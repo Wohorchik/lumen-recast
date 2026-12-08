@@ -45,7 +45,7 @@ void rt_register_host(uint64_t addr, GuestFn fn) {
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 void rt_log(const char *fmt, ...) { (void)fmt; }
-float cam_speed_applied(void) { return 1; }
+const RtGame rt_game = {.program_id = 0x0100F2C0115B6000ull};   // the base project's first game: its mouse tables
 static uint64_t buttons;
 uint64_t input_buttons_last(void) { return buttons; }
 int mem_guest_readable(uint64_t a, uint64_t n) { (void)a; (void)n; return 0; }   // no player: on-foot gains

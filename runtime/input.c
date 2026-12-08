@@ -27,12 +27,6 @@ enum { STICK_MAX = 32767, STICK_DIR = 16384, TRIGGER_ON = 16384, RESCAN_MS = 250
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static int state;                    // 0 not started, 1 running, -1 disabled or SDL failed
 static volatile int32_t g_block, g_menu;   // text entry / host menu: 0 off, 1 open, 2 waiting for release
-// The device the player used last (input_kbm_last): 1 keyboard and mouse, 0 the gamepad. A pad counts once a button is
-// down or a stick is past half way (a drifting stick never switches), the mouse once it moved MOUSE_USED raw counts
-// within one poll (a slow deliberate move does; a desk bump does not), the keyboard with any key or mouse button.
-enum { PAD_USED = 16384, MOUSE_USED = 6 };
-static volatile int32_t g_kbm_last = 1;
-int input_kbm_last(void) { return __atomic_load_n(&g_kbm_last, __ATOMIC_RELAXED); }
 static SDL_Gamepad *pad;
 static uint64_t next_scan;
 static int pad_rumble;               // the open gamepad has rumble motors
@@ -428,7 +422,7 @@ static void mouse_camera(int32_t out[2], int selector) {
             held[0] = held[1] = 0;   // frames stopped: do not hold a deflection
         }
     }
-    double k = cam_speed_applied(), x = held[0] / k, y = held[1] / k, len = sqrt(x * x + y * y);
+    double x = held[0], y = held[1], len = sqrt(x * x + y * y);
     if (len > STICK_MAX) x *= STICK_MAX / len, y *= STICK_MAX / len;
     out[0] = (int32_t)lround(x);
     out[1] = (int32_t)lround(y);
@@ -606,35 +600,6 @@ static int32_t shake_stick(int held) {
     return (now - from) / SHAKE_SIDE_NS % 2 ? STICK_MAX : -STICK_MAX;
 }
 
-// The scroll wheel on the Purah Pad's map, which zooms with the right stick's y (up: in): each notch is a full-tilt
-// pulse of MAP_ZOOM_PULSE_NS on that stick with MAP_ZOOM_GAP_NS of neutral after it, so a step of the zoom and a
-// held zoom both see one notch as one push. A fast scroll's notches wait their turn (at most MAP_ZOOM_QUEUE), a turn the
-// other way drops them. Returns the stick y for this poll, 0 between pulses and off the map. Under lock.
-#define MAP_ZOOM_PULSE_NS 100000000ull
-#define MAP_ZOOM_GAP_NS 50000000ull
-#define MAP_ZOOM_QUEUE 4
-static int32_t map_zoom_stick(int32_t notches, int on_map) {
-    static int32_t queued, dir;
-    static uint64_t until;   // the end of the pulse (dir != 0) or of the neutral after it
-    uint64_t now = plat_now_ns();
-    if (!on_map) { queued = dir = 0, until = 0; return 0; }
-    if (notches) {
-        if (queued && (notches > 0) != (queued > 0)) queued = 0;
-        queued += notches;
-        queued = queued > MAP_ZOOM_QUEUE ? MAP_ZOOM_QUEUE : queued < -MAP_ZOOM_QUEUE ? -MAP_ZOOM_QUEUE : queued;
-    }
-    if (dir) {
-        if (now < until) return dir * STICK_MAX;
-        dir = 0, until = now + MAP_ZOOM_GAP_NS;
-        return 0;
-    }
-    if (now < until || !queued) return 0;
-    dir = queued > 0 ? 1 : -1;
-    queued -= dir;
-    until = now + MAP_ZOOM_PULSE_NS;
-    return dir * STICK_MAX;
-}
-
 // Under lock, state 1: the open gamepad's inputs by position (pd[PAD_*] != 0 held); 0 without a connected gamepad.
 static int pad_physical(uint8_t pd[PAD_COUNT]) {
     if ((!pad || !SDL_GamepadConnected(pad)) && plat_now_ns() / 1000000u >= next_scan) { next_scan = plat_now_ns() / 1000000u + RESCAN_MS; scan_pads(); }
@@ -683,27 +648,19 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     if (state > 0) {
         binds_refresh();
         if (state == 1) pad_read(&b, sl, sr);
-        int pad_used = b || abs(sl[0]) > PAD_USED || abs(sl[1]) > PAD_USED || abs(sr[0]) > PAD_USED ||
-                       abs(sr[1]) > PAD_USED, kbm_used = 0;
         if (ikb_foreground()) {
             uint8_t down[KEY_COUNT] = {0};
             // Mouse buttons count only while the cursor is captured, and a button already held when the capture began
-            // (the click that refocused the window) is ignored until it is released. While a game menu has the pointer
-            // (menu_cursor.c) and it is over the window, the left and right buttons are that menu's A and B, and the
-            // middle and side buttons keep their bindings: bound to L and R they turn the menu's tabs.
+            // (the click that refocused the window) is ignored until it is released.
             static int was_captured;
             static uint8_t mouse_ignore[KEY_COUNT];
             int cap = ikb_captured();
-            float pointer_x, pointer_y;
-            int menu_pointer = !cap && menu_cursor_pointer() && ikb_pointer(&pointer_x, &pointer_y);
             for (int k = 1; k < KEY_COUNT; k++) {
                 down[k] = ikb_down(k);
-                kbm_used |= down[k];
                 if (k < KEY_MOUSE_L || k > KEY_MOUSE_X2) continue;
                 if (cap && !was_captured) mouse_ignore[k] = down[k];
                 if (!down[k]) mouse_ignore[k] = 0;
-                int counts = cap || (menu_pointer && k != KEY_MOUSE_L && k != KEY_MOUSE_R);
-                if (!counts || mouse_ignore[k]) down[k] = 0;
+                if (!cap || mouse_ignore[k]) down[k] = 0;
             }
             was_captured = cap;
             b |= input_map_buttons(down);
@@ -718,30 +675,14 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
             pick(&sr[0], &sr[1], k[0], k[1]);
             int selector = b & (1ull << B_L) ? 1 : b & (1ull << B_UP) ? 2 :
                            b & (1ull << B_LEFT) ? 3 : b & (1ull << B_RIGHT) ? 4 : 0;
-            // Only while the wheel or a strip is on screen (menu_cursor.c reads the focused screen): L also soothes the
-            // horse and turns menu tabs, the D-pad does other things too, and then the mouse stays on the camera.
-            // Before the screens were read (the menu cursor off) the buttons alone decide, as before.
-            if (selector && menu_cursor_shortcut() == 0) selector = 0;
             mouse_camera(k, selector);
-            // On the map the left stick moves the cursor and the right one zooms: the mouse moves the cursor there,
-            // the scroll wheel zooms (map_zoom_stick). Elsewhere the wheel is unbound; its notches are dropped.
-            int map = menu_cursor_map();
-            if (map) pick(&sl[0], &sl[1], k[0], k[1]);
-            else pick(&sr[0], &sr[1], k[0], k[1]);
-            int32_t zoom = map_zoom_stick(ikb_wheel_take(), map);
-            if (zoom) pick(&sr[0], &sr[1], 0, zoom);
+            pick(&sr[0], &sr[1], k[0], k[1]);
+            ikb_wheel_take();   // the scroll wheel is unbound: its notches are dropped
             int32_t shake = shake_stick(input_map_held(down, B_SHAKE));
             if (shake) sr[0] = shake, sr[1] = 0;
             // A mouse shake (mouse_direct.c) moves the stick with the mouse, side by side, and lets go when it rests
             else if (input_direct_mouse_shake()) sr[0] = input_direct_mouse_shake() * STICK_MAX, sr[1] = 0;
-            static uint32_t travel_seen;
-            uint32_t travel = ikb_mouse_travel();
-            if (travel - travel_seen >= MOUSE_USED) kbm_used = 1;
-            travel_seen = travel;
         }
-        // A press or a full-way stick on the pad wins over keys held in the same poll: the player picked it up
-        if (pad_used) __atomic_store_n(&g_kbm_last, 0, __ATOMIC_RELAXED);
-        else if (kbm_used) __atomic_store_n(&g_kbm_last, 1, __ATOMIC_RELAXED);
     }
     script_apply(&b, sl, sr);
     rec_apply(b, sl, sr);
@@ -775,7 +716,7 @@ static volatile uint64_t g_block_closed, g_menu_closed;
 
 int input_cursor_allowed(void) {
     const char *in = cfg_get("TOTK_INPUT");
-    return g_block != 1 && g_menu != 1 && mouse_sens_get() > 0 && !(in && !strcmp(in, "none")) && !menu_cursor_pointer();
+    return g_block != 1 && g_menu != 1 && mouse_sens_get() > 0 && !(in && !strcmp(in, "none"));
 }
 
 void input_block(int on) {
@@ -813,7 +754,6 @@ static int blocked(volatile int32_t *flag, volatile uint64_t *closed, const char
 
 void input_poll(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_t *ry) {
     poll_merged(buttons, lx, ly, rx, ry);
-    if (!g_block && !g_menu) menu_cursor_poll(buttons);
     const int32_t axes[4] = {*lx, *ly, *rx, *ry};
     int text = blocked(&g_block, &g_block_closed, "text entry", *buttons, axes),
         menu = blocked(&g_menu, &g_menu_closed, "menu", *buttons, axes);

@@ -899,23 +899,6 @@ static void heapdef_overlay(void) {
     if (ok && serve_generated(HEAPDEF, base, out, out_n, "resolution", "grown heaps", keeps)) res_heapdef_served();
 }
 
-// The player camera's pack with its stick speeds multiplied by TOTK_STICK_SENS (camera_speed.c). The base is an
-// overlay that replaces the pack (a mod's camera stays), else the RomFS original; the dictionary is the RomFS's own.
-#define CAMPACK "Pack/Actor/PlayerCamera.pack.zs"
-static void camera_overlay(void) {
-    if (cam_speed_wanted() == 1.0f) return;
-    static const char keeps[] = "the camera keeps its own speed";
-    Overlay *base, *dic_base;
-    size_t n, dn;
-    void *in = read_served(CAMPACK, &base, &n, keeps), *out = NULL;
-    void *dic = in ? read_served("Pack/ZsDic.pack.zs", &dic_base, &dn, keeps) : NULL;
-    size_t out_n = 0;
-    int ok = in && dic && cam_pack_build(in, n, dic, dn, &out, &out_n);
-    free(in);
-    free(dic);
-    if (ok && serve_generated(CAMPACK, base, out, out_n, "camera", "camera speed", keeps)) cam_pack_served();
-}
-
 // The button prompts' folders (input_prompts_folder) and whether each had a manifest next to romfs-index.bin at start;
 // the one the settings asked for at start, the one overlay_init loaded (NULL: the game's own prompts) and why the first
 // did not load (ROMFS_PROMPTS_*). The menu compares them with the settings in effect (ui/menu.cpp prompts_note).
@@ -1056,7 +1039,6 @@ static void overlay_init(void) {
     mods_overlay_log();
     restbl_overlay();
     heapdef_overlay();
-    camera_overlay();
     added_init();
     if (noverlay) qsort(overlays, noverlay, sizeof *overlays, overlay_order);
     for (size_t k = 1; k < noverlay; k++)   // overlay_contest left one per file; the generated ones replace in place
