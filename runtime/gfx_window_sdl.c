@@ -310,6 +310,7 @@ void wsys_resize(int w, int h) {
     run_on_window(resize_window, wh);
 }
 
+#ifdef LUMEN_PROBES
 // ---- --probe-window: synthetic events through the event handler, on the window thread
 static void probe_event(void *arg) { handle(arg); }
 
@@ -337,3 +338,4 @@ int wsys_probe_click(int where) {
     run_on_window(probe_event, &e);
     return 1;
 }
+#endif

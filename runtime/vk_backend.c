@@ -317,8 +317,7 @@ static void replay_log(uint64_t frame, int total) {
            k ? buf : " no waits");
 }
 
-// The run total, once: the game exits through prof_write (boot.c _exit, the window close), probes through
-// vk_backend_shutdown.
+// The run total, once: the game exits through prof_write (boot.c _exit, the window close).
 void gfx_exit_log(void) {
     static int32_t done;
     rec_check_log();

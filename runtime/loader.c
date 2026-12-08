@@ -1,8 +1,7 @@
 // Adapted from LAS Recomp runtime/loader.c @ da35b83 (MIT, Copyright (c) 2026 Peiikai) and MacNativeGames
 // games/totk/runtime/loader.c and scripts/prepare_runtime.py @ b75be8c (MIT, Copyright (c) 2026 MacNativeGames
 // contributors).
-// NSO loading at the fixed layout bases, dynamic linking with host overrides, the nnMain identity check, sealing,
-
+// NSO loading at the fixed layout bases, dynamic linking with host overrides, the nnMain identity check, sealing.
 //
 // The lifted C was generated from the unrelocated words of .text and .rodata and embeds absolute guest addresses, so
 // each module must sit at its layout base and relocations may only write the data segment.
@@ -54,7 +53,7 @@ typedef struct {
 static Mod mods[MOD_COUNT];
 static int nmods;
 static uint64_t identity_refs;
-static int *ovr_used, *obs_used;   // per linked table entry, plus probe overrides counted separately
+static int *ovr_used, *obs_used;   // per linked table entry
 static PlatMutex plt_lock = PLAT_MUTEX_INIT;
 
 int ldr_count(void) { return nmods; }

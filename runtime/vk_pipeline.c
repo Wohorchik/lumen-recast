@@ -1462,7 +1462,7 @@ out:
 // pre-rasterization library uses {set 0, null} and the fragment shader library {null, set 1}. The fast link runs on the
 // thread of the draw that needs it (no link-time optimisation); the optimised pipeline is the job pipe_miss queued
 // (a monolithic build with the same modules), which replaces the fast one in the Pipe when done. Libraries and fast
-// pipelines live until vk_pipeline_shutdown.
+// pipelines live for the process.
 // Background build signalling, both with P.lock: work_cv wakes the pipeline workers, done_cv wakes threads waiting for a
 // pipeline or a stage library to be published.
 static PlatCond work_cv = PLAT_COND_INIT, done_cv = PLAT_COND_INIT;
@@ -1791,8 +1791,7 @@ static VkPipeline gpl_link(const VkPipeState *s, const GKey *k, const Layout *lc
 // ---- background graphics pipeline builds (vk_pipeline_async_enable)
 // A miss in vk_pipeline_graphics_async enters the Pipe as building and queues a job; the replay skips draws with it
 // until a worker publishes the handle. The job holds copies of the state and the key. What they point to outlives it:
-// shaders (gfx_shader_get results) live for the process (gfx_shader_drop_memory is the shader probe's, which builds no
-// pipelines), layouts until vk_pipeline_shutdown, which drains the queue first. Workers call vkCreateGraphicsPipelines
+// shaders (gfx_shader_get results) live for the process, layouts too. Workers call vkCreateGraphicsPipelines
 // without P.lock: P.cache is created without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver
 // synchronises the builds among themselves. vk_pipeline_save still keeps them apart from vkGetPipelineCacheData (see
 // cache_use). Compute pipelines stay synchronous: a skipped
@@ -3300,7 +3299,7 @@ static void cache_save(int wait) {
     // pipeline lookup of the replay, a freeze at each 20 s autosave. Only the copy takes cache_use, so no pipeline is
     // being built into P.cache while the driver reads it.
     plat_mutex_lock(&save_lock);
-    if (!P.cache) {   // vk_pipeline_shutdown destroyed it
+    if (!P.cache) {
         plat_mutex_unlock(&save_lock);
         return;
     }

@@ -216,7 +216,7 @@ A change to the settings passes `lumen.exe --probe-cfg` (a probes build, below) 
 when a setting is described neither in `lumen.ini.example` nor in [settings.md](settings.md). A change to the mods' ExeFS patches
 (`tools/exefs_patches.py`, `runtime/mods.c`, the `folded.txt` of `recomp/gen.py`) passes
 `.venv\Scripts\python tests\exefs_patches_test.py`, which makes its own modules and runs `gen.py` on one with a jump
-table (no game files), and `lumen.exe --probe-mods`.
+table (no game files), and `lumen.exe --probe-mods` (a probes build).
 
 A first look at a Pokemon Legends: Z-A dump (`tools/za_recon.py`, run under `.venv-py314` with `--base`, `--update`, `--keys`,
 `--work` and `--out`, or `--exefs <dir>` on an extracted ExeFS) writes a metadata-only report of the NSOs, main.npdm,

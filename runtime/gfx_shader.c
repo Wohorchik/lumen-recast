@@ -1268,28 +1268,6 @@ int gfx_shader_raw_request(const char *line, char *reply, size_t reply_size) {
 uint64_t gfx_shader_requests(void) { return (uint64_t)n_requests; }   // lines sent to the service
 uint64_t gfx_shader_cache_hits(void) { return (uint64_t)n_hits; }     // gets answered from memory or disk
 
-// Drops the memory cache (the probe uses it to prove the disk cache). Pointers handed out before are invalid.
-void gfx_shader_drop_memory(void) {
-    plat_mutex_lock(&cache_lock);
-    for (int i = 0; i < BUCKETS; i++) {
-        for (GfxShader *s = buckets[i], *n; s; s = n) {
-            n = s->next;
-            shader_free(s);
-        }
-        buckets[i] = NULL;
-        n_keys = 0;
-        for (UseEnt *e = use_buckets[i], *n; e; e = n) n = e->next, free(e);
-        use_buckets[i] = NULL;
-    }
-    // the preloaded .use table misses the masks this run wrote, which only use_buckets held: back to the disk
-    plat_xchg32(&use_files_ready, 0);
-    for (int i = 0; i < USE_FILE_BUCKETS; i++) {
-        for (UseFile *e = use_files[i], *n; e; e = n) n = e->next, free(e);
-        use_files[i] = NULL;
-    }
-    plat_mutex_unlock(&cache_lock);
-}
-
 static const GfxShader *fail(const char *why, const char *hex) {
     plat_inc64(&n_failures);
     rt_log("gfx_shader: translation failed (%s): %s", hex ? hex : "-", why);

@@ -31,7 +31,7 @@
 #include "platform/platform.h"
 
 // KeyboardConfig then the work buffer {pointer, size}: offsets read from the SDK setters (MNG) and checked against
-// the SDK by --probe-services. Newer SDKs grew KeyboardConfig from 0x4d0 to 0x518 bytes (SetInitialText,
+// the SDK. Newer SDKs grew KeyboardConfig from 0x4d0 to 0x518 bytes (SetInitialText,
 // SetUserWordList read the work buffer there); the fields below +0x3d8 stay. The layout follows the sdk module, not the
 // game: TotK 1.2.1's SDK has the short one, Pokémon Legends: Z-A's SDK 19.3 (SetInitialText reads +0x518) and TotK
 // 1.4.3's SDK 20.5 the long one. SDKs 17 and 18 have not been seen; they are taken as long.
