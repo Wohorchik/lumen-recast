@@ -369,12 +369,18 @@ static DWORD WINAPI wait_game(void *) {
 
 static void note_running_slot();
 static std::string stamp_now();
+// The setup compiles the game for x86-64-v3; without these instructions lumen.exe ends with no message at all.
+static bool cpu_runs_game() {
+    __builtin_cpu_init();
+    return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2");
+}
+static const char *kNoCpu =
+    "Процессор не поддерживает AVX2, FMA и BMI2 (нужен x86-64-v3). Игра на этом компьютере не запустится.";
+
 static bool launch_game(std::string *err) {
     Game &g = g_game;
-    // The setup compiles the game for x86-64-v3; without these instructions lumen.exe ends with no message at all.
-    __builtin_cpu_init();
-    if (!__builtin_cpu_supports("avx2") || !__builtin_cpu_supports("fma") || !__builtin_cpu_supports("bmi2")) {
-        *err = "Процессор не поддерживает AVX2, FMA и BMI2 (нужен x86-64-v3). Игра на этом компьютере не запустится.";
+    if (!cpu_runs_game()) {
+        *err = kNoCpu;
         return false;
     }
     note_running_slot();
@@ -1475,6 +1481,10 @@ static int run_headless(const std::wstring &what, const std::wstring &result) {
 // with the same arguments and returns its exit code (0 ready, 1 missing, 2 not 2.0.2, 3 build failed, 4 extraction
 // failed, 5 this PC or folder). The Python runs without a console window; its output goes to logs\prepare.log.
 static int run_prepare(const std::wstring &dir, int argc, wchar_t **argv) {
+    if (!cpu_runs_game()) {
+        MessageBoxW(nullptr, widen(kNoCpu).c_str(), L"Lumen Recast", MB_OK | MB_ICONERROR);
+        return 5;
+    }
     std::wstring cmd = L"\"" + dir + L"\\python\\python.exe\" -X utf8 \"" + dir + L"\\installer\\prepare_za.py\" --root \"" +
                        dir + L"\"";
     for (int i = 2; i < argc; i++) cmd += L" \"" + std::wstring(argv[i]) + L"\"";

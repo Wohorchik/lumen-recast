@@ -8,7 +8,8 @@ Steps, each stopping with its own exit code:
   2  the game is not 2.0.2: the message names the file, the expected Build ID and the one found
   3  lifting or build_game.py failed (see its output)
   4  extracting the ExeFS or RomFS from the player's files failed
-  5  this PC or folder cannot hold the setup: no AVX2, a folder that cannot be written, too little free space
+  5  this PC or folder cannot hold the setup: no AVX2 (checked by LumenRecast.exe), a folder that cannot be written,
+     too little free space
 
 Every failure also writes a short Russian explanation to logs/prepare-error.txt of --root, which the launcher shows.
 It is fixed text: never an exception's text, which could quote the player's files or keys.
@@ -29,6 +30,7 @@ the expected module hashes are written to a local file in --out from the player'
 Shader preparation itself runs at the game's first start (runtime/boot.c), with a progress window.
 """
 import argparse
+import hashlib
 import re
 import shutil
 import subprocess
@@ -66,17 +68,8 @@ def no_secrets(e):
     return re.sub(r'[0-9A-Fa-f]{32,}', '<hex removed>', str(e))
 
 
-def cpu_has_avx2():
-    if sys.platform != 'win32':
-        return True
-    import ctypes
-    return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))   # PF_AVX2_INSTRUCTIONS_AVAILABLE
-
-
 def pc_problem(folders, need):
-    """Why the setup cannot run here, or None."""
-    if not cpu_has_avx2():
-        return 'Процессор не поддерживает AVX2 (нужен x86-64-v3). Игра на этом компьютере не запустится.'
+    """Why the setup cannot run here, or None. The CPU is checked by LumenRecast.exe before it starts this."""
     for folder in folders:
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -103,6 +96,15 @@ def extract_hint(e):
                 '(прошивка не старее той, что нужна обновлению 2.0.2).')
     return ('Не удалось распаковать файлы игры. Проверьте, что выбраны сама игра, обновление 2.0.2 и свой '
             'prod.keys, и что файлы скачаны с консоли целиком.')
+
+
+def lifter_stamp(root):
+    """Changes with the lifter and its patches, so an updated release lifts the game again."""
+    h = hashlib.sha256()
+    for p in sorted((root / 'recomp').rglob('*')):
+        if p.is_file() and p.suffix in ('.py', '.txt'):
+            h.update(p.relative_to(root).as_posix().encode() + b'\0' + p.read_bytes())
+    return h.hexdigest()
 
 
 def copy_shader_payload(root, out):
@@ -261,7 +263,13 @@ def main(argv=None):
     gen = a.gen
     if gen is None:
         gen = work / 'gen'
-        if not (gen / 'layout.json').is_file():
+        stamp_file, stamp = work / 'gen.stamp', lifter_stamp(root)
+        made_by = stamp_file.read_text(encoding='ascii') if stamp_file.is_file() else None
+        if not (gen / 'layout.json').is_file() or made_by != stamp:
+            stamp_file.unlink(missing_ok=True)
+            if gen.exists():
+                shutil.rmtree(gen)   # lifted by another release
+            work.mkdir(parents=True, exist_ok=True)
             patches = root / 'recomp' / f'patches-{GAME_VERSION}.txt'
             cmd = [sys.executable, str(root / 'recomp' / 'gen.py'), '--exefs', str(game_exefs), '--out', str(gen),
                    '--patches', str(patches)]
@@ -269,6 +277,7 @@ def main(argv=None):
             if subprocess.run(cmd).returncode != 0:
                 print('prepare: recomp/gen.py failed', file=sys.stderr)
                 return fail(root, BUILD_FAILED, 'Не удалось подготовить код игры.')
+            stamp_file.write_text(stamp, encoding='ascii')
 
     copy_bin_payload(root, out)
     copy_shader_payload(root, out)
