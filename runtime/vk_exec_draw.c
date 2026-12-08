@@ -3716,7 +3716,6 @@ static void op_dispatch_body(VkExec *ex, const p_dispatch *d) {
     }
     if (d->x <= 0 || d->y <= 0 || d->z <= 0) return;
     if (!ex->prog) return warn_once(W_COMPUTE_PROGRAM, "a dispatch without a bound compute program is skipped");
-    vk_contact_flush(ex);
     cb_res(ex);
     dummies_init();
     int present;

@@ -774,7 +774,6 @@ void gfx_window_release_vk(void) {
         vk_fsr_release();
         vk_color_release();
         vk_hdr_release();
-        vk_contact_release();
         free_capture();
         free_thumbs();
         for (int i = 0; i < FRAMES; i++) {
