@@ -692,9 +692,7 @@ def write_zip(out, path):
     print(f'{path}: {mib(path.stat().st_size)}')
     # Published beside the zip, in the sha256sum format, so a download can be checked.
     sums = path.with_name(path.name + '.sha256')
-    sums.write_text(f'{sha256_file(path)}  {path.name}
-', encoding='ascii', newline='
-')
+    sums.write_text(f'{sha256_file(path)}  {path.name}\n', encoding='ascii', newline='\n')
     print(f'{sums}: written')
 
 
