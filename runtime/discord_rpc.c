@@ -235,6 +235,7 @@ void discord_init(void) {
     if (!plat_thread_spawn(discord_main, NULL, "discord", 0)) rt_log("discord: cannot start the presence thread");
 }
 
+#ifdef LUMEN_PROBES   // tools/build_game.py --probes
 // ---- --probe-discord: the exchange above without the game and the setting; needs no game files
 
 int probe_discord(void) {
@@ -257,3 +258,4 @@ int probe_discord(void) {
     return fails != 0;
 #undef CHECK
 }
+#endif

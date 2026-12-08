@@ -62,9 +62,5 @@ void ipc_unimplemented(const IpcSession *s, const IpcRequest *rq, IpcResponse *r
 // Transfer memory from svcCreateTransferMemory (0x15), a KERN_TMEM handle object.
 typedef struct { uint64_t addr, size; uint32_t perm; } IpcTransferMemory;
 
-// Server objects alive now and closed so far (the probe checks CloseHandle releases them).
-long ipc_sessions_live(void);
-uint64_t ipc_sessions_released(void);
-
 // The guest frame chain of the request being served, for fatal reports from services.
 void ipc_backtrace(void);

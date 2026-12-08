@@ -95,7 +95,6 @@ static int nsslots;
 static nvn_hmap samplers = {.klen = sizeof(SamplerKey)};
 static int nreleased;
 static Tex *rel_head, *rel_tail;   // released entries in release order (sweep_released drops from the head)
-static uint64_t n_uploads, n_reuploads;
 // Re-uploads since the last perf line (tex_lock): all, and those of textures a WriteTexels wrote since their last upload.
 static uint64_t ru_n, ru_bytes, ru_ns, ru_wt_n, ru_wt_bytes, ru_wt_ns;
 // TOTK_TEX_ALIAS (default on; =0: a new image over live storage starts empty): a new descriptor over the storage of a
@@ -1141,7 +1140,7 @@ static void upload(Tex *e) {
     uint64_t dt = kern_now_ns() - u0;
     up_n[why]++, up_bytes[why] += t->L.size, up_ns[why] += dt;
     if (e->uploaded) {
-        n_reuploads++, perf_count(PERF_CNT_TEX_REUP);
+        perf_count(PERF_CNT_TEX_REUP);
         ru_n++, ru_bytes += t->L.size, ru_ns += dt;
         if (e->wt_n) {
             ru_wt_n++, ru_wt_bytes += t->L.size, ru_wt_ns += dt;
@@ -1151,7 +1150,7 @@ static void upload(Tex *e) {
                        (unsigned long long)e->pub.addr, d->format, d->width, d->height, t->L.size / 1024.0, dt / 1e6);
         }
     } else {
-        n_uploads++, perf_count(PERF_CNT_TEX_UP);
+        perf_count(PERF_CNT_TEX_UP);
     }
     e->wt_n = 0;
     e->uploaded = 1;
@@ -1828,21 +1827,6 @@ static void zero_rows(const Region *g, uint8_t *dst) {
         for (size_t y = 0; y < g->hb; y++) memset(dst + (size_t)z * g->img + y * g->row, 0, g->wb);
 }
 
-int vk_texture_read_image(const tex_t *t, const view_t *v, const NVNcopyRegion *r, uint8_t *dst, uint64_t row, uint64_t img) {
-    Region g;
-    if (!t || !region_of(t, v, r, row, img, &g)) return 0;
-    lock();
-    Tex *e = entry_of(t);
-    int ok = 0;
-    if (e) {
-        make_fresh(e);
-        ok = image_texels(e, &g, r, dst, 0);
-    }
-    unlock();
-    if (!ok) zero_rows(&g, dst);
-    return ok;
-}
-
 // ReadTexels: the pool bytes are the content of a mirrored texture the GPU has not rendered into; every other texture
 // is read back from its image.
 void vk_read_texels(const tex_t *t, const view_t *v, const NVNcopyRegion *r, uint8_t *dst, uint64_t row, uint64_t img) {
@@ -2319,13 +2303,6 @@ int vk_sampler_reduction_locked(int id) {
     return sf.minmax && !sslots[id].p.cmp_mode ? sslots[id].p.reduction : 0;
 }
 
-VkSampler vk_sampler_by_id(int id) {
-    lock();
-    VkSampler v = vk_sampler_by_id_locked(id);
-    unlock();
-    return v;
-}
-
 int vk_sampler_params(int id, samp_par *out) {
     lock();
     int ok = id >= 0 && id < nsslots && sslots[id].used;
@@ -2335,13 +2312,6 @@ int vk_sampler_params(int id, samp_par *out) {
 }
 
 // ---------------------------------------------------------------- statistics and shutdown
-void vk_texture_stats(uint64_t *images, uint64_t *uploads, uint64_t *reuploads) {
-    lock();
-    if (images) *images = by_key.n;
-    if (uploads) *uploads = n_uploads;
-    if (reuploads) *reuploads = n_reuploads;
-    unlock();
-}
 
 void vk_texture_census(VkTexCensus *s) {
     VkCtx *c = vk_ctx();

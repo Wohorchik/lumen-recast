@@ -212,7 +212,7 @@ Before a commit:
   `git config core.hooksPath .githooks` runs it before each local commit.
 - `build\<ver>\lumen.exe --selftest`: layout, dispatch table and host-function registry, without game files.
 
-A change to the settings passes `lumen.exe --probe-cfg` and `python tests\settings_doc_check.py`, which fails
+A change to the settings passes `lumen.exe --probe-cfg` (a probes build, below) and `python tests\settings_doc_check.py`, which fails
 when a setting is described neither in `lumen.ini.example` nor in [settings.md](settings.md). A change to the mods' ExeFS patches
 (`tools/exefs_patches.py`, `runtime/mods.c`, the `folded.txt` of `recomp/gen.py`) passes
 `.venv\Scripts\python tests\exefs_patches_test.py`, which makes its own modules and runs `gen.py` on one with a jump
@@ -241,10 +241,11 @@ The rows that need game files read the extracted modules of one version; how the
 A `--cpu v2` build passes the same differential tests with `--cflags=-march=x86-64-v2`; they compile `runtime/fma.c`
 too, so they check the software fma the v2 build links rather than the C runtime's.
 
-Runtime probes, each a mode of `lumen.exe` (the list is at the top of `runtime/main.c`): `--probe-kernel`,
-`--probe-vkexec`, `--probe-nvn-tex` and `--probe-shader` cover most runtime changes. `--probe-shader` and the draw
-part of `--probe-vkexec` translate shaders of the census below: they look for `build/<ver>/shaders/jobs.json` of the
-exe's own version first, then of the other one.
+Runtime probes are developer checks that the player's `lumen.exe` does not carry. `tools/build_game.py --probes`
+adds them (`tests/probes/` and the `LUMEN_PROBES` parts of the runtime), each as a mode of that `lumen.exe`:
+`--probe-cfg`, `--probe-mods`, `--probe-playtime`, `--probe-discord`, `--probe-save`, `--probe-kernel`,
+`--probe-gfx-abi`, `--probe-nvn`, `--probe-nvn-tex`, `--probe-astc` (needs a GPU), `--probe-dpi` and `--probe-window`
+(opens a window). None needs game files.
 
 Shaders: `.venv-py314\Scripts\python tools\shader_census.py --version <ver> --translate` extracts every Maxwell shader
 to `build\<ver>\shaders\` and runs it through the translator and `spirv-val`; failure groups go to `failures.txt`.

@@ -316,12 +316,18 @@ def other_os(name):
     return stem.endswith('_win') or name in ('win32.c', 'lumen.rc')
 
 
+PROBES = False   # --probes: lumen.exe with the developer checks (--probe-*) of tests/probes/
+
+
 def runtime_sources(skip=()):
     """Every runtime/*.c, *.cpp, platform/*.c, *.rc, the in-game menu (ui/*.cpp) and Dear ImGui of this OS except the
     names in skip, so a task adds a file without editing this script."""
     pats = ('*.c', '*.cpp', 'platform/*.c', '*.rc', 'ui/*.cpp', 'third_party/imgui/*.cpp',
             'third_party/imgui/backends/*.cpp')
-    return sorted(p for pat in pats for p in RUNTIME.glob(pat) if p.name not in skip and not other_os(p.name))
+    found = [p for pat in pats for p in RUNTIME.glob(pat)]
+    if PROBES:
+        found += (ROOT / 'tests' / 'probes').glob('*.c')
+    return sorted(p for p in found if p.name not in skip and not other_os(p.name))
 
 
 def install_stamp(out, runtime_lib):
@@ -826,6 +832,8 @@ def main():
                                                  'instead of the host\'s (the release\'s llvm/sysroot)')
     ap.add_argument('--deps', type=Path, help=f'with --toolchain: include/, lib/ and bin/ of Vulkan, SDL3, Opus, libvpx '
                                               f'and VMA (default {DEFAULT_DEPS.relative_to(ROOT).as_posix()})')
+    ap.add_argument('--probes', action='store_true',
+                    help='developer build: lumen.exe gets the --probe-* checks (tests/probes/)')
     ap.add_argument('--make-runtime-lib', action='store_true',
                     help=f'build only <out>/{LIB_NAME} from runtime/ (no generated C, no lumen.exe)')
     ap.add_argument('--runtime-lib', type=Path, help=f'link against this {LIB_NAME} instead of compiling runtime/ '
@@ -933,6 +941,12 @@ def main():
     if stale:
         sys.exit(f'{stale[0]}: its SPIR-V header no longer matches; run python tools/build_shaders.py')
     skip = {s for s in args.skip_runtime.split(',') if s}
+    if args.probes:
+        if args.make_runtime_lib or args.runtime_lib:
+            sys.exit('build_game: --probes compiles the whole runtime; not with the runtime library')
+        global PROBES
+        PROBES = True
+        RT_FLAGS.append('-DLUMEN_PROBES')
     main_out = (ROOT / 'build' / args.version).resolve()
     pairs = None
     if args.make_runtime_lib:

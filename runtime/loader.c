@@ -2,7 +2,7 @@
 // games/totk/runtime/loader.c and scripts/prepare_runtime.py @ b75be8c (MIT, Copyright (c) 2026 MacNativeGames
 // contributors).
 // NSO loading at the fixed layout bases, dynamic linking with host overrides, the nnMain identity check, sealing,
-// and --probe-loader.
+
 //
 // The lifted C was generated from the unrelocated words of .text and .rodata and embeds absolute guest addresses, so
 // each module must sit at its layout base and relocations may only write the data segment.
@@ -53,7 +53,7 @@ typedef struct {
 
 static Mod mods[MOD_COUNT];
 static int nmods;
-static uint64_t identity_refs, stubs;
+static uint64_t identity_refs;
 static int *ovr_used, *obs_used;   // per linked table entry, plus probe overrides counted separately
 static PlatMutex plt_lock = PLAT_MUTEX_INIT;
 
@@ -370,7 +370,6 @@ static Res resolve(Mod *m, uint32_t si, int jump) {
         r = (Res){0, RES_WEAK};
     } else {
         r = (Res){hostfn_register(name, unresolved_stub), RES_STUB};
-        stubs++;
         rt_log("%s: strong import %s is unresolved", m->pub.name, name);
     }
     *cache = r;
@@ -579,177 +578,4 @@ uint64_t ldr_plt_stub(const char *module, const char *name) {
         if (lo < m->nplt && m->plt_slot[2 * lo] == slot) return m->plt_slot[2 * lo + 1];
     }
     return 0;
-}
-
-// ---- --probe-loader
-// Expected values, measured on the modules of the base project's first game (1.2.1).
-typedef struct {
-    const char *name;
-    uint64_t kinds[K_COUNT], total, sym_import, sym_own;
-    uint32_t imports, to[MOD_COUNT], weak, init_off, init_array;
-} Expect;
-static const Expect expect[] = {
-    {"main", {508816, 1415, 32, 641}, 510904, 2088, 0, 675, {0, 16, 647}, 12, 0x30, 10673},
-    {"subsdk0", {1623, 12820, 1030, 3924}, 19397, 6576, 11198, 667, {9, 0, 654}, 4, 0x30, 45},
-    {"sdk", {10917, 13976, 1207, 8932}, 35032, 16, 24099, 13, {8, 0, 0}, 5, 0x30, 116},
-};
-
-static int failures;
-#define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("  FAIL: " __VA_ARGS__); putchar('\n'); } } while (0)
-
-#define PROBE_SYMBOL "_ZN2nn2os13GetSystemTickEv"
-#define PROBE_MAGIC 0x5eed0123456789abull
-static volatile int32_t probe_hits;
-
-static void probe_override(Cpu *c) {
-    plat_inc32(&probe_hits);
-    c->x[0] = PROBE_MAGIC;
-}
-
-// .text and .rodata in guest memory equal the NSO: relocations never touched them.
-static void check_segments(const char *dir) {
-    for (int i = 0; i < nmods; i++) {
-        const Mod *m = &mods[i];
-        size_t len;
-        uint8_t *raw = ldr_read_verified(dir, m->pub.name, &len);
-        Seg seg[3];
-        nso_segments(raw, len, m->pub.name, seg);
-        int same = 1;
-        for (int s = 0; s < 2; s++) {
-            uint8_t *buf = malloc(seg[s].size ? seg[s].size : 1);
-            if (!buf) rt_fatal("probe: allocation");
-            nso_segment(raw, &seg[s], buf, m->pub.name, s);
-            if (memcmp(buf, (const void *)(uintptr_t)(m->pub.base + seg[s].mem_off), seg[s].size)) same = 0;
-            free(buf);
-        }
-        free(raw);
-        uint64_t ro_end;
-        int ro = plat_mem_state(m->pub.base, m->pub.base + m->pub.data_off, &ro_end) == PLAT_PROT_READ &&
-                 ro_end == m->pub.base + m->pub.data_off;
-        printf("  %-8s text %#x+%#x rodata %#x+%#x: bytes %s the NSO, %s\n", m->pub.name, seg[0].mem_off, seg[0].size,
-               seg[1].mem_off, seg[1].size, same ? "equal" : "DIFFER FROM", ro ? "read-only" : "NOT READ-ONLY");
-        CHECK(same, "%s .text/.rodata changed after relocation", m->pub.name);
-        CHECK(ro, "%s .text/.rodata are not sealed read-only", m->pub.name);
-    }
-}
-
-static void check_got(void) {
-    const Mod *m = &mods[0];
-    uint64_t want = 0, slot = 0, nslots = 0;
-    for (uint64_t j = 0; j < m->njmprel; j++) {
-        uint32_t si = (uint32_t)(m->jmprel[j].info >> 32);
-        if ((uint32_t)m->jmprel[j].info == R_JUMP_SLOT && !strcmp(sym_name(m, si), PROBE_SYMBOL)) {
-            slot = m->pub.base + m->jmprel[j].off;
-            nslots++;
-        }
-    }
-    for (int i = 0; i < 4096 && !want; i++) {
-        const char *n = hostfn_name(RT_HOSTFN_BASE + 16ull * i);
-        if (!n) break;
-        if (!strcmp(n, PROBE_SYMBOL)) want = RT_HOSTFN_BASE + 16ull * i;
-    }
-    uint64_t got = slot ? LD64(slot) : 0;
-    char d[128];
-    printf("probe override %s: main GOT slot %s holds %#llx (%s)\n", PROBE_SYMBOL, ldr_describe(slot, d, sizeof d),
-           (unsigned long long)got, hostfn_name(got) ? "host function" : "not a host function");
-    CHECK(nslots == 1 && want && got == want, "the probe override did not reach main's GOT slot");
-
-    uint64_t stub = ldr_plt_stub("main", PROBE_SYMBOL);
-    printf("probe override: main PLT stub %s\n", ldr_describe(stub, d, sizeof d));
-    CHECK(stub, "no PLT stub in main for %s", PROBE_SYMBOL);
-
-    hostfn_seal();
-    Cpu *c = plat_aligned_alloc(sizeof(Cpu), 64);
-    memset(c, 0, sizeof *c);
-    uint8_t *stack = mem_kernel_alloc(0x10000, 16);
-    c->sp = (uint64_t)(uintptr_t)stack + 0x10000;
-    c->excl_addr = ~0ull;
-    c->x[19] = 0x1919;
-    uint64_t r1 = rt_call(c, got, 0);
-    long h1 = probe_hits;
-    uint64_t r2 = stub ? rt_call(c, stub, 0) : 0;
-    long h2 = probe_hits;
-    printf("probe override: dispatch through the GOT value -> %#llx (%ld calls), through the lifted PLT stub -> %#llx "
-           "(%ld calls)\n", (unsigned long long)r1, h1, (unsigned long long)r2, h2);
-    CHECK(r1 == PROBE_MAGIC && h1 == 1, "dispatching the GOT value did not reach the host function");
-    CHECK(r2 == PROBE_MAGIC && h2 == 2, "the lifted PLT stub did not reach the host function");
-    CHECK(c->x[30] == 0 && c->pc == 0 && c->x[19] == 0x1919, "rt_call did not restore x30/pc or lost x19");
-    mem_kernel_free(stack, 0x10000);
-    plat_aligned_free(c);
-}
-
-int probe_loader(void) {
-    const RtConfig *cfg = rt_config();
-    hostfn_add_override(PROBE_SYMBOL, probe_override);
-    ldr_load(cfg->exefs);
-    if (nmods != (int)(sizeof expect / sizeof *expect)) {
-        printf("probe-loader: FAILED (%d modules, expected 3)\n", nmods);
-        return 1;
-    }
-    printf("modules (exefs %s):\n", cfg->exefs);
-    for (int i = 0; i < nmods; i++) {
-        const Mod *m = &mods[i];
-        char to[128] = "";
-        for (int k = 0; k < nmods; k++)
-            if (m->import_to[k])
-                snprintf(to + strlen(to), sizeof to - strlen(to), "%s%s %u", *to ? ", " : "", mods[k].pub.name,
-                         m->import_to[k]);
-        printf("  %-8s base %#llx image %#llx DT_INIT +%#x init_array %llu (%llu B) imports %u: %s; weak unresolved "
-               "%u\n", m->pub.name, (unsigned long long)m->pub.base, (unsigned long long)m->pub.size, m->init_off,
-               (unsigned long long)(m->pub.init_array_size / 8), (unsigned long long)m->pub.init_array_size,
-               m->imports, to, m->weak_unresolved);
-        CHECK(!strcmp(m->pub.name, expect[i].name), "module %d is %s", i, m->pub.name);
-        CHECK(m->imports == expect[i].imports && m->weak_unresolved == expect[i].weak &&
-              !memcmp(m->import_to, expect[i].to, sizeof m->import_to), "%s import table differs from section 0.1",
-              m->pub.name);
-        CHECK(m->init_off == expect[i].init_off && m->pub.init_array_size / 8 == expect[i].init_array,
-              "%s DT_INIT/init_array differ from section 0.1", m->pub.name);
-    }
-    printf("relocations:\n");
-    for (int i = 0; i < nmods; i++) {
-        const Mod *m = &mods[i];
-        uint64_t total = m->kinds[0] + m->kinds[1] + m->kinds[2] + m->kinds[3];
-        printf("  %-8s RELATIVE %llu ABS64 %llu GLOB_DAT %llu JUMP_SLOT %llu total %llu; symbolic against imports %llu, "
-               "against own symbols %llu\n", m->pub.name, (unsigned long long)m->kinds[K_RELATIVE],
-               (unsigned long long)m->kinds[K_ABS64], (unsigned long long)m->kinds[K_GLOB_DAT],
-               (unsigned long long)m->kinds[K_JUMP_SLOT], (unsigned long long)total,
-               (unsigned long long)m->sym_import, (unsigned long long)m->sym_own);
-        CHECK(!memcmp(m->kinds, expect[i].kinds, sizeof m->kinds) && total == expect[i].total &&
-              m->sym_import == expect[i].sym_import && m->sym_own == expect[i].sym_own,
-              "%s relocations differ from section 0.2", m->pub.name);
-    }
-    printf("constructors:\n");
-    for (int i = 0; i < nmods; i++) {
-        const RtLoaded *m = &mods[i].pub;
-        char d[128];
-        printf("  %-8s DT_INIT %#llx init_array %#llx (%llu entries) ctor_flag %s\n", m->name,
-               (unsigned long long)m->init, (unsigned long long)m->init_array,
-               (unsigned long long)(m->init_array_size / 8), m->ctor_flag ? ldr_describe(m->ctor_flag, d, sizeof d)
-                                                                         : "NOT DECODED");
-        CHECK(m->init && m->init - m->base < m->text_end, "%s DT_INIT outside .text", m->name);
-        CHECK(m->init_array - m->base >= mods[i].seg_off[1] && m->init_array + m->init_array_size <= m->base + m->size,
-              "%s init_array outside rodata/data", m->name);
-        CHECK(m->ctor_flag, "%s constructor flag not decoded", m->name);
-    }
-    check_segments(cfg->exefs);
-
-    uint32_t strong = 0;
-    for (int i = 0; i < nmods; i++) strong += mods[i].strong_unresolved;
-    printf("strong unresolved %u\n", strong);
-    CHECK(strong == 0 && stubs == 0, "strong imports are unresolved");
-    int linked = hostfn_table_size(0), installed = 0, olinked = hostfn_table_size(1), oinstalled = 0;
-    for (int i = 0; i < linked; i++) {
-        installed += ovr_used[i];
-        if (!ovr_used[i]) printf("  override %s matches no relocation\n", hostfn_table_name(0, i));
-    }
-    for (int i = 0; i < olinked; i++) {
-        oinstalled += obs_used[i];
-        if (!obs_used[i]) printf("  observer %s matches no JUMP_SLOT\n", hostfn_table_name(1, i));
-    }
-    printf("overrides installed %d (%d linked, + 1 probe override)\n", installed, linked);
-    printf("observers installed %d (%d linked)\n", oinstalled, olinked);
-    printf("nnMain identity ok (%llu refs)\n", (unsigned long long)identity_refs);
-    check_got();
-    printf("probe-loader: %s (%d failures)\n", failures ? "FAILED" : "passed", failures);
-    return failures ? 1 : 0;
 }

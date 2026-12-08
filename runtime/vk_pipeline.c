@@ -625,15 +625,6 @@ PFN_vkCmdPushDescriptorSetKHR vk_pipeline_push_fn(void) { return ensure_init() ?
 PFN_vkCmdPushDescriptorSetWithTemplateKHR vk_pipeline_push_tpl_fn(void) { return ensure_init() && P.tpl ? P.tpl_push : NULL; }
 PFN_vkUpdateDescriptorSetWithTemplate vk_pipeline_update_tpl_fn(void) { return ensure_init() && P.tpl ? P.tpl_update : NULL; }
 
-int vk_pipeline_set_indep(int on) {
-    if (!ensure_init()) return 0;
-    plat_mutex_lock(&P.lock);
-    int was = P.indep;
-    P.indep = on && vk_caps.gpl;
-    plat_mutex_unlock(&P.lock);
-    return was;
-}
-
 // ---- SPIR-V rewrites
 
 // Binding decorations b >= 1 become b + off (the fragment stage's share of set 0).
@@ -1730,17 +1721,6 @@ static VkPipeline lib_get(int kind, const VkPipeState *s, const GKey *k, Layout 
     return lib_put(h, key, size, pipe);
 }
 
-static void libs_destroy(void) {
-    for (int i = 0; i < LIB_BUCKETS; i++) {
-        for (Lib *b = libs[i], *n; b; b = n) {
-            n = b->next;
-            if (b->pipe) vkDestroyPipeline(P.device, b->pipe, NULL);
-            free(b);
-        }
-        libs[i] = NULL;
-    }
-}
-
 // The four library keys of pipeline s (key k).
 static void lib_keys(const VkPipeState *s, const GKey *k, ViKey *v, PrKey *pk, FsKey *fk, FoKey *ok) {
     memset(v, 0, sizeof *v);
@@ -2124,27 +2104,6 @@ static int workers_start(void) {
     return A.threads != 0;
 }
 
-static void workers_drain(void) {
-    plat_mutex_lock(&P.lock);
-    K.loading = 0;
-    for (Job *j = A.low, *n; j; j = n) {   // queued prebuild jobs are dropped, not built
-        n = j->next;
-        j->p->building = 0, j->p->job = NULL;
-        A.inflight--, K.left--;
-        free(j);
-    }
-    A.low = A.low_tail = NULL;
-    for (LibJob *j = U.head, *n; j; j = n) {   // queued library jobs too: their entries read as failed builds
-        n = j->next;
-        j->b->job = NULL, j->b->building = 0;
-        free(j);
-    }
-    U.head = U.tail = NULL;
-    while (A.inflight) plat_cond_wait(&A.idle, &P.lock);
-    while (U.running) plat_cond_wait(&done_cv, &P.lock);
-    plat_mutex_unlock(&P.lock);
-}
-
 void vk_pipeline_async_enable(void) {
     U.on = strcmp(cfg_value("TOTK_PIPE_WAIT"), "draw") != 0;
     const char *e = cfg_get("TOTK_PIPE_SYNC");
@@ -2381,10 +2340,6 @@ static VkPipeline graphics(const VkPipeState *s, const VkPipeInfo **info, int as
     if (!p) return VK_NULL_HANDLE;
     if (info) *info = &p->info;
     return pipe;
-}
-
-VkPipeline vk_pipeline_graphics(const VkPipeState *s, const VkPipeInfo **info) {
-    return graphics(s, info, 0, NULL, 0);
 }
 
 VkPipeline vk_pipeline_graphics_async(const VkPipeState *s, const VkPipeInfo **info, int *pending, uint32_t wait_ms) {
@@ -3011,13 +2966,6 @@ static void lb_start(const uint32_t pr_hist[16], const uint32_t fs_hist[4]) {
            LB.minus_w, LB.samples);
 }
 
-static void lb_stop(void) {
-    plat_xchg32(&LB.stop, 1);
-    for (int i = 0; i < LB.threads; i++)
-        if (LB.th[i]) plat_thread_join(LB.th[i]), LB.th[i] = NULL;
-    LB.threads = 0;
-}
-
 // Preparation: one prepared variant at a time into the driver's disk cache (private shader copy, nothing kept). arg is
 // the worker's journal slot.
 static void lb_warm_worker(void *arg) {
@@ -3420,269 +3368,4 @@ void vk_pipeline_autosave(void) {
     if (!P.ready || plat_xchg32(&started, 1)) return;
     if (!plat_thread_spawn(autosave_main, NULL, "pipe autosave", 0))
         rt_log("vk_pipeline: cannot start the autosave thread; the cache is saved at exit only");
-}
-
-void vk_pipeline_shutdown(void) {
-    if (!P.ready) return;
-    lb_stop();
-    workers_drain();   // jobs point at layouts and Pipe entries freed below
-    vk_pipeline_save();
-    plat_mutex_lock(&P.lock);
-    vkDeviceWaitIdle(P.device);
-    for (int i = 0; i < PIPE_BUCKETS; i++) {
-        for (Pipe *p = pipes[i], *n; p; p = n) {
-            n = p->next;
-            if (p->info.pipeline) vkDestroyPipeline(P.device, p->info.pipeline, NULL);
-            if (p->fast && p->fast != p->info.pipeline) vkDestroyPipeline(P.device, p->fast, NULL);
-            free(p->bindings), free(p);
-        }
-        pipes[i] = NULL;
-    }
-    libs_destroy();
-    for (int i = 0; i < LAYOUT_BUCKETS; i++) {
-        for (Layout *l = layouts[i], *n; l; l = n) {
-            n = l->next;
-            for (int k = 0; k < 2; k++)
-                if (l->tpl[k]) P.tpl_destroy(P.device, l->tpl[k], NULL);
-            vkDestroyPipelineLayout(P.device, l->layout, NULL);
-            for (int h = 0; h < 2; h++)
-                if (l->half[h]) vkDestroyPipelineLayout(P.device, l->half[h], NULL);
-            vkDestroyDescriptorSetLayout(P.device, l->set, NULL);
-            if (l->set1) vkDestroyDescriptorSetLayout(P.device, l->set1, NULL);
-            free(l);
-        }
-        layouts[i] = NULL;
-    }
-    plat_mutex_lock(&save_lock);   // not while the autosave thread copies it
-    if (P.cache) vkDestroyPipelineCache(P.device, P.cache, NULL);
-    P.cache = VK_NULL_HANDLE;
-    plat_mutex_unlock(&save_lock);
-    memset(&P.stats, 0, sizeof P.stats);
-    plat_xchg32(&P.ready, 0);
-    plat_mutex_unlock(&P.lock);
-}
-
-// ---- self-test: census shaders (probe_census_dir, tools/shader_census.py) through gfx_shader_get into pipelines.
-// Graphics pairs are a fragment shader and a vertex shader of the same source file, spread over the census; compute
-// shaders are spread the same way. Every pipeline is built twice (the second call must hit the cache) and the
-// dynamic state of the first graphics pipeline is recorded into a throwaway command buffer.
-
-typedef struct { const char *key, *c1, *src; size_t c1_len, src_len; int stage; uint32_t local[3]; } CensusEntry;
-
-static const char *st_field(const char *from, const char *to, const char *name, size_t *len) {
-    char pat[32];
-    snprintf(pat, sizeof pat, "\"%s\": \"", name);
-    const char *p = strstr(from, pat);
-    if (!p || p >= to) return NULL;
-    p += strlen(pat);
-    const char *e = memchr(p, '"', (size_t)(to - p));
-    if (!e) return NULL;
-    *len = (size_t)(e - p);
-    return p;
-}
-
-static int census_cmp(const void *x, const void *y) {
-    const CensusEntry *a = x, *b = y;
-    size_t n = a->src_len < b->src_len ? a->src_len : b->src_len;
-    int c = memcmp(a->src, b->src, n);
-    if (c) return c;
-    if (a->src_len != b->src_len) return a->src_len < b->src_len ? -1 : 1;
-    return a->stage - b->stage;
-}
-
-static char *census_read(const char *root, size_t *size) {
-    char path[PLAT_PATH_MAX * 2 + 64];
-    snprintf(path, sizeof path, "%s/jobs.json", root);
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long n = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    char *b = malloc((size_t)n + 1);
-    if (b && fread(b, 1, (size_t)n, f) != (size_t)n) free(b), b = NULL;
-    fclose(f);
-    if (b) b[n] = 0, *size = (size_t)n;
-    return b;
-}
-
-static int census_parse(const char *jobs, CensusEntry *out, int max) {
-    int n = 0;
-    for (const char *p = jobs; n < max && (p = strstr(p, "\"job\": {")); p += 8) {
-        const char *end = strstr(p, "\"origin\": ");
-        if (!end) break;
-        size_t kl, sl, cl, rl;
-        const char *k = st_field(p, end, "key", &kl), *s = st_field(p, end, "stage", &sl), *c = st_field(p, end, "c1", &cl),
-                   *r = st_field(p, end, "source", &rl);
-        if (!k || !s || !c || !r || kl != 64) continue;
-        CensusEntry *e = &out[n++];
-        e->key = k, e->c1 = c, e->c1_len = cl / 2, e->src = r, e->src_len = rl;
-        e->stage = !strncmp(s, "vs", sl) ? GFX_STAGE_VS : !strncmp(s, "ps", sl) ? GFX_STAGE_FS : GFX_STAGE_CS;
-        e->local[0] = e->local[1] = e->local[2] = 1;
-        const char *l = strstr(p, "\"local\": [");
-        if (l && l < end) {
-            l += 10;
-            for (int i = 0; i < 3; i++) {
-                while (*l == ' ' || *l == '\n' || *l == '\r' || *l == ',') l++;
-                e->local[i] = (uint32_t)strtoul(l, (char **)&l, 10);
-            }
-        }
-    }
-    return n;
-}
-
-static int hexv(char c) { return c <= '9' ? c - '0' : (c | 32) - 'a' + 10; }
-
-// The program the game would hand NVN for a census entry, translated with default answers (as gfx_shader_probe.c).
-static const GfxShader *census_shader(const char *root, const CensusEntry *e) {
-    char path[PLAT_PATH_MAX * 2 + 128];
-    static uint8_t c1[8192];
-    uint8_t control[0x880] = {0};
-    if (e->c1_len > sizeof c1) return NULL;
-    for (size_t b = 0; b < e->c1_len; b++) c1[b] = (uint8_t)(hexv(e->c1[b * 2]) << 4 | hexv(e->c1[b * 2 + 1]));
-    snprintf(path, sizeof path, "%s/code/%.64s.code", root, e->key);
-    FILE *f = fopen(path, "rb");
-    if (!f) return NULL;
-    fseek(f, 0, SEEK_END);
-    long body = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    size_t skip = e->stage == GFX_STAGE_CS ? 0 : 0x30, total = skip + (size_t)body;
-    uint8_t *code = calloc(1, total);
-    int ok = code && fread(code + skip, 1, (size_t)body, f) == (size_t)body;
-    fclose(f);
-    if (!ok) return free(code), NULL;
-    uint32_t c1_off = (uint32_t)(total - e->c1_len), length = (uint32_t)total;
-    memcpy(control + 0x700, &c1_off, 4), memcpy(control + 0x704, &length, 4);
-    GfxShaderAnswers a = {0};
-    if (e->stage == GFX_STAGE_CS) for (int k = 0; k < 3; k++) a.local[k] = (uint16_t)e->local[k];
-    const GfxShader *s = gfx_shader_get(e->stage, control, code, total, c1, &a);
-    free(code);
-    return s;
-}
-
-// A state for a census pair: one target per fragment output (RGBA8 of the output's type), D32S8 depth with the test on,
-// alpha blending on target 0, one RGBA32 attribute per vertex input, interleaved in stream 0.
-static void selftest_state(VkPipeState *s, const GfxShader *vs, const GfxShader *fs) {
-    vk_pipe_state_defaults(s);
-    s->vs = vs, s->fs = fs;
-    GfxShaderIo io[32];
-    uint32_t outs = gfx_shader_outputs(fs, io);
-    for (int i = 0; i < 8; i++)
-        if (outs >> i & 1)
-            s->color_fmt[i] = io[i].type == GFX_TYPE_UINT ? NVN_FORMAT_RGBA8UI : io[i].type == GFX_TYPE_SINT ? NVN_FORMAT_RGBA8I
-                                                                                                            : NVN_FORMAT_RGBA8;
-    s->depth_fmt = NVN_FORMAT_DEPTH32F_STENCIL8;
-    s->ds.dt = 1;
-    s->color.blend_en = 1;
-    s->blend[0].src_rgb = NVN_BLEND_FUNC_SRC_ALPHA, s->blend[0].dst_rgb = NVN_BLEND_FUNC_ONE_MINUS_SRC_ALPHA;
-    s->poly.cull = NVN_FACE_BACK;
-    uint32_t ins = gfx_shader_inputs(vs, io), off = 0;
-    for (int l = 0; l < 16; l++)
-        if (ins >> l & 1) {
-            va_st a = {io[l].type == GFX_TYPE_UINT ? NVN_FORMAT_RGBA32UI : io[l].type == GFX_TYPE_SINT ? NVN_FORMAT_RGBA32I
-                                                                                                      : NVN_FORMAT_RGBA32F,
-                       off, 0};
-            memcpy(&s->vattr[l], &a, sizeof a);
-            off += 16;
-        }
-    s->vstream[0].stride = off ? off : 16;
-}
-
-// Records the dynamic state of a pipeline into a command buffer that is never submitted (validation checks the calls).
-static int selftest_record(const VkPipeState *s, VkPipeline pipe) {
-    VkCtx *c = vk_ctx();
-    VkCommandPoolCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, .queueFamilyIndex = c->gfx_family};
-    VkCommandPool pool;
-    if (vkCreateCommandPool(c->device, &pi, NULL, &pool) != VK_SUCCESS) return 0;
-    VkCommandBufferAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, .commandPool = pool,
-                                      .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY, .commandBufferCount = 1};
-    VkCommandBuffer cb;
-    int ok = vkAllocateCommandBuffers(c->device, &ai, &cb) == VK_SUCCESS;
-    if (ok) {
-        VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
-                                       .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-        vkBeginCommandBuffer(cb, &bi);
-        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
-        vk_pipeline_set_dynamic(cb, s);
-        ok = vkEndCommandBuffer(cb) == VK_SUCCESS;
-    }
-    vkDestroyCommandPool(c->device, pool, NULL);
-    return ok;
-}
-
-int vk_pipeline_selftest(void) {
-    enum { MAXN = 20000, WANT_PAIRS = 64, WANT_CS = 16 };
-    char root[PLAT_PATH_MAX * 2];
-    if (!vk_init() || !ensure_init()) { printf("vk_pipeline selftest: FAILED: no Vulkan device\n"); return 1; }
-    if (!probe_census_dir(root, sizeof root)) {   // the census folder, build/<version>/shaders
-        printf("vk_pipeline selftest: FAILED: no build/v%d/shaders/jobs.json above the exe\n", rt_game_version);
-        return 1;
-    }
-    size_t size;
-    char *jobs = census_read(root, &size);
-    CensusEntry *e = malloc(sizeof *e * MAXN);
-    int n = jobs && e ? census_parse(jobs, e, MAXN) : 0;
-    if (!n) { printf("vk_pipeline selftest: FAILED: no census entries\n"); free(jobs), free(e); return 1; }
-    qsort(e, (size_t)n, sizeof *e, census_cmp);
-    long err0 = vk_validation_errors_total();
-    VkPipeStats st0;
-    vk_pipeline_stats(&st0);
-
-    // candidate pairs: each fragment shader of a source file with one of the file's vertex shaders (round robin)
-    int (*pairs)[2] = malloc(sizeof *pairs * (size_t)n), np = 0, *cs = malloc(sizeof *cs * (size_t)n), nc = 0;
-    for (int i = 0; i < n;) {
-        int j = i, v0 = -1, nv = 0, nf = 0;
-        for (; j < n && e[j].src_len == e[i].src_len && !memcmp(e[j].src, e[i].src, e[i].src_len); j++) {
-            if (e[j].stage == GFX_STAGE_VS && v0 < 0) v0 = j;   // sorted by stage within a file: vertex shaders first
-            nv += e[j].stage == GFX_STAGE_VS;
-            if (e[j].stage == GFX_STAGE_CS) cs[nc++] = j;
-        }
-        for (int k = i; k < j && nv; k++)
-            if (e[k].stage == GFX_STAGE_FS) pairs[np][0] = v0 + nf++ % nv, pairs[np][1] = k, np++;
-        i = j;
-    }
-    int tried = 0, built = 0, cached = 1, shader_fail = 0, ctried = 0, cbuilt = 0, recorded = 0, varying_fix = 0;
-    for (int t = 0; t < WANT_PAIRS && t < np; t++) {
-        const int *pr = pairs[(long long)t * np / (np < WANT_PAIRS ? np : WANT_PAIRS)];
-        tried++;
-        const GfxShader *vs = census_shader(root, &e[pr[0]]), *fs = census_shader(root, &e[pr[1]]);
-        if (!vs || !fs) { shader_fail++; continue; }
-        if (gfx_shader_inputs(fs, NULL) & ~gfx_shader_outputs(vs, NULL)) varying_fix++;
-        VkPipeState s;
-        selftest_state(&s, vs, fs);
-        GfxShaderAnswers fa = {0};
-        vk_pipeline_answers(&s, NULL, &fa);
-        const VkPipeInfo *info;
-        VkPipeline p = vk_pipeline_graphics(&s, &info);
-        if (!p) continue;
-        built++;
-        const VkPipeInfo *again;
-        if (vk_pipeline_graphics(&s, &again) != p || again != info) cached = 0;
-        if (!recorded) recorded = selftest_record(&s, p);
-    }
-    for (int t = 0; t < WANT_CS && t < nc; t++) {
-        const CensusEntry *c = &e[cs[(long long)t * nc / (nc < WANT_CS ? nc : WANT_CS)]];
-        ctried++;
-        const GfxShader *s = census_shader(root, c);
-        if (!s) { shader_fail++; continue; }
-        const VkPipeInfo *info;
-        VkPipeline p = vk_pipeline_compute(s, &info);
-        if (!p) continue;
-        cbuilt++;
-        const VkPipeInfo *again;
-        if (vk_pipeline_compute(s, &again) != p || again != info) cached = 0;
-    }
-    vk_pipeline_save();
-    VkPipeStats st;
-    vk_pipeline_stats(&st);
-    long errors = vk_validation_errors_total() - err0;
-    printf("vk_pipeline selftest: graphics %d/%d census pairs (%d needed vertex outputs added), compute %d/%d, "
-           "%d shaders failed to translate; layouts %llu (%llu push); cache hits %llu; dynamic state recorded %d; "
-           "validation errors %ld\n",
-           built, tried, varying_fix, cbuilt, ctried, shader_fail, (unsigned long long)(st.layouts - st0.layouts),
-           (unsigned long long)(st.push_layouts - st0.push_layouts), (unsigned long long)(st.hits - st0.hits), recorded,
-           errors);
-    free(pairs), free(cs), free(e), free(jobs);
-    int ok = built > 0 && cbuilt > 0 && cached && recorded && errors == 0;
-    printf("vk_pipeline selftest: %s\n", ok ? "passed" : "FAILED");
-    return ok ? 0 : 1;
 }

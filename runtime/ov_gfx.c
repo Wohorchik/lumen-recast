@@ -17,8 +17,6 @@
 static OvNvState nv;
 static PlatMutex lock = PLAT_MUTEX_INIT;
 
-const OvNvState *ov_nv_state(void) { return &nv; }
-
 static void set_allocator(Cpu *c, OvNvAllocator *a) {
     plat_mutex_lock(&lock);
     *a = (OvNvAllocator){arg_x(c, 0), arg_x(c, 1), arg_x(c, 2), arg_x(c, 3)};

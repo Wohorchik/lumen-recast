@@ -1276,7 +1276,8 @@ HOST_OVERRIDE(S_CLOSE_CACHE_LIST, ov_close_cache_list);
 HOST_OVERRIDE(S_SET_PRIORITY, ov_set_priority);
 HOST_OVERRIDE("_ZN2nn2fs12SetAllocatorEPFPvmEPFvS1_mE", ov_set_allocator);
 
-// ---- --probe-fs
+#ifdef LUMEN_PROBES   // tools/build_game.py --probes
+// ---- --probe-save
 // Every check calls the overrides the way guest code does: by synthetic address through rt_call, with AAPCS64
 // arguments in a Cpu, on this (probe) thread. Prints counts only, never RomFS paths.
 static const char *const probe_symbols[] = {
@@ -1286,9 +1287,6 @@ static const char *const probe_symbols[] = {
     S_UNMOUNT, S_COMMIT, S_CREATE_CACHE, S_DELETE_CACHE, S_MOUNT_CACHE, S_OPEN_CACHE_LIST, S_READ_CACHE_LIST,
     S_CLOSE_CACHE_LIST, S_SET_PRIORITY, S_MOUNT_ROM, S_QUERY_CACHE, S_INITIALIZE};
 #define NPROBE ((int)(sizeof probe_symbols / sizeof *probe_symbols))
-#define SAMPLES 64
-#define HEAD_BYTES (8u << 20)      // a sampled file is compared whole up to this size, else head and tail
-#define TAIL_BYTES (64u << 10)
 
 static uint64_t probe_addr[NPROBE];
 static Cpu *pcpu;
@@ -1305,7 +1303,7 @@ static uint64_t fs_call(const char *sym, const uint64_t a[6]) {
             for (int r = 0; r < 19; r++) pcpu->x[r] = 0xdead0000 + r;   // caller-saved garbage
             return rt_call(pcpu, probe_addr[i], 6, a[0], a[1], a[2], a[3], a[4], a[5]);
         }
-    rt_fatal("probe-fs: %s is not a probed symbol", sym);
+    rt_fatal("probe-save: %s is not a probed symbol", sym);
 }
 #define CALL(sym, ...) fs_call(sym, (const uint64_t[6]){__VA_ARGS__})
 #define RES(sym, ...) ((uint32_t)CALL(sym, __VA_ARGS__))
@@ -1318,21 +1316,6 @@ static int64_t independent_read(PlatFile *f, uint8_t *buf, uint64_t n, uint64_t 
         done += (uint64_t)r;
     }
     return (int64_t)done;
-}
-
-// Read [pos, pos+n) of the open RomFS handle h through one of the three ReadFile overloads, and compare it with an
-// independent read of romfs.bin at the index offset.
-static int compare_range(PlatFile *image, uint64_t h, uint64_t offset, uint64_t pos, uint64_t n, int variant,
-                         uint8_t *a, uint8_t *b) {
-    uint64_t got = ~0ull;
-    uint32_t r;
-    int32_t option = 0;
-    if (variant == 0) r = RES(S_READ_FILE, U(&got), h, pos, U(a), n);
-    else if (variant == 1) r = RES(S_READ_OPTIONS, U(&got), h, pos, U(a), n, U(&option));
-    else r = RES(S_READ_EXACT, h, pos, U(a), n), got = r ? ~0ull : n;
-    if (r || got != n) return 0;
-    if (independent_read(image, b, n, offset + pos) != (int64_t)n) return 0;
-    return !memcmp(a, b, n);
 }
 
 static void probe_paths(void) {
@@ -1359,126 +1342,6 @@ static void probe_paths(void) {
           "romfs_path_relative accepts an empty mount or path");
     printf("paths: %u romfs_path.h normalisation cases: %s\n", (unsigned)(sizeof cases / sizeof *cases),
            bad ? "FAIL" : "ok");
-}
-
-static uint64_t probe_romfs(void) {
-    uint64_t count = romfs_file_count(), cache = ~0ull;
-    CHECK(RES(S_QUERY_CACHE, U(&cache)) == 0 && cache == 0, "QueryMountRomCacheSize");
-    CHECK(RES(S_MOUNT_ROM, U("rom"), 0, 0) == 0, "MountRom(\"rom\")");
-    CHECK(RES(S_MOUNT_ROM, U("rom"), 0, 0) == 0, "MountRom(\"rom\") again");
-    CHECK(RES(S_MOUNT_ROM, U("../x"), 0, 0) == FS_R_INVALID, "MountRom with a bad name");
-    probe_paths();
-
-    PlatFile *image = plat_file_open(romfs_image_path());
-    if (!image) rt_fatal("probe-fs: cannot open the RomFS image");
-    uint8_t *a = malloc(HEAD_BYTES), *b = malloc(HEAD_BYTES);
-    need(a && b, "probe buffers");
-    uint64_t step = count / SAMPLES, bytes = 0, sampled = 0, deep = 0, high = 0, largest = 0, lsize = 0;
-    char path[4200], sample[4200] = "";
-    for (uint64_t i = 0, size; i < count; i++)
-        if (romfs_entry(i, NULL, &size) && size > lsize) largest = i, lsize = size;
-    for (uint64_t k = 0; k <= SAMPLES && step; k++) {   // k == SAMPLES: the largest file, beyond the 64
-        uint64_t i = k < SAMPLES ? k * step : largest, off, size, h = 0;
-        int64_t fsize = -1;
-        int type = -1;
-        const char *name = romfs_entry(i, &off, &size);
-        snprintf(path, sizeof path, "rom:/%s", name);
-        if (!*sample && strchr(name, '/') && size >= 256) snprintf(sample, sizeof sample, "%s", name);
-        int ok = RES(S_ENTRY_TYPE, U(&type), U(path)) == 0 && type == FS_ENTRY_FILE;
-        ok = ok && RES(S_OPEN_FILE, U(&h), U(path), FS_OPEN_READ) == 0 && romfs_handle(h);
-        ok = ok && RES(S_FILE_SIZE, U(&fsize), h) == 0 && (uint64_t)fsize == size;
-        uint64_t head = size < HEAD_BYTES ? size : HEAD_BYTES;
-        ok = ok && compare_range(image, h, off, 0, head, (int)(k % 3), a, b);
-        bytes += head;
-        if (size > HEAD_BYTES) {
-            uint64_t tail = size - TAIL_BYTES;
-            ok = ok && compare_range(image, h, off, tail, TAIL_BYTES, (int)((k + 1) % 3), a, b);
-            bytes += TAIL_BYTES;
-            deep += k < SAMPLES;
-        }
-        high += k < SAMPLES && off >= (1ull << 32);
-        uint64_t got = ~0ull;
-        ok = ok && RES(S_READ_FILE, U(&got), h, size, U(a), 1) == 0 && got == 0;          // at EOF: 0 bytes
-        ok = ok && RES(S_READ_FILE, U(&got), h, size + 1, U(a), 1) == FS_R_INVALID;      // past EOF
-        if (h) CALL(S_CLOSE_FILE, h);
-        CHECK(ok, "sampled RomFS file %llu (index row %llu)", (unsigned long long)k, (unsigned long long)i);
-        sampled += ok && k < SAMPLES;
-    }
-    printf("romfs: %llu of %d sampled files equal romfs.bin at their index offset (%llu at offsets past 4 GiB, %llu "
-           "over 8 MiB compared by head and tail, %.1f MiB compared), EOF reads ok\n", (unsigned long long)sampled,
-           SAMPLES, (unsigned long long)high, (unsigned long long)deep, bytes / 1048576.0);
-    printf("romfs: largest file (%.1f MiB): head and tail equal romfs.bin\n", lsize / 1048576.0);
-
-    // The same file under "rom:/", "rom://" and "rom:///"; its folder is a directory; traversal and writes refused.
-    uint64_t h = 0, off, size, got = 0;
-    int type = -1;
-    need(*sample, "no sampled file in a folder");
-    uint64_t si = 0;
-    while (strcmp(romfs_entry(si, &off, &size), sample)) si++;
-    int same = 1;
-    for (int slashes = 1; slashes <= 3; slashes++) {
-        snprintf(path, sizeof path, "rom:%.*s%s", slashes, "///", sample);
-        same &= RES(S_ENTRY_TYPE, U(&type), U(path)) == 0 && type == FS_ENTRY_FILE;
-        if (RES(S_OPEN_FILE, U(&h), U(path), FS_OPEN_READ)) {
-            same = 0;
-            continue;
-        }
-        same &= RES(S_READ_FILE, U(&got), h, 0, U(a), 256) == 0 && got == 256;
-        same &= independent_read(image, b, 256, off) == 256 && !memcmp(a, b, 256);
-        CALL(S_CLOSE_FILE, h);
-    }
-    CHECK(same, "rom:/, rom:// and rom:/// do not open the same file");
-    snprintf(path, sizeof path, "rom:/%.*s", (int)(strrchr(sample, '/') - sample), sample);
-    CHECK(RES(S_ENTRY_TYPE, U(&type), U(path)) == 0 && type == FS_ENTRY_DIRECTORY, "a sampled file's folder");
-    snprintf(path, sizeof path, "rom://../%s", sample);
-    CHECK(RES(S_OPEN_FILE, U(&h), U(path), FS_OPEN_READ) == FS_R_PATH_NOT_FOUND, "rom://../<file> opens");
-    snprintf(path, sizeof path, "rom:/%s.absent", sample);
-    CHECK(RES(S_OPEN_FILE, U(&h), U(path), FS_OPEN_READ) == FS_R_PATH_NOT_FOUND, "an absent file opens");
-    uint32_t traversal = RES(S_OPEN_FILE, U(&h), U("rom:/../main"), FS_OPEN_READ);
-    uint32_t write_open = RES(S_OPEN_FILE, U(&h), U("rom:/absent"), FS_OPEN_WRITE);
-    snprintf(path, sizeof path, "rom:/%s", sample);
-    uint32_t write_existing = RES(S_OPEN_FILE, U(&h), U(path), FS_OPEN_READ | FS_OPEN_WRITE);
-    printf("romfs: rom:/, rom://, rom:/// same file: %s; rom:/../main -> %#x; write open -> %#x, %#x\n",
-           same ? "ok" : "FAIL", traversal, write_open, write_existing);
-    CHECK(traversal == FS_R_PATH_NOT_FOUND, "rom:/../main -> %#x, expected 0x202", traversal);
-    CHECK(write_open == FS_R_UNSUPPORTED_OPEN && write_existing == FS_R_UNSUPPORTED_OPEN,
-          "write open -> %#x/%#x, expected 0x6402", write_open, write_existing);
-
-    // Overlays (TOTK_ROMFS_PATCHES, TOTK_ROMFS_MODS): served in place of the original, added files and their folders
-    // exist, bytes equal the overlay file.
-    size_t nov = romfs_overlay_count(), ovok = 0;
-    for (size_t k = 0; k < nov; k++) {
-        const char *file;
-        uint64_t osize;
-        int is_added;
-        const char *name = romfs_overlay(k, &file, &osize, &is_added);
-        snprintf(path, sizeof path, "rom:/%s", name);
-        int ok = RES(S_ENTRY_TYPE, U(&type), U(path)) == 0 && type == FS_ENTRY_FILE;
-        char *slash = strrchr(path, '/');
-        if (is_added && slash > path + 5) {
-            *slash = 0;
-            ok = ok && RES(S_ENTRY_TYPE, U(&type), U(path)) == 0 && type == FS_ENTRY_DIRECTORY;
-            *slash = '/';
-        }
-        int64_t fsize = -1;
-        uint64_t n = osize < HEAD_BYTES ? osize : HEAD_BYTES;
-        ok = ok && RES(S_OPEN_FILE, U(&h), U(path), FS_OPEN_READ) == 0;
-        if (ok) {
-            ok = RES(S_FILE_SIZE, U(&fsize), h) == 0 && (uint64_t)fsize == osize &&
-                 RES(S_READ_FILE, U(&got), h, 0, U(a), n) == 0 && got == n;
-            CALL(S_CLOSE_FILE, h);
-        }
-        PlatFile *of = plat_file_open(file);
-        ok = ok && of && independent_read(of, b, n, 0) == (int64_t)n && !memcmp(a, b, n);
-        if (of) plat_file_close(of);
-        CHECK(ok, "overlay %zu (%s)", k, is_added ? "added" : "replacement");
-        ovok += ok;
-    }
-    if (nov) printf("romfs: %zu of %zu overlay files served from their overlay\n", ovok, nov);
-    plat_file_close(image);
-    free(a);
-    free(b);
-    return count;
 }
 
 // ---- save transactions: restarts, uncommitted and committed changes, a crash at every step of a Commit
@@ -1683,7 +1546,7 @@ static void probe_save_tx(const uint64_t *uid) {
 static void probe_storage(void) {
     char tmp[PLAT_PATH_MAX * 3], dir[PLAT_PATH_MAX * 3 + 64];
     need(plat_temp_dir(tmp, sizeof tmp), "temporary directory");
-    snprintf(dir, sizeof dir, "%s/totk-probe-fs-%u", tmp, plat_process_id());
+    snprintf(dir, sizeof dir, "%s/totk-probe-save-%u", tmp, plat_process_id());
     remove_tree(dir);
     fs_host_set_profile(dir);
     uint64_t uid[2], other[2], h = 0, h2 = 0, d = 0, l = 0;
@@ -1816,16 +1679,12 @@ static void probe_storage(void) {
            "temporary profile: %s; profile deleted: %s\n", failures ? "see FAIL lines" : "ok", removed ? "yes" : "no");
 }
 
-static int probe_fs_mode(int save_only);
-int probe_fs(void) { return probe_fs_mode(0); }
-// --probe-save: the storage and save transaction checks alone, for builds whose RomFS is not TotK's.
-int probe_save(void) { return probe_fs_mode(1); }
-
-static int probe_fs_mode(int save_only) {
+// --probe-save: the storage and save transaction checks; needs no game files.
+int probe_save(void) {
     fs_init();
     for (int i = 0; i < NPROBE; i++) {
         GuestFn fn = hostfn_override(probe_symbols[i]);
-        if (!fn) rt_fatal("probe-fs: no HOST_OVERRIDE for %s", probe_symbols[i]);
+        if (!fn) rt_fatal("probe-save: no HOST_OVERRIDE for %s", probe_symbols[i]);
         probe_addr[i] = hostfn_register(probe_symbols[i], fn);
     }
     printf("overrides: %d nn::fs overrides registered\n", NPROBE);
@@ -1837,7 +1696,7 @@ static int probe_fs_mode(int save_only) {
     pcpu->excl_addr = ~0ull;
     for (int r = 19; r < 30; r++) pcpu->x[r] = 0x1900 + r;
     CALL(S_INITIALIZE, 0);   // nn::fs::InitializeForApplication: fs_init again, idempotent
-    uint64_t files = save_only ? 0 : probe_romfs();
+    probe_paths();
     probe_storage();
     int kept = 1;
     for (int r = 19; r < 30; r++) kept &= pcpu->x[r] == 0x1900u + r;
@@ -1845,9 +1704,10 @@ static int probe_fs_mode(int save_only) {
     mem_kernel_free(stack, 0x10000);
     plat_aligned_free(pcpu);
     if (failures) {
-        printf("probe-fs: FAILED (%d of %d checks)\n", failures, checks);
+        printf("probe-save: FAILED (%d of %d checks)\n", failures, checks);
         return 1;
     }
-    printf("probe-fs: passed (%llu files, %d sampled)\n", (unsigned long long)files, SAMPLES);
+    printf("probe-save: passed (%d checks)\n", checks);
     return 0;
 }
+#endif

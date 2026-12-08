@@ -2,17 +2,7 @@
 //
 //   lumen.exe [--exefs DIR] [--romfs DIR] [--profile DIR] <mode>
 //     --selftest        layout, dispatch table and host-function registry; needs no game files
-//     --probe-mods      the mods folder scan, order and switches (mods.c), the size table entries of the members of
-//                       mods' packs (restbl_probe.c); needs no game files
-//     --probe-loader    load and relocate the modules, check them against the measured 1.2.1 values
-//     --probe-kernel, --probe-ipc, --probe-services, --probe-fs    host probes
-//     --probe-discord  the Rich Presence IPC exchange; skips without a Discord client; no game files
-//     --probe-playtime  the play time file, its ticks and saves (playtime.c); needs no game files
-//     --probe-dpi       the process DPI awareness (per-monitor v2) and the primary monitor's size; no game files
-//     --probe-gfx-abi   NVN object layouts against nvn.h's reserved sizes; needs no game files
-//     --probe-nvn, --probe-nvn-tex, --probe-window, --probe-shader, --probe-vkmem, --probe-vkexec    graphics probes
-//     --probe-astc      the compute ASTC decoder against astc_decode_ldr; needs no game files
-//     --probe-movie     host VP9 movie::Decoder on one RomFS movie; skips without game data
+//     --probe-*         developer checks, only in a build made with tools/build_game.py --probes (tests/probes/)
 //     --boot            run the game to the first NVN call
 //     --seconds S       run the game (implies --boot's start-up) until the world clock (game time since the loaded
 //                       save's first frame) passed S seconds, then exit 0 at that present
@@ -483,6 +473,7 @@ static int selftest(void) {
     return failures ? 1 : 0;
 }
 
+#ifdef LUMEN_PROBES
 // --probe-crash-call and --probe-crash-null crash on purpose, to check the report of a fault outside this executable.
 // call: strlen in the C runtime library (ucrtbase.dll, libc.so.6) reads address 8, the way a driver faults inside a
 // call the host made; the report names the library and the host frames that called it. null: a call through a null
@@ -497,13 +488,11 @@ static int probe_crash(int null) {
     printf("probe-crash: still running, the crash did not happen\n");
     return 1;
 }
+#endif
 
 static int usage(const char *argv0) {
-    fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--selftest | --probe-loader | "
-                    "--probe-cfg | --probe-dpi | --probe-mods | --probe-playtime | --probe-kernel | --probe-ipc | --probe-services | --probe-fs | --probe-save | --probe-gfx-abi | "
-                    "--probe-nvn | --probe-nvn-tex | --probe-window | --probe-shader | --probe-vkmem | "
-                    "--probe-vkexec | --probe-astc | --probe-movie | --probe-crash-call | --probe-crash-null | --probe-discord | "
-                    "--prepare-shaders | --warm-shaders | --boot |--seconds S [--shot PNG]]\n", argv0);
+    fprintf(stderr, "usage: %s [--exefs DIR] [--romfs DIR] [--profile DIR] [--selftest | --prepare-shaders | "
+                    "--warm-shaders | --boot | --seconds S [--shot PNG]]\n", argv0);
     return 2;
 }
 
@@ -596,31 +585,24 @@ int main(int argc, char **argv) {
         return 0;
     }
     if (!strcmp(mode, "--selftest")) return selftest();
-    if (!strcmp(mode, "--probe-loader")) return probe_loader();
+#ifdef LUMEN_PROBES
     if (!strcmp(mode, "--probe-crash-call")) return probe_crash(0);
     if (!strcmp(mode, "--probe-crash-null")) return probe_crash(1);
     if (!strcmp(mode, "--probe-cfg")) return probe_cfg();
 #ifdef _WIN32
-    if (!strcmp(mode, "--probe-dpi")) return probe_dpi();   // the Win32 DPI awareness of lumen.manifest
+    if (!strcmp(mode, "--probe-dpi")) return probe_dpi();
 #endif
     if (!strcmp(mode, "--probe-mods")) return probe_mods();
     if (!strcmp(mode, "--probe-discord")) return probe_discord();
     if (!strcmp(mode, "--probe-playtime")) return probe_playtime();
     if (!strcmp(mode, "--probe-kernel")) return probe_kernel();
-    if (!strcmp(mode, "--probe-ipc")) return probe_ipc();
-    if (!strcmp(mode, "--probe-services")) return probe_services();
-    if (!strcmp(mode, "--probe-fs")) return probe_fs();
     if (!strcmp(mode, "--probe-save")) return probe_save();
     if (!strcmp(mode, "--probe-gfx-abi")) return probe_gfx_abi();
     if (!strcmp(mode, "--probe-nvn")) return probe_nvn();
     if (!strcmp(mode, "--probe-nvn-tex")) return probe_nvn_tex();
     if (!strcmp(mode, "--probe-window")) return probe_window();
-    if (!strcmp(mode, "--probe-shader")) return probe_shader();
-    if (!strcmp(mode, "--probe-vkmem")) return probe_vkmem();
-    if (!strcmp(mode, "--probe-vkexec")) return probe_vkexec();
     if (!strcmp(mode, "--probe-astc")) return probe_astc();
-    if (!strcmp(mode, "--probe-vkdevice")) return probe_vkdevice();
-    if (!strcmp(mode, "--probe-movie")) return probe_movie();
+#endif
     if (!strcmp(mode, "--prepare-shaders")) return vk_pipeline_prepare_shaders();
     if (!strcmp(mode, "--warm-shaders")) return vk_pipeline_warm_shaders();
     if (!strcmp(mode, "--boot")) { cfg.boot = 1; rt_boot(); return 0; }

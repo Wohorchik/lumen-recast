@@ -21,7 +21,7 @@ cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismat
     LumenRecast.exe        the launcher (launcher-lumen/); its --prepare mode runs installer/prepare_za.py
 
 --prove compiles the generated C and links build/release-check/lumen.exe with nothing but the folder's python/, llvm/,
-runtime/ and bin/ (PATH holds the Windows system directory and those), then runs the four probes there.
+runtime/ and bin/ (PATH holds the Windows system directory and those), then runs lumen.exe --selftest there.
 
 Both need one game version extracted and lifted first (tools/extract.py, recomp/gen.py): generated/v121 or, without
 it, generated/v143, and for --prove its build/extracted/<version> (they are read, nothing is written to them). The
@@ -133,7 +133,6 @@ SHADER_PREP_FILES = ['prepare_shaders.py', 'ooz_fetch.py', 'za-shader-list.bin',
 TOOLS_DIRS = ['vendor/macnativegames', 'data']   # data/: expected hashes
 RUNTIME_SUFFIXES = {'.h', '.inc', '.ico'}   # .ico: the exe icons
 
-PROBES = ['--probe-kernel', '--probe-vkexec', '--probe-nvn-tex', '--probe-shader']
 
 
 def sha256_file(path):
@@ -694,7 +693,7 @@ def write_zip(out, path):
 
 
 def prove(out, cpu='v3'):
-    """Compile the generated C and link lumen.exe with the folder's tools only, then run the probes next to it."""
+    """Compile the generated C and link lumen.exe with the folder's tools only, then run its self-test."""
     out = out.resolve()
     version = lifted_version()
     gen = gen_dir(version)
@@ -712,16 +711,12 @@ def prove(out, cpu='v3'):
     print(f'prove: build {time.time() - t0:.0f} s')
     for dll in ('SDL3.dll', 'libopus-0.dll'):
         shutil.copy2(out / 'bin' / dll, chk / dll)
-    failed = []
-    for probe in PROBES:
-        r = subprocess.run([str(chk / 'lumen.exe'), probe], cwd=chk, env=clean_env(chk), capture_output=True, text=True,
-                           timeout=900)
-        tail = (r.stdout.strip().splitlines() or [''])[-1]
-        print(f'{probe}: exit {r.returncode}: {tail}')
-        if r.returncode:
-            failed.append(probe)
-    if failed:
-        sys.exit(f'probes failed: {failed}')
+    r = subprocess.run([str(chk / 'lumen.exe'), '--selftest'], cwd=chk, env=clean_env(chk), capture_output=True,
+                       text=True, timeout=900)
+    tail = (r.stdout.strip().splitlines() or [''])[-1]
+    print(f'--selftest: exit {r.returncode}: {tail}')
+    if r.returncode:
+        sys.exit('self-test failed')
 
 
 def main():

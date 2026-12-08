@@ -142,6 +142,7 @@ void playtime_init(void) {
         rt_log("playtime: cannot start its thread; play time is not counted");
 }
 
+#ifdef LUMEN_PROBES   // tools/build_game.py --probes
 // --probe-playtime: the file's parsing, a missing, a valid and a damaged file, the periodic save and the tick's cap, in
 // a directory next to lumen.exe. Needs no game files.
 static int fails;
@@ -212,3 +213,4 @@ int probe_playtime(void) {
     fprintf(stderr, "playtime: %s (%d failures)\n", fails ? "FAILED" : "ok", fails);
     return fails ? 1 : 0;
 }
+#endif

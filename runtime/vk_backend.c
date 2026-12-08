@@ -531,12 +531,3 @@ const GfxBackend gfx_vulkan_backend = {
     .guest_read = vk_be_guest_read,
     .cpu_synced = vk_be_cpu_synced,
 };
-
-void vk_backend_shutdown(void) {
-    replay_drain(DR_FINISH);
-    gfx_exit_log();
-    vk_present_drain();
-    vk_sync_shutdown();
-    vk_mem_shutdown();
-    vk_shutdown();
-}

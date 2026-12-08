@@ -1492,14 +1492,6 @@ void vk_mem_pick(VkMemSpan *sp) {
     sp->buffer = r->mbuf;
 }
 
-int vk_mem_mirror_probe(uint64_t addr) {
-    VkMemSpan sp;
-    if (!vk_mirror_on || !vk_mem_resolve(addr, 1, &sp) || !sp.pool) return 0;
-    mepoch = vk_texture_epoch();
-    vk_mem_use(&sp);
-    return ((PoolRec *)sp.pool)->mstate == MS_ON;
-}
-
 // ---- write-back merge
 // A storage buffer a shader writes whole records of does not
 // go back to guest memory as a plain copy. The CPU may write fields of the same records while the GPU runs: TotK's
@@ -1782,36 +1774,6 @@ static int flush_add(FlushRange *l, int n, uint64_t a, uint64_t b, int cap) {
         memmove(l + k + 1, l + k + 2, (size_t)(n - k - 2) * sizeof *l);
         n--;
     }
-    return n;
-}
-
-int vk_mem_flush_add_probe(void) {
-    FlushRange l[5];
-    int n = 0;
-    n = flush_add(l, n, 0x8000, 0x9000, 4);
-    n = flush_add(l, n, 0x1000, 0x2000, 4);
-    n = flush_add(l, n, 0x4000, 0x5000, 4);
-    if (n != 3 || l[0].lo != 0x1000 || l[1].lo != 0x4000 || l[2].hi != 0x9000) return 1;   // kept apart, sorted
-    n = flush_add(l, n, 0x2000, 0x3000, 4);
-    if (n != 3 || l[0].hi != 0x3000) return 2;                                             // touching ranges join
-    n = flush_add(l, n, 0x800, 0x8800, 4);
-    if (n != 1 || l[0].lo != 0x800 || l[0].hi != 0x9000) return 3;                         // one covers several
-    n = 0;
-    n = flush_add(l, n, 0x10000, 0x11000, 2);
-    n = flush_add(l, n, 0x40000, 0x41000, 2);
-    n = flush_add(l, n, 0x12000, 0x13000, 2);                                              // over the cap: nearest merge
-    if (n != 2 || l[0].lo != 0x10000 || l[0].hi != 0x13000 || l[1].lo != 0x40000) return 4;
-    n = 0;
-    n = flush_add(l, n, 0x10000, 0x11000, 1);
-    n = flush_add(l, n, 0x40000, 0x41000, 1);
-    if (n != 1 || l[0].lo != 0x10000 || l[0].hi != 0x41000) return 5;                      // TOTK_FLUSH_SPAN=1
-    return 0;
-}
-
-uint64_t vk_mem_mirror_uploaded(void) {
-    plat_mutex_lock(&mirror_stat_lock);
-    uint64_t n = macc.upload_bytes;
-    plat_mutex_unlock(&mirror_stat_lock);
     return n;
 }
 
@@ -2495,20 +2457,6 @@ void vk_mem_collect(void) {
     plat_rmutex_lock(&cmd_lock);
     collect_locked(c);
     plat_rmutex_unlock(&cmd_lock);
-}
-
-void vk_mem_stats(VkMemStats *s) {
-    memset(s, 0, sizeof *s);
-    plat_mutex_lock_shared(&pool_lock);
-    for (int i = 0; i < pool_index.n; i++) {
-        const PoolRec *r = pool_index.e[i].buf;
-        if (r->kind == POOL_IMPORT) s->imported_pools++;
-        else if (r->kind == POOL_PHYS) s->physical_pools++;
-        else s->virtual_pools++;
-    }
-    plat_mutex_unlock_shared(&pool_lock);
-    s->import_failures = (uint64_t)n_import_failures;
-    s->upload_batches = next_seq;
 }
 
 void vk_mem_shutdown(void) {

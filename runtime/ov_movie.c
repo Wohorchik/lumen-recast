@@ -91,8 +91,6 @@ static PlatMutex g_lock = PLAT_MUTEX_INIT;        // lock order: g_lock, then Mo
 static uint64_t (*g_clock)(void) = kern_now_ns;
 static int g_pace = -1;
 
-void movie_set_clock(uint64_t (*clock)(void)) { g_clock = clock ? clock : kern_now_ns; }
-void movie_set_pace(int on) { g_pace = on; }
 static int pace_on(void) {
     if (g_pace < 0) {
         const char *e = cfg_get("TOTK_MOVIE_PACE");
@@ -134,13 +132,6 @@ static void guest_init(void) {
         for (int i = 0; i < MOVIE_ENTRIES; i++) G.orig[i] = need(movie_symbols[i]);
         plat_xchg32(&g_ready, 1);
     }
-    plat_mutex_unlock(&g_init);
-}
-
-void movie_set_guest(const MovieGuest *g) {
-    plat_mutex_lock(&g_init);
-    G = *g;
-    plat_xchg32(&g_ready, 1);
     plat_mutex_unlock(&g_init);
 }
 
@@ -593,24 +584,6 @@ void movie_tick(Cpu *c) {
     }
     plat_mutex_unlock_shared(&g_lock);
     fire(c, &s);
-}
-
-int movie_stats(uint64_t obj, MovieStats *out) {
-    Movie *m = find(obj);
-    if (!m) return 0;
-    plat_mutex_lock_shared(&m->mu);
-    *out = m->st;
-    plat_mutex_unlock_shared(&m->mu);
-    return 1;
-}
-
-int movie_quiet(uint64_t obj) {
-    Movie *m = find(obj);
-    if (!m) return 1;
-    plat_mutex_lock_shared(&m->mu);
-    int q = !m->busy && !(m->started && m->vpx_live && m->npending && can_take(m, &m->pending[0]));
-    plat_mutex_unlock_shared(&m->mu);
-    return q;
 }
 
 // ---- entries

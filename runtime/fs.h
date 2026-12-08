@@ -37,10 +37,6 @@ uint32_t romfs_entry_type(int *out, const char *path);
 // The direct children of a RomFS folder (the mount root too): add(name, is_dir, size, ctx) per child in name order,
 // stopping when add returns 0. A file or a missing folder: FS_R_PATH_NOT_FOUND.
 uint32_t romfs_list(const char *path, int (*add)(const char *name, int is_dir, uint64_t size, void *ctx), void *ctx);
-uint64_t romfs_file_count(void);                           // files in the index (fs_init first)
-const char *romfs_entry(uint64_t i, uint64_t *offset, uint64_t *size);   // path, image offset and size of index row i
-const char *romfs_image_path(void);                        // the romfs.bin path fs_init opened
-size_t romfs_overlay_count(void);
 const char *romfs_index_dir(void);                         // the directory of romfs-index.bin (fs_init first)
 int romfs_patches_loaded(void);                            // a romfs-patches manifest gave at least one file
 // The button prompts (input_prompts_folder): the folder loaded at start, NULL for the game's own prompts; whether a
@@ -52,7 +48,6 @@ enum { ROMFS_PROMPTS_OK, ROMFS_PROMPTS_MISSING, ROMFS_PROMPTS_FAILED, ROMFS_PROM
 const char *romfs_prompts(void);
 int romfs_prompts_ready(const char *folder);
 int romfs_prompts_off(const char *folder);
-const char *romfs_overlay(size_t k, const char **file, uint64_t *size, int *is_added);   // RomFS path of overlay k
 void fs_trace(const char *what, const char *path);         // TOTK_TRACE=fs: one line per open
 
 // ---- fs_host.c

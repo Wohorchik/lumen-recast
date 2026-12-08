@@ -17,8 +17,6 @@
 
 static volatile int32_t g_live;
 
-long audren_renderers_live(void) { return plat_cas32(&g_live, 0, 0); }
-
 static int revision_number(uint32_t rev) { return (int)(rev >> 24) - '0'; }
 
 static void need(int ok, const char *what) {

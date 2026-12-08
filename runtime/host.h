@@ -308,23 +308,13 @@ void rt_boot(void);                                        // boot.c
 // Modes of lumen.exe. main.c has run mem_init and parsed the paths; each mode calls ldr_load itself if it needs the
 // modules, registers its host functions, then seals (hostfn_seal, or implicitly at the first rt_call). Return the
 // process exit code.
-int probe_cfg(void);                                       // cfg_probe.c
-int probe_dpi(void);                                       // dpi_probe_win.c (Windows only)
-int probe_mods(void);                                      // mods_probe.c
 void discord_init(void);                                   // discord_rpc.c: the Rich Presence thread, game runs only
 void playtime_init(void);                                  // playtime.c: the play time thread, game runs only
 void playtime_save(void);                                  // playtime.c: writes <profile>/playtime.txt; at exit
 int playtime_get(uint64_t *total_s, uint64_t *session_s); // playtime.c: all runs and this one; 0 without a profile
-int probe_playtime(void);                                  // playtime.c: the file, the ticks and the save
-int probe_discord(void);                                   // discord_rpc.c
-int probe_loader(void), probe_kernel(void), probe_ipc(void), probe_services(void), probe_fs(void), probe_save(void);
-int probe_gfx_abi(void);                                   // gfx_abi_probe.c
-int probe_vkdevice(void);                                 // vk_device.c
-int probe_nvn(void), probe_nvn_tex(void);                  // nvn_probe.c, nvn_tex_probe.c
-int probe_window(void);                                    // gfx_window_probe.c
-int probe_shader(void);                                    // gfx_shader.c
-int probe_census_dir(char *dir, size_t n);                 // gfx_shader_probe.c: build/<version>/shaders for the probes
-int probe_vkmem(void), probe_vkexec(void), probe_astc(void);                 // tex_probe.c, vk_exec_probe.c, astc_probe.c
-int probe_movie(void);                                     // movie_probe.c: host VP9 movie::Decoder on one RomFS movie
+// Developer checks (tests/probes/ and the LUMEN_PROBES parts of the runtime); tools/build_game.py --probes.
+int probe_cfg(void), probe_mods(void), probe_playtime(void), probe_discord(void), probe_kernel(void), probe_save(void);
+int probe_gfx_abi(void), probe_nvn(void), probe_nvn_tex(void), probe_window(void), probe_astc(void);
+int probe_dpi(void);                                       // Windows only
 int vk_pipeline_prepare_shaders(void);                     // vk_pipeline.c: --prepare-shaders (tools/prepare_shaders.py)
 int vk_pipeline_warm_shaders(void);                        // vk_pipeline.c: --warm-shaders (tools/build_game.py)

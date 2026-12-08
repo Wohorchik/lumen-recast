@@ -15,8 +15,6 @@
 // textures return -1; success returns 0.
 int nvn_deswizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src_storage, void *dst_linear,
                   size_t dst_pitch);
-int nvn_swizzle(const nvn_texdesc *d, unsigned level, unsigned layer, const void *src_linear, size_t src_pitch,
-                void *dst_storage);
 // One box of a level and layer, [x, x + wb) bytes by [y, y + h) block rows of slice z (3D textures), between the storage
 // and caller rows of pitch bytes, touching nothing else of the level: ReadTexels / WriteTexels of a region cost the
 // region, not the level. Same textures as nvn_deswizzle; -1 for others and for a box outside the level.

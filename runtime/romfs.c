@@ -1078,30 +1078,8 @@ void fs_trace(const char *what, const char *path) {
     rt_log("fs %8.3f %s %s", now_s() - t0, what, path ? path : "(null)");
 }
 
-uint64_t romfs_file_count(void) { return file_count; }
-
-const char *romfs_entry(uint64_t i, uint64_t *offset, uint64_t *size) {
-    if (i >= file_count) return NULL;
-    Entry e = entry(i);
-    if (offset) *offset = e.offset;
-    if (size) *size = e.size;
-    return entry_name(e);
-}
-
-const char *romfs_image_path(void) { return image_file; }
-
-size_t romfs_overlay_count(void) { return noverlay; }
-
 int romfs_patches_loaded(void) { return patches_loaded; }
 const char *romfs_index_dir(void) { return index_dir; }
-
-const char *romfs_overlay(size_t k, const char **file, uint64_t *size, int *is_added) {
-    if (k >= noverlay) return NULL;
-    *file = overlays[k].path;
-    *size = overlays[k].size;
-    *is_added = overlays[k].index >= file_count;
-    return overlays[k].name;
-}
 
 int romfs_owns(const char *path) {
     size_t n = strlen(mount_name);
