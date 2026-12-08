@@ -1378,15 +1378,14 @@ void vk_dlaa_pass(VkExec *ex) {
     }
 }
 
-// TOTK_DLSS, read at each present (the menu switches it live): the scene size of the mode (resolution.c) and the
-// texture bias that goes with it while DLSS runs.
+// TOTK_DLSS, read at each present (the menu switches it live): the texture bias of the mode (resolution.c) while
+// DLSS runs.
 static void dlss_mode(void) {
     static char mode[32];
     static int bias_on = -1;
     const char *m = cfg_value("TOTK_DLSS");
     if (strcmp(m, mode)) {
         snprintf(mode, sizeof mode, "%s", m);
-        res_dlss_mode(m);
         bias_on = -1;
     }
     int b = dl_active();

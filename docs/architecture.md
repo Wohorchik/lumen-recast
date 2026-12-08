@@ -98,17 +98,11 @@ Every guest thread is a host thread. The base project's game assumes Horizon's s
 - Driver data. The NVN driver keeps a per-stage constant bank (c0) that shaders read for things like point size, dispatch size and base instance. The back end fills it the way the driver does.
 - Shaders: the Ryujinx translator 1.3.2 with MacNativeGames' patches and ours (`tools/xlate/patches/`), built with .NET 10 NativeAOT as `totk_xlate.exe` and run as a separate process. Its SPIR-V goes to Vulkan directly. `tools/prepare_shaders.py` and `lumen.exe --prepare-shaders` translate and compile the variants of MacNativeGames' shared list ahead of play (29,587 for TotK 1.4.3); the rest are translated on first use and cached on disk. For Z-A the ahead-of-play step is the first-start warm-up of `shader-prep/` (see [installer.md](installer.md)): `za-shader-list.bin` holds code hashes and bind state, not shader code, and `lumen.exe --prepare-shaders` translates the listed variants.
 - Pipelines: `VK_EXT_graphics_pipeline_library` where the driver has it. Shader stages are compiled ahead into libraries; a draw that meets a new state links them at once (fast link), and an optimised pipeline replaces the linked one when a background thread finishes it. Pipeline keys seen in play are saved and built at boot. A draw whose pipeline is not ready is skipped when one of its pass's targets was rendered in the previous frame, and waits otherwise, so one-shot passes are never lost; a full-screen draw is skipped as well rather than waiting (`TOTK_PIPE_SKIP`); the stage libraries a waiting draw needs are built on idle workers in parallel (`TOTK_PIPE_WAIT`). Without the extension, a missing pipeline is built on a worker and the draw waits or is skipped by the same rule.
-- Resolution (the base project's game; `recomp/patches-v202.txt` has no resolution sites yet, so how Z-A is brought to `output_res` is not verified here). Patch sets make the game read its output, swapchain and scene sizes from the patch page
-  (MacNativeGames' sites); `resolution.c` sets them from `output_res` and `render_scale` and grows the texture heap
-  and the application pool to match. When the window is larger than the output, `vk_fsr.c` runs AMD FSR 1 (EASU,
-  RCAS) on the present. An `output_res` that is not 16:9 (more than 1% off, `res_is_16x9`) also switches on the
-  `aspect` patch set, which hands the output's ratio to the camera, and `romfs.c` `overlay_init` loads the
-  `romfs-patches-<w>x<h>` overlay for it when it exists (`tools/make_romfs_patches.py --aspect`, laid out by
-  `tools/ultrawide_layout.py`; the base project's setup built fifteen sizes (the Z-A setup builds none): 21:9 2560x1080, 3440x1440, 3840x1600, 5120x2160,
-  32:9 3840x1080, 5120x1440, 16:10 1280x800, 1680x1050, 1920x1200, 2560x1600 and 3:2 1920x1280, 2160x1440, 2256x1504,
-  2880x1920, 3000x2000). A wider layout moves the HUD to the
-  screen's corners, a narrower one to its top and bottom edges. Other sizes get the camera of their shape and the 16:9
-  HUD stretched over it. The `aspect` setting (`fit`, the default; `stretch`) decides what the present does
+- Resolution: `recomp/patches-v202.txt` has no resolution sites, so Z-A composes its frame at 1920x1080 whatever
+  `output_res` says; the settings only size the application pool, the RomFS overlay's shape and the DLSS mip bias
+  (`resolution.c`). The base project's patch sets made its own game read these sizes from the patch page
+  (MacNativeGames' sites). When the window is larger than the output, `vk_fsr.c` runs AMD FSR 1 (EASU,
+  RCAS) on the present. The `aspect` setting (`fit`, the default; `stretch`) decides what the present does
   when the window's shape differs from the output's: `fit` letterboxes, where a 16:9 game in a wider window used to be
   stretched.
 - HDR (`hdr = 1`, `vk_hdr.c`; written for the base project's game, not verified for Z-A). The game tonemaps its scene into an r11g11b10f target, upscales it and draws the HUD

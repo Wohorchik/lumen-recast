@@ -162,9 +162,6 @@
 # them in their own shape with black bars at the sides or above and below; stretch fills the whole picture, as the game
 # does. Read when a movie starts, so a change takes effect at the next movie.
 # movie_aspect = keep
-# Field of view, in percent of the game's own: 70 to 140, 100 (the default) leaves the camera as it is. Higher shows
-# more of the world around the player. The base project's hook for another game: no effect on Z-A. Changes while the game runs take effect at once.
-# fov = 100
 # Anisotropic filtering of surface textures: game (the level the game asks for, as on the Switch) or 2, 4, 8, 16. Keeps
 # ground, roads and walls seen at a shallow angle sharp into the distance. Only filtered, mipmapped textures that tile
 # are raised; shadow maps, data maps and screen-sized buffers keep the game's setting. Read at start.
@@ -189,10 +186,6 @@
 # shadow edge filter is narrowed by the same factor (translator patch 0011), so close shadow edges don't look doubled.
 # Read at start.
 # shadow_scale = 1
-# No effect on Z-A yet, so not in the F1 menu.
-# Sun shadow cascade range in percent of the game's (its cascades end at 20, 40, 80 and 160 m), 50 to 400: higher moves
-# the steps where shadows turn softer further away, and spreads the shadow map over more ground. Read at start.
-# shadow_range = 100
 # Soft sun shadows (PCSS), percent of the default penumbra width (0 to 200; 0 = the game's own four-tap filter): sharp
 # where an object meets the ground and softer the further its shadow falls. Done in the translated shaders (translator
 # patch 0010), so the shader cache is rebuilt once after an update. Read at start.
