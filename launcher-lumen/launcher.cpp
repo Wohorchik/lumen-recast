@@ -330,14 +330,6 @@ static bool save_model(std::string *err) {
     return true;
 }
 
-static void reset_model() {
-    for (int i = 0; i < kItemCount; i++)
-        if (g_items[i].kind != K_FIXED) {
-            g_items[i].value.clear();
-            g_items[i].buf[0] = 0;
-        }
-}
-
 // ---------------------------------------------------------------------------------------------------- starting the game
 
 struct Run {
