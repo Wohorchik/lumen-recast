@@ -137,7 +137,7 @@ Every guest thread is a host thread. The base project's game assumes Horizon's s
 - Draw state. A draw whose program, bound state and textures repeat reuses the previous draw's shaders and skips rebuilding its descriptor sets; descriptor sets are written through update templates (`vk_exec_draw.c`, `vk_pipeline.c`).
 - Allocation: Vulkan Memory Allocator. Debugging: Vulkan validation layers, per-pass frame dumps (`TOTK_DUMP`, `vk_dump.c`) and a flight recorder (`TOTK_FLIGHT`). RenderDoc cannot capture, because it hides `VK_EXT_external_memory_host` from the application.
 
-Maxwell behaviour the back end has to match, and the bugs other ports fixed in their games: [maxwell.md](maxwell.md).
+Maxwell behaviour the back end has to match: [maxwell.md](maxwell.md).
 
 Why Vulkan rather than D3D12 or wgpu:
 

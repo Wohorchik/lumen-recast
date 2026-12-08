@@ -38,10 +38,7 @@ Esc is not bound to a Switch button; it opens the settings menu and releases the
 
 `TOTK_PROMPTS` (`prompts`, the *Button prompts* row on the Controls tab, read at start) picks the controller whose buttons the game's prompts show: `nintendo` (default) keeps the game's own, `xbox` shows an Xbox controller's, `pc` the keyboard and mouse (PC button prompts, below), `ps` a PlayStation pad's (PlayStation button prompts, below).
 
-How the prompts are replaced differs by game:
-
-- **The base project's first game** drew Xbox prompts by rewriting its font, layout and message files into a RomFS overlay (`tools/make_romfs_patches.py --prompts xbox` and `--prompts xbox-label`, `tools/button_icons.py`, loaded from `romfs-patches-xbox` and `romfs-patches-xbox-label` next to `romfs-index.bin`, `runtime/romfs.c` `overlay_init`). That tooling edits that game's own files.
-- **Pokémon Legends: Z-A** keeps its UI in `arc/data.trpfs`, which a RomFS overlay cannot patch in parts, so its prompts are replaced at run time instead (see PC button prompts). No Xbox table exists for Z-A: `ui_icons_style_for` in `runtime/ui_icons.c` knows only `pc`, `ps` and `ps-label`. With `prompts = xbox` the game keeps its own prompts; the menu may also note that prompt files are missing, because the Z-A install has no `romfs-patches-xbox` folder (not verified in a run).
+Z-A keeps its UI in `arc/data.trpfs`, which a RomFS overlay cannot patch in parts, so its prompts are replaced at run time (see PC button prompts). No Xbox table exists for Z-A: `ui_icons_style_for` in `runtime/ui_icons.c` knows only `pc`, `ps` and `ps-label`. With `prompts = xbox` the game keeps its own prompts; the menu may also note that prompt files are missing (not verified in a run).
 
 For the A, B, X and Y letters the rule is the same in every style: a prompt names the button that the pad layout presses. `pad_layout = nintendo` plays an Xbox pad by position: the right button, labelled B, does Switch A, and the bottom one, labelled A, does Switch B, so the prompts swap A with B and X with Y. `xbox` and `auto` put Switch A on the button labelled A, and the letters stay.
 

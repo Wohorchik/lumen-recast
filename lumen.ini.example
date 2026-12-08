@@ -208,7 +208,7 @@
 # pcss = 0
 
 # NVIDIA DLSS / DLAA for the 3D scene, on NVIDIA RTX GPUs with the DLSS model from NVIDIA's DLSS SDK next to the
-# executable (Windows: nvngx_dlss.dll next to lumen.exe; Linux: libnvidia-ngx-dlss.so.<version> next to totk, with the
+# executable (Windows: nvngx_dlss.dll next to lumen.exe; Linux: libnvidia-ngx-dlss.so.<version> next to lumen, with the
 # NVIDIA driver's libnvidia-ngx.so.1 installed); elsewhere the setting does nothing. The HUD is drawn after it and is not touched.
 # Read at start.
 # dlaa = 1
@@ -368,11 +368,8 @@
 # Inherited: rebuild the game for mods with code changes. It needs a command the setup of this release does not write,
 # so nothing is rebuilt. auto or off. Default: auto.
 # mods_rebuild = auto
-# Extra room in MiB (0 to 4096) for the heap the world's textures stream into, for HD texture packs. Packs made for
-# emulators with 8 GB of DRAM grow it in their own HeapDef table (System/HeapSize/Product.Nin_NX_NVN.HeapDef.byml.zs):
-# the port reads that growth at start and applies it itself (about 3339 MiB for the HDPacks 4K pack), so such a pack
-# needs nothing here. Set it for a pack that ships textures without a HeapDef. Without the room the game keeps starting
-# its panic Blood Moon. The memory pool grows by the same amount; the larger of this and a mod's growth counts.
+# Extra room in MiB (0 to 4096) for the heap the world's textures stream into, for HD texture packs. Inherited from the
+# upstream project and not checked with Z-A packs. The memory pool grows by the same amount.
 # Read at start. Default: 0. Such a pack also needs much more video memory: astc_bc = 1 ([performance]) keeps its
 # textures at a quarter of it.
 # tex_heap_extra_mb = 0
