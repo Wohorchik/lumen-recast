@@ -2,7 +2,7 @@
 
 A public release that turns the player's own game files into a playable Pokémon Legends: Z-A folder (version 2.0.2). The release carries no game data and no code derived from the game: the setup builds the game on the player's machine. The setup and its tools stay outside the game folder; only its work files (`prepare-work\`) go inside it unless `--work` names another place.
 
-The setup is `installer/prepare_za.py`, which `LumenRecast.exe --prepare` runs. It has no window of its own; the Lumen Recast launcher starts it and reports its exit code. The description below comes from reading its code.
+The setup is `installer/prepare_za.py`, which `LumenRecast.exe --prepare` runs. It has no window of its own; the Lumen Recast launcher starts it, writes its output to `logs\prepare.log`, shows why it stopped when it fails, and passes its exit code on. The description below comes from reading its code.
 
 ## What the player does
 
@@ -12,7 +12,9 @@ The setup is `installer/prepare_za.py`, which `LumenRecast.exe --prepare` runs. 
    - their `prod.keys` (read by the tools, never printed);
    - optionally an output folder (`--out`; the default is `build\lumen-prepare` of the release folder, where the launcher looks for the game).
 3. `LumenRecast.exe --prepare --base <game> --update <update> --keys <prod.keys> [--out DIR]` runs the bundled `python\python.exe installer\prepare_za.py --root <release folder>` with the same arguments, without a console window. The launcher asks, in a dialog (skipped once `build\lumen-prepare\ooz\ooz.pyd` exists; with another `--out` it asks every run), whether the Oodle decompressor ooz (GPLv3, not shipped) may be downloaded from PyPI for the shader warm-up (`pyooz 0.0.8`, hash-checked); a yes adds `--ooz-consent`.
-4. Waits for the setup, one time. It exits with a code the launcher passes on: 0 ready, 1 the ExeFS is missing or unreadable (also a file missing from `bin`, or the bundled Python not starting), 2 the game is not 2.0.2 (the message names the file, the expected build id and the one found), 3 lifting or `build_game.py` failed, 4 extracting the ExeFS or RomFS failed.
+4. Waits for the setup, one time. It exits with a code the launcher passes on: 0 ready, 1 the ExeFS is missing or unreadable (also a file missing from `bin`, or the bundled Python not starting), 2 the game is not 2.0.2 (the message names the file, the expected build id and the one found), 3 lifting or `build_game.py` failed, 4 extracting the ExeFS or RomFS failed, 5 the PC or folder cannot hold the setup (no AVX2, a folder that cannot be written, less than about 20 GB free, or 3 GB when the RomFS is already extracted).
+
+To update Lumen Recast, unpack the new release over the old folder and run step 3 again: the game folder and its `profile` stay. Before the first start of a new build the launcher copies the saves to `profile\backups` and never removes older copies.
 5. Plays `lumen.exe` from the output folder. The source NSP, NSZ or XCI can be deleted.
 
 The game folder after a successful run (`prepare_za.py` writes `.lumen-ready` last, only after the build succeeded, so an old `lumen.exe` left in the folder never counts as ready):

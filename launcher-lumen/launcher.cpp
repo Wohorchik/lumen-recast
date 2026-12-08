@@ -30,6 +30,7 @@
 #include "imgui.h"
 #include "backends/imgui_impl_dx11.h"
 #include "backends/imgui_impl_win32.h"
+#include "backup.hpp"
 #include "ini.h"
 #include "slots/slots.hpp"
 #include "slots/auto_res.hpp"
@@ -367,8 +368,15 @@ static DWORD WINAPI wait_game(void *) {
 }
 
 static void note_running_slot();
+static std::string stamp_now();
 static bool launch_game(std::string *err) {
     Game &g = g_game;
+    // The setup compiles the game for x86-64-v3; without these instructions lumen.exe ends with no message at all.
+    __builtin_cpu_init();
+    if (!__builtin_cpu_supports("avx2") || !__builtin_cpu_supports("fma") || !__builtin_cpu_supports("bmi2")) {
+        *err = "Процессор не поддерживает AVX2, FMA и BMI2 (нужен x86-64-v3). Игра на этом компьютере не запустится.";
+        return false;
+    }
     note_running_slot();
     // «Авто»: the size comes from the primary monitor at each start and is written to lumen.ini (auto_res.hpp).
     for (int i = 0; i < kItemCount && g.ini_ok; i++) {
@@ -394,6 +402,19 @@ static bool launch_game(std::string *err) {
     if (!g.ini.get("profile_dir", &set_profile) && !dir_exists(profile) &&
         !CreateDirectoryW(profile.c_str(), nullptr)) {
         *err = "Не удалось создать папку профиля " + narrow(profile);
+        return false;
+    }
+    // The saves are copied before this build touches them for the first time (backup.hpp).
+    std::wstring used = set_profile.empty() ? profile : join(g.dir, widen(set_profile));
+    WIN32_FILE_ATTRIBUTE_DATA info = {};
+    GetFileAttributesExW(game_exe_in(g.dir).c_str(), GetFileExInfoStandard, &info);
+    std::string build = std::to_string(info.nFileSizeLow) + " " + std::to_string(info.ftLastWriteTime.dwHighDateTime) +
+                        " " + std::to_string(info.ftLastWriteTime.dwLowDateTime);
+    std::filesystem::path made;
+    std::string why;
+    if (!backup_saves(used, build, stamp_now(), &made, &why)) {
+        *err = "Не удалось сделать копию сохранений в " + narrow(used) +
+               "\\backups. Проверьте свободное место и права на папку. Игра не запущена.";
         return false;
     }
     CreateDirectoryW((g.dir + L"\\logs").c_str(), nullptr);
@@ -1451,9 +1472,9 @@ static int run_headless(const std::wstring &what, const std::wstring &result) {
 
 // --prepare: the headless setup of RecompLauncher's prepare step. Runs the bundled Python on installer\prepare_za.py
 // with the same arguments and returns its exit code (0 ready, 1 missing, 2 not 2.0.2, 3 build failed, 4 extraction
-// failed). The Python runs without a console window; its output goes to the logs folder through the script.
+// failed, 5 this PC or folder). The Python runs without a console window; its output goes to logs\prepare.log.
 static int run_prepare(const std::wstring &dir, int argc, wchar_t **argv) {
-    std::wstring cmd = L"\"" + dir + L"\\python\\python.exe\" \"" + dir + L"\\installer\\prepare_za.py\" --root \"" +
+    std::wstring cmd = L"\"" + dir + L"\\python\\python.exe\" -X utf8 \"" + dir + L"\\installer\\prepare_za.py\" --root \"" +
                        dir + L"\"";
     for (int i = 2; i < argc; i++) cmd += L" \"" + std::wstring(argv[i]) + L"\"";
     // The Oodle decompressor for the shader warm-up is fetched from PyPI on the player's PC, with their yes (GPLv3;
@@ -1465,18 +1486,46 @@ static int run_prepare(const std::wstring &dir, int argc, wchar_t **argv) {
             L"Lumen Recast", MB_YESNO | MB_ICONQUESTION);
         if (yes == IDYES) cmd += L" --ooz-consent";
     }
+    // The setup writes why it stopped here (prepare_za.py fail); it has no window of its own.
+    CreateDirectoryW((dir + L"\\logs").c_str(), nullptr);
+    SECURITY_ATTRIBUTES inherit = {sizeof inherit, nullptr, TRUE};
+    HANDLE log = CreateFileW((dir + L"\\logs\\prepare.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (log == INVALID_HANDLE_VALUE) {
+        MessageBoxW(nullptr,
+            L"Нет прав на запись в папку Lumen Recast. Распакуйте её в обычную папку, не в Program Files.",
+            L"Lumen Recast", MB_OK | MB_ICONERROR);
+        return 5;
+    }
+    std::wstring why_file = dir + L"\\logs\\prepare-error.txt";
+    DeleteFileW(why_file.c_str());
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(0);
     STARTUPINFOW si{};
     si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = log;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, dir.c_str(), &si, &pi))
-        return 1;   // the bundled Python did not start: exit code 1 (Lumen Recast could not start)
+    BOOL started = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, dir.c_str(),
+                                  &si, &pi);
+    CloseHandle(log);
+    if (!started) return 1;   // the bundled Python did not start: exit code 1 (Lumen Recast could not start)
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    if (code) {
+        std::string why;
+        if (FILE *f = _wfopen(why_file.c_str(), L"rb")) {
+            char text[4096];
+            why.assign(text, fread(text, 1, sizeof text, f));
+            fclose(f);
+        }
+        if (why.empty()) why = "Установка не удалась (код " + std::to_string(code) + ").";
+        why += "\n\nПодробности: " + narrow(dir) + "\\logs\\prepare.log";
+        MessageBoxW(nullptr, widen(why).c_str(), L"Lumen Recast", MB_OK | MB_ICONERROR);
+    }
     return (int)code;
 }
 

@@ -8,6 +8,10 @@ Steps, each stopping with its own exit code:
   2  the game is not 2.0.2: the message names the file, the expected Build ID and the one found
   3  lifting or build_game.py failed (see its output)
   4  extracting the ExeFS or RomFS from the player's files failed
+  5  this PC or folder cannot hold the setup: no AVX2, a folder that cannot be written, too little free space
+
+Every failure also writes a short Russian explanation to logs/prepare-error.txt of --root, which the launcher shows.
+It is fixed text: never an exception's text, which could quote the player's files or keys.
 
 Layout of --out after a successful run (the game folder):
   lumen.exe, totk-*.dll and the runtime's files from build_game.py, romfs-index.bin
@@ -25,6 +29,7 @@ the expected module hashes are written to a local file in --out from the player'
 Shader preparation itself runs at the game's first start (runtime/boot.c), with a progress window.
 """
 import argparse
+import re
 import shutil
 import subprocess
 import sys
@@ -34,7 +39,10 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import za_check  # noqa: E402
 
-OK, MISSING, NOT_2_0_2, BUILD_FAILED, EXTRACT_FAILED = 0, 1, 2, 3, 4
+OK, MISSING, NOT_2_0_2, BUILD_FAILED, EXTRACT_FAILED, PC_PROBLEM = 0, 1, 2, 3, 4, 5
+# free space asked for before starting: with the RomFS still to extract (unpacked NSPs, RomFS, lifted code, build), and
+# for a rebuild that has it already
+SPACE_FULL, SPACE_REBUILD = 20 * 10**9, 3 * 10**9
 READY_MARKER = '.lumen-ready'
 GAME_VERSION = 'v202'
 # shipped in the release's shader-prep/ folder, copied next to lumen.exe at prepare time
@@ -42,6 +50,56 @@ GAME_VERSION = 'v202'
 SHADER_PAYLOAD = [('prepare_shaders.py', 'tools/prepare_shaders.py'),
                   ('za-shader-list.bin', 'data/za-shader-list.bin'),
                   ('pipeline-keys-starter.bin', 'pipeline-keys-starter.bin')]
+
+
+def fail(root, code, why):
+    """Writes the player's explanation for the launcher and returns the exit code."""
+    try:
+        (root / 'logs').mkdir(parents=True, exist_ok=True)
+        (root / 'logs' / 'prepare-error.txt').write_text(why, encoding='utf-8')
+    except OSError:
+        pass   # the launcher then shows the exit code
+    return code
+
+
+def no_secrets(e):
+    return re.sub(r'[0-9A-Fa-f]{32,}', '<hex removed>', str(e))
+
+
+def cpu_has_avx2():
+    if sys.platform != 'win32':
+        return True
+    import ctypes
+    return bool(ctypes.windll.kernel32.IsProcessorFeaturePresent(40))   # PF_AVX2_INSTRUCTIONS_AVAILABLE
+
+
+def pc_problem(folders, need):
+    """Why the setup cannot run here, or None."""
+    if not cpu_has_avx2():
+        return 'Процессор не поддерживает AVX2 (нужен x86-64-v3). Игра на этом компьютере не запустится.'
+    for folder in folders:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            probe = folder / 'write-test.tmp'
+            probe.write_bytes(b'x')
+            probe.unlink()
+        except OSError:
+            return (f'Нельзя записать файлы в папку {folder}. Распакуйте Lumen Recast в обычную папку, '
+                    'не в Program Files.')
+        free = shutil.disk_usage(folder).free
+        if free < need:
+            return (f'Мало места на диске {folder.anchor}: свободно {free / 1e9:.1f} ГБ, '
+                    f'нужно около {need / 1e9:.0f} ГБ.')
+    return None
+
+
+def extract_hint(e):
+    """The explanation for a failed extraction."""
+    if any(k in str(e).lower() for k in ('titlekek', 'key_area_key', 'master_key', 'header_key', 'prod.keys')):
+        return ('В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли '
+                '(прошивка не старее той, что нужна обновлению 2.0.2).')
+    return ('Не удалось распаковать файлы игры. Проверьте, что выбраны сама игра, обновление 2.0.2 и свой '
+            'prod.keys, и что файлы скачаны с консоли целиком.')
 
 
 def copy_shader_payload(root, out):
@@ -118,10 +176,20 @@ def main(argv=None):
     exefs = a.exefs
 
     sys.path.insert(0, str(root / 'tools'))   # za_recon, extract_game_romfs, build_game
+    for given in (a.base, a.update, a.keys):
+        if given and not given.is_file():
+            print(f'prepare: {given}: no such file', file=sys.stderr)
+            return fail(root, MISSING, f'Файл не найден: {given}')
+    if not a.check_only:
+        extracted = a.romfs is not None or (out / 'romfs' / 'index.json').is_file()
+        why = pc_problem([out, work], SPACE_REBUILD if extracted else SPACE_FULL)
+        if why:
+            print(f'prepare: {why}', file=sys.stderr)
+            return fail(root, PC_PROBLEM, why)
     if exefs is None:
         if not (a.update and a.keys):
             print('prepare: give --exefs, or --update and --keys to extract it', file=sys.stderr)
-            return MISSING
+            return fail(root, MISSING, 'Не указаны обновление 2.0.2 (--update) и prod.keys (--keys).')
         try:
             import za_recon
             # an NSZ holds compressed NCZ entries: unpack it to an NSP first, the extractor reads only .nca
@@ -129,17 +197,19 @@ def main(argv=None):
             container = za_recon.plain_container(a.update, work, 'update')
             exefs = za_recon.extract_exefs(container, a.keys, work, 'update', update=True)
         except (SystemExit, Exception) as e:
-            print(f'prepare: extracting the ExeFS failed: {e}', file=sys.stderr)
-            return EXTRACT_FAILED
+            print(f'prepare: extracting the ExeFS failed: {no_secrets(e)}', file=sys.stderr)
+            return fail(root, EXTRACT_FAILED, extract_hint(e))
     try:
         za_check.check_exefs(exefs)
     except za_check.VersionMismatch as e:
         msg = str(e)
         print(f'prepare: {msg}', file=sys.stderr)
-        return NOT_2_0_2 if 'does not match' in msg or 'not found' in msg or 'not an' in msg else MISSING
+        if 'does not match' in msg or 'not found' in msg or 'not an' in msg:
+            return fail(root, NOT_2_0_2, 'Это не версия 2.0.2. Нужны Pokémon Legends: Z-A и обновление 2.0.2.')
+        return fail(root, MISSING, 'Файлы игры не читаются. Укажите обновление 2.0.2 ещё раз.')
     except OSError as e:
         print(f'prepare: cannot read the ExeFS: {e}', file=sys.stderr)
-        return MISSING
+        return fail(root, MISSING, 'Файлы игры не читаются. Укажите обновление 2.0.2 ещё раз.')
 
     out.mkdir(parents=True, exist_ok=True)
     (out / READY_MARKER).unlink(missing_ok=True)   # a rerun starts unready until the build succeeds again
@@ -165,7 +235,7 @@ def main(argv=None):
             if not (a.base and a.update and a.keys and hactool.is_file()):
                 print('prepare: give --romfs, or --base, --update, --keys (and bin/hactool.exe) to extract the RomFS',
                       file=sys.stderr)
-                return EXTRACT_FAILED
+                return fail(root, EXTRACT_FAILED, 'Укажите игру (--base), обновление 2.0.2 (--update) и prod.keys (--keys).')
             try:
                 import extract_game_romfs
                 import za_recon
@@ -178,11 +248,11 @@ def main(argv=None):
                 code = extract_game_romfs.main(['--game', 'za', '--base', str(base_nsp), '--update', str(update_nsp),
                                                 '--keys', str(a.keys), '--hactool', str(hactool), '--out', str(romfs)])
             except (SystemExit, Exception) as e:
-                print(f'prepare: extracting the RomFS failed: {e}', file=sys.stderr)
-                return EXTRACT_FAILED
+                print(f'prepare: extracting the RomFS failed: {no_secrets(e)}', file=sys.stderr)
+                return fail(root, EXTRACT_FAILED, extract_hint(e))
             if code not in (None, 0):
                 print('prepare: extracting the RomFS failed', file=sys.stderr)
-                return EXTRACT_FAILED
+                return fail(root, EXTRACT_FAILED, extract_hint(''))
 
     # ---- lift the 2.0.2 ExeFS to C (recomp/gen.py), unless a lifted folder was given
     gen = a.gen
@@ -195,7 +265,7 @@ def main(argv=None):
             print('prepare: lifting the ExeFS to C (about 5 minutes)...', flush=True)
             if subprocess.run(cmd).returncode != 0:
                 print('prepare: recomp/gen.py failed', file=sys.stderr)
-                return BUILD_FAILED
+                return fail(root, BUILD_FAILED, 'Не удалось подготовить код игры.')
 
     copy_bin_payload(root, out)
     copy_shader_payload(root, out)
@@ -209,7 +279,7 @@ def main(argv=None):
            '--deps', str(deps)]
     if subprocess.run(cmd).returncode != 0:
         print('prepare: build_game.py failed', file=sys.stderr)
-        return BUILD_FAILED
+        return fail(root, BUILD_FAILED, 'Сборка игры не удалась. Закройте игру, если она запущена, и повторите.')
 
     # The unpacked NSPs are large and only the extraction needed them.
     if work.is_dir():
