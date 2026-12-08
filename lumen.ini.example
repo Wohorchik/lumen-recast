@@ -385,12 +385,6 @@
 # Default: shared-fonts next to lumen.exe. TOTK_SHARED_FONTS overrides it.
 # shared_fonts =
 
-[cheats]
-# One line per cheat of the mods' cheat files, mods\<mod>\cheats\<build id>.txt; the Cheats tab of
-# the menu writes them. cheat_<hash> = 1 switches a cheat on, the hash being FNV-1a 32 of "<mod folder>/<cheat name>".
-# Default: every cheat off.
-# cheat_0123abcd = 1
-
 [diagnostics]
 # Extra lines in the log, comma separated: svc, host, ipc, fs, gfx, perf, sched, audio, present or all. The menu's
 # Performance log sets perf (frame timings). Default: none.

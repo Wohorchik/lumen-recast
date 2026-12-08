@@ -197,10 +197,9 @@ int probe_mods(void) {
               "RomFS + another version's ExeFS patch: the RomFS is used");
         CHECK(mm->kind == MOD_EXEFS && mm->problem == MOD_EXEFS_LATER && mm->pending == 1,
               "an ExeFS patch for main the build lacks waits for the rebuild");
-        CHECK(jm->kind == MOD_CHEATS && jm->problem == MOD_OK && ends_with(jm->cheats, "J/cheats"),
-              "cheats-only mod");
+        CHECK(jm->kind == 0 && jm->problem == MOD_EMPTY, "a folder with only cheat files holds nothing the port uses");
         CHECK(km->kind == MOD_ROMFS && km->problem == MOD_OK && ends_with(km->romfs, "K/romfslite"), "TKMM romfslite");
-        CHECK(lm->kind == (MOD_ROMFS | MOD_CHEATS) && lm->problem == MOD_OK, "RomFS + cheats, main.npdm is no code");
+        CHECK(lm->kind == MOD_ROMFS && lm->problem == MOD_OK, "RomFS beside cheat files, main.npdm is no code");
         CHECK(u->kind == MOD_ROMFS && ends_with(u->romfs, "Ultra \xD0\x96/romfs"), "Unicode folder name");
         CHECK(!mods_changed(), "nothing changed after the scan");
 

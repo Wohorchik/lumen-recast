@@ -3,7 +3,7 @@ the game's main.
 
 Lifted code cannot be byte-patched when the game runs, so a patch file's writes into main's code become `site` lines
 (recomp/patches.py), one patch set per file, which the runtime switches on while its mod is on (runtime/mods.c). The
-writes go through the same rules as the mods' code cheats (tools/cheats.py convert): an instruction replaced in place,
+writes go through the same rules as tools/code_patch.py convert: an instruction replaced in place,
 a branch into a code cave the file writes into main's zero padding inlined at the branch. Writes into main's data
 (.rodata, .data, .bss) need no lifting: the runtime stores them into the loaded module before the game runs, as
 emulators and Atmosphere apply a patch file to the module before its dynamic linker runs (data_runs).
@@ -32,7 +32,7 @@ bytes, so the runtime sees a file that changed after the build. kind:
   unsupported  <note> says why: a write the site rules cannot express, a write outside main's image, into the dynamic
                linker's tables or into a pointer it binds lazily, or (after the lift) into bytes the lifted code reads
                as constants
-built-in sets: the port's own sets (the --patches file's sets that are no cheats) with a site this file patches too,
+built-in sets: the port's own sets (the --patches file's sets that are no mod patches) with a site this file patches too,
 comma separated, or "-": the runtime switches them off while the mod is on, so the mod's code runs. The note of a code
 or data file with data writes is `data <bytes>`, the bytes its data lines hold: the runtime keeps the mod's patches off
 when the data file does not hold them all.
@@ -52,7 +52,7 @@ go). Without that list, every data write into .rodata counts as one into read by
 
 A file the rules cannot express is unsupported as a whole: half of a patch is worse than none.
 
-Standard library, recomp/ and tools/cheats.py only.
+Standard library, recomp/ and tools/code_patch.py only.
 """
 import argparse
 import re
@@ -61,7 +61,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cheats import TITLE, Main, convert, fnv  # noqa: E402
+from code_patch import TITLE, Main, convert, fnv  # noqa: E402
 from nso import (DT_JMPREL, DT_NULL, DT_PLTRELSZ, DT_RELA, DT_RELASZ, DT_RELR, DT_RELRSZ, DT_STRSZ,  # noqa: E402
                  DT_STRTAB, DT_SYMTAB, R_AARCH64_JUMP_SLOT)
 
@@ -279,11 +279,11 @@ def data_line(key, content, run):
 
 
 def builtin_sites(text):
-    """{offset in main: [set name]} of the patch file's sets that are no cheats or mod patches."""
+    """{offset in main: [set name]} of the patch file's sets that are no mod patches."""
     out = {}
     for line in text.splitlines():
         f = line.split('#', 1)[0].split()
-        if len(f) >= 4 and f[0] == 'site' and f[2] == 'main' and not f[1].startswith(('cheat_', 'mod_')):
+        if len(f) >= 4 and f[0] == 'site' and f[2] == 'main' and not f[1].startswith('mod_'):
             out.setdefault(int(f[3], 16), []).append(f[1])
     return out
 

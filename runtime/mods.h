@@ -1,6 +1,6 @@
 // Player mods (mods.c): one folder per mod under mods/ next to lumen.exe (TOTK_MODS_DIR), unpacked as emulators take
-// them: <mod>/romfs, <mod>/exefs and <mod>/cheats, the Atmosphere layout (atmosphere/contents/<title id>/romfs,
-// atmosphere/exefs_patches/<name>/*.ips) or TKMM's merged output (romfs or romfslite, exefs, cheats). ExeFS patch
+// them: <mod>/romfs and <mod>/exefs, the Atmosphere layout (atmosphere/contents/<title id>/romfs,
+// atmosphere/exefs_patches/<name>/*.ips) or TKMM's merged output (romfs or romfslite, exefs). ExeFS patch
 // files (.ips, .pchtxt) for the game's main are patch sets the setup builds into the game (tools/exefs_patches.py),
 // switched with their mod (mods_exefs_switch), and data writes stored into main before the game runs (mods_exefs_data).
 // The list is scanned once at start (romfs.c overlay_init);
@@ -9,10 +9,10 @@
 #pragma once
 #include <stdint.h>
 
-enum { MOD_ROMFS = 1, MOD_EXEFS = 2, MOD_SUBSDK = 4, MOD_CHEATS = 8 };   // ModInfo.kind bits
+enum { MOD_ROMFS = 1, MOD_EXEFS = 2, MOD_SUBSDK = 4 };   // ModInfo.kind bits
 typedef enum {
     MOD_OK,
-    MOD_EMPTY,          // no RomFS file, no ExeFS patch, no cheat file
+    MOD_EMPTY,          // no RomFS file, no ExeFS patch
     MOD_PLUGIN,         // has code modules (exefs/subsdk*, a replaced exefs/main): the port has no module loader, so the
                         // whole mod stays off (its RomFS files may expect that code)
     MOD_EXEFS_LATER,    // has ExeFS patches for this game's main that the game was built without: the rebuild at the
@@ -26,7 +26,6 @@ typedef struct {
     char name[256];        // folder name, UTF-8
     char romfs[2048];      // UTF-8 path of its RomFS root; "" none
     char exefs[2048];      // UTF-8 path of its ExeFS folder; "" none
-    char cheats[2048];     // UTF-8 path of its cheats folder; "" none
     int kind, enabled;
     ModProblem problem;
     uint32_t replaced, added, overridden;   // romfs.c: files served (replacing / added), files a higher mod serves
@@ -75,7 +74,7 @@ long mods_exefs_data(const ModInfo *m, uint64_t base, uint64_t size, uint64_t co
 // fresh scan at the next mods_scan.
 void mods_probe_cache(const char *status, const char *data);
 void mods_rescan(void);
-// The ExeFS patch files of the enabled mods that the build lacks, their FNV-1a mixed into *key (cheats.c starts the
+// The ExeFS patch files of the enabled mods that the build lacks, their FNV-1a mixed into *key (rebuild.c starts the
 // rebuild for them).
 int mods_exefs_pending(uint32_t *key);
 // The hex of the game main's build id (64 digits), "" when exefs/main cannot be read.

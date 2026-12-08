@@ -37,7 +37,7 @@ static int g_font_bad;
 
 extern "C" {
 #include "amiibo.h"
-#include "cheats.h"
+#include "rebuild.h"
 #include "cfg.h"
 #include "fs.h"
 #include "input.h"
@@ -59,8 +59,6 @@ void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
 extern const int rt_game_version;
 extern const char rt_port_version[];
-void cheats_frame(uint64_t frame);   // cheats.c
-bool tab_cheats(float scale);        // ui/cheats_tab.cpp; true: restart into the rebuild
 int playtime_get(uint64_t *total_s, uint64_t *session_s);   // playtime.c
 }
 
@@ -372,10 +370,8 @@ static int fonts_up(float scale) {
         ImFontGlyphRangesBuilder b;
         b.AddText(ui_text_in("en", kCjk[i].name));
         ui_text_visit(kCjk[i].lang, add_row_glyphs, &b);
-        // Text the menu shows that no catalog row holds: a mod's cheat names and its folder name,
-        // both read from disk at runtime. Their glyphs would otherwise fall back to the missing-glyph box.
-        for (int k = 0; k < cheats_count(); k++)
-            if (const CheatInfo *ci = cheats_info(k); ci && ci->name) b.AddText(ci->name);
+        // Text the menu shows that no catalog row holds: a mod's folder name, read from disk at runtime. Its glyphs
+        // would otherwise fall back to the missing-glyph box.
         for (int k = 0; k < mods_count(); k++)
             if (const ModInfo *mi = mods_at(k); mi) b.AddText(mi->name);
         b.BuildRanges(&ranges[i]);
@@ -406,9 +402,9 @@ extern "C" void menu_vk_release(void) {
 // TOTK_MENU_TEST_SET=<frame>:<key>=<value>[,<key>=<value>...][;<frame>:...]: cfg_set of each key (TOTK_ prefix
 // optional) at that presented frame; changes live settings with no input, menu open or not. lumen.ini is written only by
 // the pseudo-key SAVE=1 (cfg_save, as a row change does; a failed write shows the menu's save note).
-enum { TAB_SCREEN, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_AMIIBO, TAB_MENU, TAB_ADVANCED, TAB_MODS, TAB_CHEATS, TAB_COUNT };
-// Z-A has no Amiibo and the cheat files are TotK's: those two tabs stay out of the bar, L / R and the menu test.
-static bool tab_hidden(int k) { return k == TAB_AMIIBO || k == TAB_CHEATS; }
+enum { TAB_SCREEN, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_AMIIBO, TAB_MENU, TAB_ADVANCED, TAB_MODS, TAB_COUNT };
+// Z-A has no Amiibo: that tab stays out of the bar, L / R and the menu test.
+static bool tab_hidden(int k) { return k == TAB_AMIIBO; }
 enum { TEST_PAGE_FRAMES = 30, TEST_SETS = 16 };
 struct TestSet { uint64_t frame; char key[64], value[64]; };
 static struct {
@@ -847,8 +843,8 @@ static const char *prompts_note(bool *restart) {
 
 // The confirmation of "Restart now", over the menu; Cancel has the cursor first. Restart writes lumen.ini, then closes
 // the game as Quit does and starts it again (gfx_window_request_restart). It waits while the game writes a save, and
-// the game stays when lumen.ini cannot be written, as the new prompts would not come back. From the Cheats tab
-// (restart_rebuild) Restart also lets the next start rebuild for cheats whose last rebuild failed (cheats_rebuild_allow).
+// the game stays when lumen.ini cannot be written, as the new prompts would not come back. From the rebuild row
+// (restart_rebuild) Restart also lets the next start rebuild for files whose last rebuild failed (rebuild_allow).
 static bool restart_rebuild;
 static void restart_confirm(void) {
     g_modal = false;
@@ -871,7 +867,7 @@ static void restart_confirm(void) {
     ImGui::SameLine();
     ImGui::BeginDisabled(saving);
     if (ImGui::Button(yes, ImVec2(bw, 0)) && cfg_save()) {
-        if (restart_rebuild) cheats_rebuild_allow();
+        if (restart_rebuild) rebuild_allow();
         gfx_window_request_restart();
     }
     ImGui::EndDisabled();
@@ -1096,7 +1092,7 @@ static void tab_advanced(float scale) {
 
 static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_SCREEN,   UI_MENU_TAB_GAME,   UI_MENU_TAB_SOUND,
                                               UI_MENU_TAB_CONTROLS, UI_MENU_TAB_AMIIBO, UI_MENU_TAB_MENU,
-                                              UI_MENU_TAB_ADVANCED, UI_MENU_TAB_MODS,   UI_MENU_TAB_CHEATS};
+                                              UI_MENU_TAB_ADVANCED, UI_MENU_TAB_MODS};
 static int g_tab;               // the tab shown
 static int g_tab_request = -1;  // select this tab at the next layout; -1 none
 static int g_focus_page = -1;   // this tab's first row takes the cursor once it is shown; -1 none
@@ -1140,14 +1136,6 @@ static void tab_mods(float scale) {
         char over[512] = "", other[512] = "";
         if (m->overridden) snprintf(over, sizeof over, menu_text(UI_MENU_MODS_OVERRIDDEN), m->overridden, m->overridden_by);
         if (m->other_version) snprintf(other, sizeof other, menu_text(UI_MENU_MODS_OTHER_VERSION), m->other_version);
-        char cheat[256] = "";
-        if (m->kind & MOD_CHEATS) {   // its cheats as read at start, or the file they come from
-            int count = 0;
-            for (int j = 0; j < cheats_count(); j++)
-                count += !strcmp(cheats_info(j)->mod, m->name) && cheats_info(j)->kind != CHEAT_HEADING;
-            if (count) snprintf(cheat, sizeof cheat, menu_text(UI_MENU_MODS_CHEATS), count);
-            else snprintf(cheat, sizeof cheat, menu_text(UI_MENU_MODS_CHEATS_FILE), cheats_file());
-        }
         char code[512] = "", problem[512] = "";
         if (m->nsets && m->overrides[0])
             snprintf(code, sizeof code, menu_text(UI_MENU_MODS_REPLACES_BUILTIN), m->nsets, m->overrides);
@@ -1165,7 +1153,7 @@ static void tab_mods(float scale) {
         default: break;
         }
         int k = snprintf(desc, sizeof desc, menu_text(UI_MENU_MODS_ROW_DESC), m->replaced, m->added);
-        const char *parts[] = {over, other, cheat, code, problem, menu_text(UI_MENU_MODS_MOVE_HINT)};
+        const char *parts[] = {over, other, code, problem, menu_text(UI_MENU_MODS_MOVE_HINT)};
         for (const char *part : parts)
             if (*part && k >= 0 && k < (int)sizeof desc) k += snprintf(desc + k, sizeof desc - k, "\n\n%s", part);
         const char *note = m->enabled && m->problem != MOD_OK ? menu_text(UI_MENU_MODS_UNUSED) : after;
@@ -1182,7 +1170,7 @@ static void tab_mods(float scale) {
         }
     }
     bool rebuild =
-        cheats_rebuild_pending() && opt_button("##restart", UI_MENU_CHEATS_REBUILD, UI_MENU_CHEATS_REBUILD_DESC);
+        rebuild_pending() && opt_button("##restart", UI_MENU_MODS_REBUILD, UI_MENU_MODS_REBUILD_DESC);
     static uint64_t open_failed;   // plat_now_ns until which the button says it failed
     if (opt_button("##mods_open", UI_MENU_MODS_OPEN, UI_MENU_MODS_OPEN_DESC,
                    plat_now_ns() < open_failed ? menu_text(UI_MENU_ACTION_FAILED) : "")) {
@@ -1259,13 +1247,6 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
             case TAB_CONTROLS: tab_controls(scale); break;
             case TAB_AMIIBO: tab_amiibo(scale); break;
             case TAB_MENU: tab_menu(scale); break;
-            case TAB_CHEATS:
-                if (tab_cheats(scale)) {
-                    restart_rebuild = true;
-                    ImGui::OpenPopup("##restart_confirm");
-                }
-                restart_confirm();
-                break;
             case TAB_ADVANCED: tab_advanced(scale); break;
             }
             ImGui::EndTabItem();
@@ -1846,7 +1827,6 @@ static void kbd_demo(uint64_t frame, const char **shot) {
 extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const char **shot) {
     *shot = NULL;
     kbd_demo(frame, shot);
-    cheats_frame(frame);   // the data cheats and the buttons of the cheats that need them held
     if (!g_test.parsed) test_parse();
     if (g_test.next_set < g_test.n_sets && frame >= g_test.sets[g_test.next_set].frame) test_apply_sets(frame);
     if (g_perf_save.exchange(0)) cfg_save();

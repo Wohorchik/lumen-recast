@@ -65,7 +65,7 @@ This section describes the base project's first game and does not apply to Poké
 
 | On the Mods tab | Why | What to do |
 |---|---|---|
-| This folder has no romfs, exefs or cheats files. | The archive was unpacked one level too deep (`mods\Mod\Mod\romfs`), or it holds no game files. | Move the folders up so `romfs` sits directly in the mod's folder. |
+| This folder has no romfs or exefs files. | The archive was unpacked one level too deep (`mods\Mod\Mod\romfs`), or it holds no game files. | Move the folders up so `romfs` sits directly in the mod's folder. |
 | ... files are made for another game version and are left out. | The mod's files carry another update's version in their names (`.Product.<number>.`). | Download the mod's release for your game update. |
 | Its code patches (exefs) are made for another game version. | The patch files name another update's build id. | Same: get the release for your update. |
 | This mod brings its own game code (a subsdk plugin or a replaced main). | Mods that ship compiled Switch code cannot be loaded by the port. | No workaround; the whole mod stays off. |

@@ -2,7 +2,7 @@
 //
 // One subfolder per mod, as emulators take them. The RomFS root is the first of <mod>/romfs, <mod>/romfslite (TKMM's
 // name for it when it bypasses Atmosphere's RomFS build), <mod>/atmosphere/contents/<title>/romfs,
-// <mod>/contents/<title>/romfs and <mod>/<title>/romfs that exists; the ExeFS and cheats folders likewise. A mod is
+// <mod>/contents/<title>/romfs and <mod>/<title>/romfs that exists; the ExeFS folder likewise. A mod is
 // listed whatever it holds; what the port cannot use is its problem, shown in the menu and logged, and never stops the
 // start. romfs.c serves the RomFS files of the enabled mods, the top one winning a path.
 //
@@ -15,7 +15,7 @@
 // when its build id is main's (an IPS file's name, a pchtxt file's @nsobid line); others are another version's and
 // counted. The setup builds every mod's files into patch sets and writes build-cache/exefs.status next to lumen.exe
 // (tools/exefs_patches.py has the format): a file whose line is missing or has another content hash waits for the
-// rebuild at start (cheats.c), and its mod stays off until then. A file's writes into main's data (.rodata, .data,
+// rebuild at start (rebuild.c), and its mod stays off until then. A file's writes into main's data (.rodata, .data,
 // .bss) are lines of build-cache/exefs.data, stored into the loaded main before the game runs (mods_exefs_data), as
 // emulators apply a patch file to the module before its dynamic linker runs.
 #include <ctype.h>
@@ -82,13 +82,6 @@ static int exefs_cb(const char *name, int kind, uint64_t size, void *ctx) {
     if (kind != PLAT_FS_FILE) return 1;
     if (ends_with_ci(name, ".ips") || ends_with_ci(name, ".pchtxt")) *k |= MOD_EXEFS;
     else if (!strncasecmp(name, "subsdk", 6) || !strcasecmp(name, "main")) *k |= MOD_SUBSDK;
-    return 1;
-}
-
-// MOD_CHEATS when the cheats folder holds an Atmosphere cheat file (<build id>.txt).
-static int cheats_cb(const char *name, int kind, uint64_t size, void *ctx) {
-    (void)size;
-    if (kind == PLAT_FS_FILE && ends_with_ci(name, ".txt")) *(int *)ctx |= MOD_CHEATS;
     return 1;
 }
 
@@ -334,17 +327,15 @@ static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
     find_root(path, "romfs", m->romfs, sizeof m->romfs);
     if (!m->romfs[0]) find_root(path, "romfslite", m->romfs, sizeof m->romfs);
     find_root(path, "exefs", m->exefs, sizeof m->exefs);
-    find_root(path, "cheats", m->cheats, sizeof m->cheats);
     if (m->romfs[0] && has_file(m->romfs)) m->kind |= MOD_ROMFS;
     if (m->exefs[0]) plat_fs_list(m->exefs, exefs_cb, &m->kind);
-    if (m->cheats[0]) plat_fs_list(m->cheats, cheats_cb, &m->kind);
     int unsupported = exefs_check(m, path);
     // a mod whose code part the port cannot use is off as a whole: its RomFS files may expect that code
     m->problem = strchr(m->name, '|')                                       ? MOD_BAD_NAME
                : m->kind & MOD_SUBSDK                                       ? MOD_PLUGIN
                : unsupported                                                ? MOD_EXEFS_UNSUPPORTED
                : m->pending                                                 ? MOD_EXEFS_LATER
-               : m->nsets || m->ndata || m->kind & (MOD_ROMFS | MOD_CHEATS) ? MOD_OK
+               : m->nsets || m->ndata || m->kind & MOD_ROMFS                ? MOD_OK
                : m->kind & MOD_EXEFS                                        ? MOD_EXEFS_OTHER
                                                                             : MOD_EMPTY;
     m->enabled = !listed(disabled, m->name);
@@ -410,9 +401,9 @@ void mods_scan(void) {
         snprintf(start_order[i], sizeof start_order[i], "%s", mods[i].name);
         start_enabled[i] = mods[i].enabled;
         const ModInfo *m = &mods[i];
-        rt_log("mods: %s: %s,%s%s%s%s%s, %s%s%s", m->name, m->enabled ? "on" : "off", m->kind & MOD_ROMFS ? " romfs" : "",
+        rt_log("mods: %s: %s,%s%s%s%s, %s%s%s", m->name, m->enabled ? "on" : "off", m->kind & MOD_ROMFS ? " romfs" : "",
                m->kind & MOD_EXEFS ? " exefs" : "", m->kind & MOD_SUBSDK ? " subsdk" : "",
-               m->kind & MOD_CHEATS ? " cheats" : "", m->kind ? "" : " no files", problem_name(m->problem),
+               m->kind ? "" : " no files", problem_name(m->problem),
                m->note[0] ? ": " : "", m->note);
     }
     rt_log("mods: %d folders in %s", nmods, dir);
@@ -467,7 +458,7 @@ static int parse_run(const char *line, size_t len, DataRun *r) {
 }
 
 // Stores n bytes into the loaded main at a: a read-only page (.rodata, loader.c seal) is writable for its part of the
-// copy only, as cheats.c wr_main does. 0 when a page is neither readable nor writable.
+// copy only, with the page made writable for the write. 0 when a page is neither readable nor writable.
 static int store_main(uint64_t a, const uint8_t *from, int n) {
     while (n > 0) {
         uint64_t page = a & ~0xFFFull, end;

@@ -120,7 +120,7 @@ LLVM_SKIP_SUFFIXES = {'.idl', '.tlb'}
 # tools/ files copied from the repo into the release folder.
 TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_content.py', 'check_isa.py', 'extract.py',
                'hostmem.py', 'make_romfs_patches.py', 'ncz.py', 'pack_shader_cache.py',
-               'romfs_index.py', 'shader_census.py', 'shader_list.py', 'cheats.py',
+               'romfs_index.py', 'shader_census.py', 'shader_list.py', 'code_patch.py',
                'exefs_patches.py', 'game_profile.py']
 # Z-A's prepare (installer/prepare_za.py) imports these: NSZ unpacking and the ExeFS and RomFS extraction.
 ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py']

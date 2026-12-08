@@ -15,7 +15,7 @@
 #include <string.h>
 
 #include "cfg.h"
-#include "cheats.h"
+#include "rebuild.h"
 #include "fs.h"
 #include "gfx.h"
 #include "mods.h"
@@ -461,7 +461,7 @@ void rt_boot(void) {
     mods_exefs_switch();   // after the patch sets' settings: an enabled mod's ExeFS patches on
     frame_step_init();
     res_init();
-    cheats_init();   // after the patch sets: a cheat's set follows its setting
+    rebuild_init();   // after the patch sets: a mod's code patches may wait for a rebuild
     cb_addr[0] = hostfn_register("<rtld loader_ready>", cb_loader_ready);
     cb_addr[1] = hostfn_register("<rtld module_inits>", cb_module_inits);
     cb_addr[2] = hostfn_register("<rtld module_finis>", cb_module_finis);

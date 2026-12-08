@@ -455,7 +455,7 @@ void plat_ipc_close(PlatIpc *p);
 // process. 1 when it started; the caller then exits.
 int plat_restart(void);
 // Starts argv[0] with the arguments argv[1..] (NULL-terminated, UTF-8) in folder cwd, detached from this process: no
-// console, no handle of this one. 1 when it started (the setup window that rebuilds the game, runtime/cheats.c).
+// console, no handle of this one. 1 when it started (the setup window that rebuilds the game, runtime/rebuild.c).
 int plat_spawn(const char *const *argv, const char *cwd);
 // In a process plat_restart started: waits, at most timeout_ms, until the process that started it has exited. 1 after
 // the wait, -1 on timeout, 0 when there is nothing to wait for (not started by plat_restart, or that process is gone).
