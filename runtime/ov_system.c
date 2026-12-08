@@ -1,6 +1,6 @@
 // Adapted from MacNativeGames games/totk/runtime/services.c (lines 208-302), applet_host.c, account.c, time_host.c and
 // shared_font.c @ b75be8cf (MIT, Copyright (c) 2026 MacNativeGames contributors).
-// System service overrides: nn::oe, applet, am, prepo, nfp, err, aoc, pctl, diag,
+// System service overrides: nn::oe, applet, am, prepo, err, aoc, pctl, diag,
 // account, time and pl, and the six observers. Nothing here talks to a Horizon service; each call is answered by the
 // host. Stub rule: queries and initialisation succeed with neutral values, data paths stop with a named fatal.
 //
@@ -19,7 +19,6 @@
 #include <string.h>
 #include <time.h>
 
-#include "amiibo.h"
 #include "cfg.h"
 #include "fs.h"
 #include "host.h"
@@ -27,7 +26,6 @@
 #include "ov_gift.h"
 #include "platform/platform.h"
 
-#define NFP_R_DEVICE_NOT_FOUND 0x8073u     // nfp: no NFC reader on the host
 #define ACCOUNT_R_INVALID 0x7c67u          // MacNativeGames' result for an unknown user handle or uid
 #define TIME_R_INVALID 0x74u
 #define TIME_R_SOURCE_MISMATCH 0x18074u
@@ -174,7 +172,7 @@ static void ov_resume_enabled(Cpu *c) { plat_xchg32(&notify_resume, (int32_t)(ar
 static void ov_operation_enabled(Cpu *c) { plat_xchg32(&notify_operation, (int32_t)(arg_x(c, 0) & 0xff)); }
 static void ov_performance_enabled(Cpu *c) { plat_xchg32(&notify_performance, (int32_t)(arg_x(c, 0) & 0xff)); }
 
-// ==== nn::oe, applet, am, prepo, nfp, err (applet_host.c)
+// ==== nn::oe, applet, am, prepo, err (applet_host.c)
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static PlatCond message_cv = PLAT_COND_INIT;
 static uint32_t messages[32];
@@ -291,123 +289,6 @@ static void ov_report_save(Cpu *c) {   // Result PlayReport::Save() and Save(con
     ret_x(c, 0);
 }
 static void ov_result_ok(Cpu *c) { ret_x(c, 0); }   // RequestImmediateTransmission, AddInternetConnectionStatus
-
-// nn::nfp: NFC reader & amiibo support
-static volatile int32_t nfp_state;
-static void ov_nfp_initialize(Cpu *c) { plat_xchg32(&nfp_state, 1); ret_x(c, 0); }
-static void ov_nfp_finalize(Cpu *c) {
-    plat_xchg32(&nfp_state, 0);
-    amiibo_stop_detection();
-    amiibo_unmount();
-    ret_x(c, 0);
-}
-static void ov_nfp_state(Cpu *c) { ret_x(c, (uint64_t)nfp_state); }
-
-// Result ListDevices(DeviceHandle *out, int *count, int max)
-static void ov_nfp_list(Cpu *c) {
-    void *out = arg_p(c, 0);
-    int32_t *count = arg_p(c, 1);
-    int32_t max = (int32_t)arg_x(c, 2);
-    if (!amiibo_is_device_present()) {
-        if (count) *count = 0;
-        ret_x(c, NFP_R_DEVICE_NOT_FOUND);
-        return;
-    }
-    if (out && max > 0) {
-        static const uint8_t dev[8] = { 1, 0, 0, 0, 0, 0, 0, 0 };
-        memcpy(out, dev, sizeof dev);
-    }
-    if (count) *count = 1;
-    ret_x(c, 0);
-}
-
-// Result AttachAvailabilityChangeEvent(os::SystemEventType *event)
-static void ov_nfp_availability(Cpu *c) {
-    uint64_t ev = arg_x(c, 0);
-    if (!ev) rt_fatal("nn::nfp::AttachAvailabilityChangeEvent: null event");
-    kern_bind_system_event(c, ev, 0);
-    kern_signal_system_event(ev);
-    ret_x(c, 0);
-}
-
-// DeviceState GetDeviceState(const DeviceHandle &)
-static void ov_nfp_device_state(Cpu *c) {
-    (void)c;
-    ret_x(c, (uint64_t)amiibo_get_device_state());
-}
-
-// Result Mount(const DeviceHandle &, ModelType, MountTarget)
-static void ov_nfp_mount(Cpu *c) {
-    (void)c;
-    if (!amiibo_has_tag()) {
-        ret_x(c, NFP_R_DEVICE_NOT_FOUND);
-        return;
-    }
-    amiibo_mount();
-    ret_x(c, 0);
-}
-
-// Result GetNpadId(u32 *npad_id, const DeviceHandle &)
-static void ov_nfp_get_npad_id(Cpu *c) {
-    uint32_t *npad = arg_p(c, 0);
-    if (npad) *npad = 0; // Handheld / Player 1
-    ret_x(c, 0);
-}
-
-// Result AttachActivateEvent(os::SystemEventType *event, const DeviceHandle &)
-static void ov_nfp_attach_activate(Cpu *c) {
-    uint64_t ev = arg_x(c, 0);
-    if (ev) {
-        kern_bind_system_event(c, ev, 0);
-        if (amiibo_has_tag()) kern_signal_system_event(ev);
-    }
-    ret_x(c, 0);
-}
-
-// Result AttachDeactivateEvent(os::SystemEventType *event, const DeviceHandle &)
-static void ov_nfp_attach_deactivate(Cpu *c) {
-    uint64_t ev = arg_x(c, 0);
-    if (ev) {
-        kern_bind_system_event(c, ev, 0);
-    }
-    ret_x(c, 0);
-}
-
-// Result StartDetection(const DeviceHandle &)
-static void ov_nfp_start_detection(Cpu *c) {
-    (void)c;
-    amiibo_start_detection();
-    ret_x(c, 0);
-}
-
-// Result StopDetection(const DeviceHandle &)
-static void ov_nfp_stop_detection(Cpu *c) {
-    (void)c;
-    amiibo_stop_detection();
-    ret_x(c, 0);
-}
-
-// Result GetTagInfo(TagInfo *out, const DeviceHandle &)
-static void ov_nfp_get_tag_info(Cpu *c) {
-    void *out = arg_p(c, 0);
-    if (!amiibo_has_tag() && !amiibo_is_mounted()) {
-        ret_x(c, NFP_R_DEVICE_NOT_FOUND);
-        return;
-    }
-    if (out) amiibo_get_tag_info(out);
-    ret_x(c, 0);
-}
-
-// Result GetModelInfo(ModelInfo *out, const DeviceHandle &)
-static void ov_nfp_get_model_info(Cpu *c) {
-    void *out = arg_p(c, 0);
-    if (!amiibo_is_mounted() && !amiibo_has_tag()) {
-        ret_x(c, NFP_R_DEVICE_NOT_FOUND);
-        return;
-    }
-    if (out) amiibo_get_model_info(out);
-    ret_x(c, 0);
-}
 
 // void err::ShowError(Result): the game's error dialog, logged
 static void ov_show_error(Cpu *c) {
@@ -989,20 +870,6 @@ HOST_OVERRIDE("_ZN2nn5prepo10PlayReport4SaveEv", ov_report_save);
 HOST_OVERRIDE("_ZN2nn5prepo10PlayReport4SaveERKNS_7account3UidE", ov_report_save);
 HOST_OVERRIDE("_ZN2nn5prepo28RequestImmediateTransmissionEv", ov_result_ok);
 HOST_OVERRIDE("_ZN2nn5prepo27AddInternetConnectionStatusEPNS0_10PlayReportEPKcS4_S4_", ov_result_ok);
-HOST_OVERRIDE("_ZN2nn3nfp10InitializeEv", ov_nfp_initialize);
-HOST_OVERRIDE("_ZN2nn3nfp8FinalizeEv", ov_nfp_finalize);
-HOST_OVERRIDE("_ZN2nn3nfp8GetStateEv", ov_nfp_state);
-HOST_OVERRIDE("_ZN2nn3nfp11ListDevicesEPNS0_12DeviceHandleEPii", ov_nfp_list);
-HOST_OVERRIDE("_ZN2nn3nfp29AttachAvailabilityChangeEventEPNS_2os15SystemEventTypeE", ov_nfp_availability);
-HOST_OVERRIDE("_ZN2nn3nfp14GetDeviceStateERKNS0_12DeviceHandleE", ov_nfp_device_state);
-HOST_OVERRIDE("_ZN2nn3nfp5MountERKNS0_12DeviceHandleENS0_9ModelTypeENS0_11MountTargetE", ov_nfp_mount);
-HOST_OVERRIDE("_ZN2nn3nfp9GetNpadIdEPjRKNS0_12DeviceHandleE", ov_nfp_get_npad_id);
-HOST_OVERRIDE("_ZN2nn3nfp19AttachActivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE", ov_nfp_attach_activate);
-HOST_OVERRIDE("_ZN2nn3nfp21AttachDeactivateEventEPNS_2os15SystemEventTypeERKNS0_12DeviceHandleE", ov_nfp_attach_deactivate);
-HOST_OVERRIDE("_ZN2nn3nfp14StartDetectionERKNS0_12DeviceHandleE", ov_nfp_start_detection);
-HOST_OVERRIDE("_ZN2nn3nfp13StopDetectionERKNS0_12DeviceHandleE", ov_nfp_stop_detection);
-HOST_OVERRIDE("_ZN2nn3nfp10GetTagInfoEPNS0_7TagInfoERKNS0_12DeviceHandleE", ov_nfp_get_tag_info);
-HOST_OVERRIDE("_ZN2nn3nfp12GetModelInfoEPNS0_9ModelInfoERKNS0_12DeviceHandleE", ov_nfp_get_model_info);
 HOST_OVERRIDE("_ZN2nn3err9ShowErrorENS_6ResultE", ov_show_error);
 HOST_OVERRIDE("_ZN2nn3err9ShowErrorENS0_9ErrorCodeE", ov_show_error_code);
 HOST_OVERRIDE("_ZN2nn3err9ShowErrorERKNS0_18ErrorResultVariantE", ov_show_error_other);

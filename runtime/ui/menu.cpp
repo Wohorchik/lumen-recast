@@ -31,12 +31,10 @@ static int g_font_bad;
 #pragma clang diagnostic ignored "-Wunused-function"
 #include "imstb_truetype.h"
 #pragma clang diagnostic pop
-#include "ui/amiibo_page.h"
 #include "ui/binds_page.h"
 #include "ui/option_rows.h"
 
 extern "C" {
-#include "amiibo.h"
 #include "rebuild.h"
 #include "cfg.h"
 #include "fs.h"
@@ -402,9 +400,7 @@ extern "C" void menu_vk_release(void) {
 // TOTK_MENU_TEST_SET=<frame>:<key>=<value>[,<key>=<value>...][;<frame>:...]: cfg_set of each key (TOTK_ prefix
 // optional) at that presented frame; changes live settings with no input, menu open or not. lumen.ini is written only by
 // the pseudo-key SAVE=1 (cfg_save, as a row change does; a failed write shows the menu's save note).
-enum { TAB_SCREEN, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_AMIIBO, TAB_MENU, TAB_ADVANCED, TAB_MODS, TAB_COUNT };
-// Z-A has no Amiibo: that tab stays out of the bar, L / R and the menu test.
-static bool tab_hidden(int k) { return k == TAB_AMIIBO; }
+enum { TAB_SCREEN, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_MENU, TAB_ADVANCED, TAB_MODS, TAB_COUNT };
 enum { TEST_PAGE_FRAMES = 30, TEST_SETS = 16 };
 struct TestSet { uint64_t frame; char key[64], value[64]; };
 static struct {
@@ -533,12 +529,11 @@ static void row_gpu(void) {
     opt_choice_list("TOTK_GPU_INDEX", UI_MENU_GPU, vals, names, g_gpu_n + 1, UI_MENU_GPU_DESC);
 }
 
-// The game language: one entry per Mals language file the running game build ships (ui_text_game_langs), each under
-// its own name. A code that names no entry exactly (older "en", "fr-CA" on a build without it) selects the first entry
-// of the same catalog language.
+// The game language (ui_text_game_langs), each under its own name. A code that names no entry exactly (older "en",
+// "en-GB", "fr-CA") selects the first entry of the same catalog language.
 static void row_game_lang(void) {
     UiGameLang langs[16];
-    int n = ui_text_game_langs(rt_game_version, langs, 16);
+    int n = ui_text_game_langs(langs, 16);
     const char *vals[17], *names[17];
     vals[0] = "";
     names[0] = menu_text(UI_MENU_GAME_LANG_AUTO);
@@ -1024,7 +1019,7 @@ static void tab_advanced(float scale) {
 }
 
 static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_SCREEN,   UI_MENU_TAB_GAME,   UI_MENU_TAB_SOUND,
-                                              UI_MENU_TAB_CONTROLS, UI_MENU_TAB_AMIIBO, UI_MENU_TAB_MENU,
+                                              UI_MENU_TAB_CONTROLS, UI_MENU_TAB_MENU,
                                               UI_MENU_TAB_ADVANCED, UI_MENU_TAB_MODS};
 static int g_tab;               // the tab shown
 static int g_tab_request = -1;  // select this tab at the next layout; -1 none
@@ -1131,10 +1126,7 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
              : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
                                                                                                          : 0;
     if (step) {
-        int t = g_tab;
-        do t = (t + step + TAB_COUNT) % TAB_COUNT;
-        while (tab_hidden(t));
-        g_tab_request = t;
+        g_tab_request = (g_tab + step + TAB_COUNT) % TAB_COUNT;
     }
     if (g_tab_request >= 0) g_focus_page = g_tab_request;   // the new page's first row takes the cursor
 
@@ -1142,7 +1134,6 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
     float bottom = ImGui::GetFrameHeight() + st.ItemSpacing.y * 2;
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons)) {
         for (int k = 0; k < TAB_COUNT; k++) {
-            if (tab_hidden(k)) continue;
             char label[128];
             snprintf(label, sizeof label, "  %s  ###tab%d", menu_text(kTabNames[k]), k);   // the id stays per language
             // dark text on the gold of the selected tab (the shown tab is last frame's g_tab, or the requested one)
@@ -1167,7 +1158,6 @@ static void layout_menu(uint32_t w, uint32_t h, float scale) {
             case TAB_MODS: tab_mods(scale); break;
             case TAB_SOUND: tab_sound(scale); break;
             case TAB_CONTROLS: tab_controls(scale); break;
-            case TAB_AMIIBO: tab_amiibo(scale); break;
             case TAB_MENU: tab_menu(scale); break;
             case TAB_ADVANCED: tab_advanced(scale); break;
             }
@@ -1753,7 +1743,6 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (g_test.next_set < g_test.n_sets && frame >= g_test.sets[g_test.next_set].frame) test_apply_sets(frame);
     if (g_perf_save.exchange(0)) cfg_save();
     perf_tick(plat_now_ns(), t);
-    amiibo_tick();
     bool kbd = g_kbd.load() == 1;
     if (kbd) g_kbd_frames.fetch_add(1);
     if (!kbd && K.kbd_nav_was && g_ctx_ok) {   // the entry is gone (answered, or the caller gave up): ImGui's keyboard nav back
@@ -1828,9 +1817,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         const char *dir = cfg_get("TOTK_MENU_TEST_DIR");
         snprintf(path, sizeof path, "%s/menu-test-%llu-%d.png", dir ? dir : ".", (unsigned long long)frame, g_test.page);
         *shot = path;
-        do ++g_test.page;
-        while (g_test.page < TAB_COUNT && tab_hidden(g_test.page));
-        if (g_test.page == TAB_COUNT) {
+        if (++g_test.page == TAB_COUNT) {
             g_test.page = -1;
             set_open(0);   // the next frame lays out nothing
         } else {

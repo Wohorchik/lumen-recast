@@ -2297,8 +2297,7 @@ void kern_event_signal(uint32_t hw) {
 
 // System events of host services: the SDK's own nn::os::CreateSystemEvent creates the kernel event (SVC 0x45) on a
 // guest thread; the writable handle is kept, so any thread (host audio tick included) can signal it later.
-// The guest may destroy such an event and attach the same SystemEventType again: the game does that with the nfp
-// activate and deactivate events before each detection. nn::os::DestroySystemEvent zeroes the state byte at +0x28
+// The guest may destroy such an event and attach the same SystemEventType again. nn::os::DestroySystemEvent zeroes the state byte at +0x28
 // (0 not initialised, 1 event, 2 inter-process event; nn::os::TryWaitSystemEvent aborts on 0) and closes both
 // handles, so a kept handle counts only while that byte is nonzero.
 #define SE_STATE 0x28

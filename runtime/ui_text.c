@@ -16,10 +16,10 @@ typedef struct { const char *lang; const char *const *text; } Row;
 #define LANG_NAMES \
     [UI_MENU_LANGNAME_EN] = "English", [UI_MENU_LANGNAME_JA] = "日本語", [UI_MENU_LANGNAME_FR] = "Français", \
     [UI_MENU_LANGNAME_DE] = "Deutsch", [UI_MENU_LANGNAME_IT] = "Italiano", [UI_MENU_LANGNAME_ES] = "Español", \
-    [UI_MENU_LANGNAME_NL] = "Nederlands", [UI_MENU_LANGNAME_RU] = "Русский", \
+    [UI_MENU_LANGNAME_RU] = "Русский", \
     [UI_MENU_LANGNAME_ZH_HANS] = "简体中文", [UI_MENU_LANGNAME_ZH_HANT] = "繁體中文", [UI_MENU_LANGNAME_KO] = "한국어", \
-    [UI_MENU_LANGNAME_PT_BR] = "Português (Brasil)", [UI_MENU_LANGNAME_EN_GB] = "English (UK)", \
-    [UI_MENU_LANGNAME_FR_CA] = "Français (Canada)", [UI_MENU_LANGNAME_ES_419] = "Español (Latinoamérica)"
+    [UI_MENU_LANGNAME_PT_BR] = "Português (Brasil)", \
+    [UI_MENU_LANGNAME_ES_419] = "Español (Latinoamérica)"
 
 // SWKBD: TITLE, PROMPT, DEFAULT_NAME, OK, CANCEL, PAD_HINT. The entry starts empty in every language: the per-language
 // name argument (a horse name from TotK's stable) is no longer used, so a new game does not offer a name nobody chose.
@@ -41,7 +41,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
 
     [UI_MENU_TITLE] = "Settings",
     [UI_MENU_TAB_SCREEN] = "Screen", [UI_MENU_TAB_GAME] = "Game", [UI_MENU_TAB_MODS] = "Mods", [UI_MENU_TAB_SOUND] = "Sound",
-    [UI_MENU_TAB_CONTROLS] = "Controls", [UI_MENU_TAB_AMIIBO] = "Amiibo", [UI_MENU_TAB_MENU] = "Menu", [UI_MENU_TAB_ADVANCED] = "Advanced",
+    [UI_MENU_TAB_CONTROLS] = "Controls", [UI_MENU_TAB_MENU] = "Menu", [UI_MENU_TAB_ADVANCED] = "Advanced",
     [UI_MENU_CONTINUE] = "Continue", [UI_MENU_QUIT] = "Quit game",
     [UI_MENU_ON] = "On", [UI_MENU_OFF] = "Off", [UI_MENU_AUTO] = "Automatic", [UI_MENU_DEFAULT_MARK] = "default",
     [UI_MENU_AFTER_RESTART] = "after restart", [UI_MENU_SET_BY_ENV] = "set by environment variable",
@@ -326,36 +326,6 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_PAD_LPADDLE2] = "Left back button 2", [UI_PAD_RPADDLE2] = "Right back button 2",
     [UI_PAD_CROSS] = "Cross", [UI_PAD_CIRCLE] = "Circle", [UI_PAD_SQUARE] = "Square", [UI_PAD_TRIANGLE] = "Triangle",
 
-    [UI_MENU_AMIIBO_DIR] = "Amiibo folder",
-    [UI_MENU_AMIIBO_OPEN] = "Open",
-    [UI_MENU_AMIIBO_DEFAULT_DIR] = "Default folder",
-    [UI_MENU_AMIIBO_REFRESH] = "Refresh",
-    [UI_MENU_AMIIBO_PICK] = "Amiibo dumps (540-byte .bin or .nfc files):",
-    [UI_MENU_AMIIBO_NO_DIR] = "Cannot open the folder %s",
-    [UI_MENU_AMIIBO_READER] = "NFC reader",
-    [UI_MENU_AMIIBO_STATE] = "Reader:",
-    [UI_MENU_AMIIBO_STATE_IDLE] = "ready",
-    [UI_MENU_AMIIBO_STATE_SEARCHING] = "the game is waiting for an amiibo",
-    [UI_MENU_AMIIBO_STATE_FOUND] = "amiibo on the reader",
-    [UI_MENU_AMIIBO_STATE_MOUNTED] = "the game is reading the amiibo",
-    [UI_MENU_AMIIBO_STATE_OFF] = "off",
-    [UI_MENU_AMIIBO_FILE] = "Selected file:",
-    [UI_MENU_AMIIBO_NO_FILE] = "(no file selected)",
-    [UI_MENU_AMIIBO_TAP] = "Tap the amiibo",
-    [UI_MENU_AMIIBO_REMOVE] = "Lift the amiibo",
-    [UI_MENU_AMIIBO_AUTO_REMOVE] = "Lift the amiibo by itself after a tap",
-    [UI_MENU_AMIIBO_HOLD] = "Time on the reader",
-    [UI_MENU_AMIIBO_SECONDS] = "%.1f s",
-    [UI_MENU_AMIIBO_TAG] = "Amiibo on the reader:",
-    [UI_MENU_AMIIBO_NO_TAG] = "No amiibo on the reader.",
-    [UI_MENU_AMIIBO_TAG_FILE] = "File: %s",
-    [UI_MENU_AMIIBO_TAG_ID] = "Character %s, series %02x, number %04x, type %02x",
-    [UI_MENU_AMIIBO_TAG_UID] = "UID: %s",
-    [UI_MENU_AMIIBO_READY] = "Ready",
-    [UI_MENU_AMIIBO_TAPPED] = "Tapped: %s",
-    [UI_MENU_AMIIBO_LOAD_FAILED] = "Not an amiibo dump (540-byte NTAG215): %s",
-    [UI_MENU_AMIIBO_REMOVED] = "Amiibo lifted",
-    [UI_MENU_AMIIBO_STATUS] = "Status: %s",
     [UI_MENU_MENU_LANG] = "Menu language", [UI_MENU_MENU_LANG_DESC] = "Language of this menu and the overlay.",
     [UI_MENU_MENU_LANG_AUTO] = "Automatic (from Windows)",
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
@@ -478,7 +448,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
 
     [UI_MENU_TITLE] = "Настройки",
     [UI_MENU_TAB_SCREEN] = "Экран", [UI_MENU_TAB_GAME] = "Игра", [UI_MENU_TAB_MODS] = "Моды", [UI_MENU_TAB_SOUND] = "Звук",
-    [UI_MENU_TAB_CONTROLS] = "Управление", [UI_MENU_TAB_AMIIBO] = "Amiibo", [UI_MENU_TAB_MENU] = "Меню", [UI_MENU_TAB_ADVANCED] = "Дополнительно",
+    [UI_MENU_TAB_CONTROLS] = "Управление", [UI_MENU_TAB_MENU] = "Меню", [UI_MENU_TAB_ADVANCED] = "Дополнительно",
     [UI_MENU_CONTINUE] = "Продолжить", [UI_MENU_QUIT] = "Выйти из игры",
     [UI_MENU_ON] = "Вкл.", [UI_MENU_OFF] = "Выкл.", [UI_MENU_AUTO] = "Автоматически",
     [UI_MENU_DEFAULT_MARK] = "по умолчанию",
@@ -767,36 +737,6 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_PAD_LPADDLE2] = "Левая задняя кнопка 2", [UI_PAD_RPADDLE2] = "Правая задняя кнопка 2",
     [UI_PAD_CROSS] = "Крест", [UI_PAD_CIRCLE] = "Круг", [UI_PAD_SQUARE] = "Квадрат", [UI_PAD_TRIANGLE] = "Треугольник",
 
-    [UI_MENU_AMIIBO_DIR] = "Папка amiibo",
-    [UI_MENU_AMIIBO_OPEN] = "Открыть",
-    [UI_MENU_AMIIBO_DEFAULT_DIR] = "Папка по умолчанию",
-    [UI_MENU_AMIIBO_REFRESH] = "Обновить",
-    [UI_MENU_AMIIBO_PICK] = "Дампы amiibo (файлы .bin или .nfc по 540 байт):",
-    [UI_MENU_AMIIBO_NO_DIR] = "Не удаётся открыть папку %s",
-    [UI_MENU_AMIIBO_READER] = "NFC-считыватель",
-    [UI_MENU_AMIIBO_STATE] = "Считыватель:",
-    [UI_MENU_AMIIBO_STATE_IDLE] = "готов",
-    [UI_MENU_AMIIBO_STATE_SEARCHING] = "игра ждёт amiibo",
-    [UI_MENU_AMIIBO_STATE_FOUND] = "amiibo на считывателе",
-    [UI_MENU_AMIIBO_STATE_MOUNTED] = "игра читает amiibo",
-    [UI_MENU_AMIIBO_STATE_OFF] = "выключен",
-    [UI_MENU_AMIIBO_FILE] = "Выбранный файл:",
-    [UI_MENU_AMIIBO_NO_FILE] = "(файл не выбран)",
-    [UI_MENU_AMIIBO_TAP] = "Приложить amiibo",
-    [UI_MENU_AMIIBO_REMOVE] = "Убрать amiibo",
-    [UI_MENU_AMIIBO_AUTO_REMOVE] = "Убирать amiibo само после касания",
-    [UI_MENU_AMIIBO_HOLD] = "Время на считывателе",
-    [UI_MENU_AMIIBO_SECONDS] = "%.1f с",
-    [UI_MENU_AMIIBO_TAG] = "Amiibo на считывателе:",
-    [UI_MENU_AMIIBO_NO_TAG] = "На считывателе нет amiibo.",
-    [UI_MENU_AMIIBO_TAG_FILE] = "Файл: %s",
-    [UI_MENU_AMIIBO_TAG_ID] = "Персонаж %s, серия %02x, номер %04x, тип %02x",
-    [UI_MENU_AMIIBO_TAG_UID] = "UID: %s",
-    [UI_MENU_AMIIBO_READY] = "Готово",
-    [UI_MENU_AMIIBO_TAPPED] = "Приложен: %s",
-    [UI_MENU_AMIIBO_LOAD_FAILED] = "Не дамп amiibo (NTAG215, 540 байт): %s",
-    [UI_MENU_AMIIBO_REMOVED] = "Amiibo убран",
-    [UI_MENU_AMIIBO_STATUS] = "Состояние: %s",
     [UI_MENU_MENU_LANG] = "Язык меню", [UI_MENU_MENU_LANG_DESC] = "Язык этого меню и индикатора.",
     [UI_MENU_MENU_LANG_AUTO] = "Автоматически (из Windows)",
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
@@ -921,7 +861,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
 
     [UI_MENU_TITLE] = "Configurações",
     [UI_MENU_TAB_SCREEN] = "Tela", [UI_MENU_TAB_GAME] = "Jogo", [UI_MENU_TAB_SOUND] = "Som",
-    [UI_MENU_TAB_CONTROLS] = "Controles", [UI_MENU_TAB_AMIIBO] = "Amiibo", [UI_MENU_TAB_MENU] = "Menu", [UI_MENU_TAB_ADVANCED] = "Avançado",
+    [UI_MENU_TAB_CONTROLS] = "Controles", [UI_MENU_TAB_MENU] = "Menu", [UI_MENU_TAB_ADVANCED] = "Avançado",
     [UI_MENU_TAB_MODS] = "Mods",
     [UI_MENU_PLAY_TIME] = "Tempo de jogo",
     [UI_MENU_PLAY_TIME_DESC] = "Tempo no jogo somando todas as sessões, contado enquanto a janela do jogo está em foco e o "
@@ -1116,36 +1056,6 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_PAD_LPADDLE2] = "Botão traseiro esquerdo 2", [UI_PAD_RPADDLE2] = "Botão traseiro direito 2",
     [UI_PAD_CROSS] = "Cruz", [UI_PAD_CIRCLE] = "Círculo", [UI_PAD_SQUARE] = "Quadrado", [UI_PAD_TRIANGLE] = "Triângulo",
 
-    [UI_MENU_AMIIBO_DIR] = "Pasta de amiibo",
-    [UI_MENU_AMIIBO_OPEN] = "Abrir",
-    [UI_MENU_AMIIBO_DEFAULT_DIR] = "Pasta padrão",
-    [UI_MENU_AMIIBO_REFRESH] = "Atualizar",
-    [UI_MENU_AMIIBO_PICK] = "Dumps de amiibo (arquivos .bin ou .nfc de 540 bytes):",
-    [UI_MENU_AMIIBO_NO_DIR] = "Não foi possível abrir a pasta %s",
-    [UI_MENU_AMIIBO_READER] = "Leitor NFC",
-    [UI_MENU_AMIIBO_STATE] = "Leitor:",
-    [UI_MENU_AMIIBO_STATE_IDLE] = "pronto",
-    [UI_MENU_AMIIBO_STATE_SEARCHING] = "o jogo está esperando um amiibo",
-    [UI_MENU_AMIIBO_STATE_FOUND] = "amiibo no leitor",
-    [UI_MENU_AMIIBO_STATE_MOUNTED] = "o jogo está lendo o amiibo",
-    [UI_MENU_AMIIBO_STATE_OFF] = "desligado",
-    [UI_MENU_AMIIBO_FILE] = "Arquivo selecionado:",
-    [UI_MENU_AMIIBO_NO_FILE] = "(nenhum arquivo selecionado)",
-    [UI_MENU_AMIIBO_TAP] = "Encostar o amiibo",
-    [UI_MENU_AMIIBO_REMOVE] = "Afastar o amiibo",
-    [UI_MENU_AMIIBO_AUTO_REMOVE] = "Afastar o amiibo sozinho depois de encostar",
-    [UI_MENU_AMIIBO_HOLD] = "Tempo no leitor",
-    [UI_MENU_AMIIBO_SECONDS] = "%.1f s",
-    [UI_MENU_AMIIBO_TAG] = "Amiibo no leitor:",
-    [UI_MENU_AMIIBO_NO_TAG] = "Nenhum amiibo no leitor.",
-    [UI_MENU_AMIIBO_TAG_FILE] = "Arquivo: %s",
-    [UI_MENU_AMIIBO_TAG_ID] = "Personagem %s, série %02x, número %04x, tipo %02x",
-    [UI_MENU_AMIIBO_TAG_UID] = "UID: %s",
-    [UI_MENU_AMIIBO_READY] = "Pronto",
-    [UI_MENU_AMIIBO_TAPPED] = "Encostado: %s",
-    [UI_MENU_AMIIBO_LOAD_FAILED] = "Não é um dump de amiibo (NTAG215, 540 bytes): %s",
-    [UI_MENU_AMIIBO_REMOVED] = "Amiibo afastado",
-    [UI_MENU_AMIIBO_STATUS] = "Estado: %s",
     [UI_MENU_MENU_LANG] = "Idioma do menu", [UI_MENU_MENU_LANG_DESC] = "Idioma deste menu e do indicador.",
     [UI_MENU_MENU_LANG_AUTO] = "Automático (do Windows)",
     [UI_MENU_DISCORD_RPC] = "Discord Rich Presence",
@@ -1399,7 +1309,6 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_TAB_GAME] = "游戏",
     [UI_MENU_TAB_SOUND] = "声音",
     [UI_MENU_TAB_CONTROLS] = "操作",
-    [UI_MENU_TAB_AMIIBO] = "amiibo",
     [UI_MENU_TAB_MENU] = "菜单",
     [UI_MENU_TAB_ADVANCED] = "高级",
     [UI_MENU_TAB_MODS] = "模组",
@@ -1681,36 +1590,6 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_PAD_SQUARE] = "方块键",
     [UI_PAD_TRIANGLE] = "三角键",
 
-    [UI_MENU_AMIIBO_DIR] = "amiibo 文件夹",
-    [UI_MENU_AMIIBO_OPEN] = "打开",
-    [UI_MENU_AMIIBO_DEFAULT_DIR] = "默认文件夹",
-    [UI_MENU_AMIIBO_REFRESH] = "刷新",
-    [UI_MENU_AMIIBO_PICK] = "amiibo 转储（540 字节的 .bin 或 .nfc 文件）：",
-    [UI_MENU_AMIIBO_NO_DIR] = "无法打开文件夹 %s",
-    [UI_MENU_AMIIBO_READER] = "NFC 读取器",
-    [UI_MENU_AMIIBO_STATE] = "读取器：",
-    [UI_MENU_AMIIBO_STATE_IDLE] = "就绪",
-    [UI_MENU_AMIIBO_STATE_SEARCHING] = "游戏正在等待 amiibo",
-    [UI_MENU_AMIIBO_STATE_FOUND] = "amiibo 已放在读取器上",
-    [UI_MENU_AMIIBO_STATE_MOUNTED] = "游戏正在读取 amiibo",
-    [UI_MENU_AMIIBO_STATE_OFF] = "已关闭",
-    [UI_MENU_AMIIBO_FILE] = "已选文件：",
-    [UI_MENU_AMIIBO_NO_FILE] = "（未选择文件）",
-    [UI_MENU_AMIIBO_TAP] = "放上 amiibo",
-    [UI_MENU_AMIIBO_REMOVE] = "拿开 amiibo",
-    [UI_MENU_AMIIBO_AUTO_REMOVE] = "放上后自动拿开 amiibo",
-    [UI_MENU_AMIIBO_HOLD] = "停留时间",
-    [UI_MENU_AMIIBO_SECONDS] = "%.1f 秒",
-    [UI_MENU_AMIIBO_TAG] = "读取器上的 amiibo：",
-    [UI_MENU_AMIIBO_NO_TAG] = "读取器上没有 amiibo。",
-    [UI_MENU_AMIIBO_TAG_FILE] = "文件：%s",
-    [UI_MENU_AMIIBO_TAG_ID] = "角色 %s，系列 %02x，编号 %04x，类型 %02x",
-    [UI_MENU_AMIIBO_TAG_UID] = "UID：%s",
-    [UI_MENU_AMIIBO_READY] = "就绪",
-    [UI_MENU_AMIIBO_TAPPED] = "已放上：%s",
-    [UI_MENU_AMIIBO_LOAD_FAILED] = "不是 amiibo 转储（NTAG215，540 字节）：%s",
-    [UI_MENU_AMIIBO_REMOVED] = "已拿开 amiibo",
-    [UI_MENU_AMIIBO_STATUS] = "状态：%s",
     [UI_MENU_MENU_LANG] = "菜单语言",
     [UI_MENU_MENU_LANG_DESC] = "本菜单和性能浮层的语言。",
     [UI_MENU_MENU_LANG_AUTO] = "自动（跟随 Windows）",
@@ -1978,19 +1857,15 @@ const char *ui_text_lang(const char *code) {
     return code;
 }
 
-// Every game language: the Mals files EUen/USen, USfr/EUfr, USes/EUes ship in both builds; USpt only from 1.4.3.
-int ui_text_game_langs(int game_version, UiGameLang *out, int max) {
-    static const struct { const char *code; UiTextId name; int since; } all[] = {
-        {"en-US", UI_MENU_LANGNAME_EN, 0}, {"en-GB", UI_MENU_LANGNAME_EN_GB, 0}, {"ja", UI_MENU_LANGNAME_JA, 0},
-        {"fr", UI_MENU_LANGNAME_FR, 0}, {"fr-CA", UI_MENU_LANGNAME_FR_CA, 0}, {"de", UI_MENU_LANGNAME_DE, 0},
-        {"it", UI_MENU_LANGNAME_IT, 0}, {"es", UI_MENU_LANGNAME_ES, 0}, {"es-419", UI_MENU_LANGNAME_ES_419, 0},
-        {"pt-BR", UI_MENU_LANGNAME_PT_BR, 143}, {"nl", UI_MENU_LANGNAME_NL, 0}, {"ru", UI_MENU_LANGNAME_RU, 0},
-        {"zh-Hans", UI_MENU_LANGNAME_ZH_HANS, 0}, {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT, 0},
-        {"ko", UI_MENU_LANGNAME_KO, 0},
+int ui_text_game_langs(UiGameLang *out, int max) {
+    static const UiGameLang all[] = {
+        {"en-US", UI_MENU_LANGNAME_EN}, {"ja", UI_MENU_LANGNAME_JA}, {"fr", UI_MENU_LANGNAME_FR},
+        {"de", UI_MENU_LANGNAME_DE}, {"it", UI_MENU_LANGNAME_IT}, {"es", UI_MENU_LANGNAME_ES},
+        {"es-419", UI_MENU_LANGNAME_ES_419}, {"ru", UI_MENU_LANGNAME_RU}, {"zh-Hans", UI_MENU_LANGNAME_ZH_HANS},
+        {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT}, {"ko", UI_MENU_LANGNAME_KO},
     };
     int n = 0;
-    for (size_t i = 0; i < sizeof all / sizeof *all && n < max; i++)
-        if (game_version >= all[i].since) out[n++] = (UiGameLang){all[i].code, all[i].name};
+    for (size_t i = 0; i < sizeof all / sizeof *all && n < max; i++) out[n++] = all[i];
     return n;
 }
 
