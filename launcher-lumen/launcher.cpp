@@ -1,5 +1,5 @@
 // Lumen Recast launcher: the start screen with a picture (Play, Settings before play, Exit) and the settings screen for
-// the Z-A PC port. It edits lumen.ini next to lumen.exe (an older install: totk.ini, totk.exe) and starts the game from that folder; it does not set TOTK_*
+// the Z-A PC port. It edits lumen.ini next to lumen.exe (an older install: totk.ini) and starts the game from that folder; it does not set TOTK_*
 // variables, because the runtime lets the environment override lumen.ini and the F1 menu treats such keys as fixed
 // (runtime/cfg.c, raw_get and cfg_from_env).
 //
@@ -75,9 +75,6 @@ static bool file_exists(const std::wstring &p) {
 }
 
 static std::wstring game_exe_in(const std::wstring &dir) {
-    // lumen.exe, else the totk.exe an older install left in the folder
-    if (file_exists(dir + L"\\lumen.exe")) return dir + L"\\lumen.exe";
-    if (file_exists(dir + L"\\totk.exe")) return dir + L"\\totk.exe";
     return dir + L"\\lumen.exe";
 }
 
@@ -214,7 +211,7 @@ static std::wstring path_setting(const char *key, const wchar_t *def) {
 static const wchar_t *const kFontProbe = L"\\0-standard.bfttf";
 
 // Whether the launcher writes shared_fonts = shared-fonts-fallback, as run.bat set it: no setting, no usable
-// shared-fonts next to totk.exe, and a usable shared-fonts-fallback.
+// shared-fonts next to lumen.exe, and a usable shared-fonts-fallback.
 static bool fallback_fonts_needed() {
     std::string v;
     return !g_game.ini.get("shared_fonts", &v) && !file_exists(g_game.dir + L"\\shared-fonts" + kFontProbe) &&
@@ -222,7 +219,7 @@ static bool fallback_fonts_needed() {
 }
 
 // The shared font folder the runtime will use (ov_system.c ov_shared_font_dir): the setting, else shared-fonts next to
-// totk.exe when it holds 0-standard.bfttf, else <romfs>/../../firmware/shared-fonts.
+// lumen.exe when it holds 0-standard.bfttf, else <romfs>/../../firmware/shared-fonts.
 static std::wstring fonts_dir() {
     std::string v;
     if (g_game.ini.get("shared_fonts", &v)) return join(g_game.dir, widen(v));
@@ -353,8 +350,8 @@ struct Run {
 static Run g_run;
 static HWND g_hwnd;
 
-// Waits for totk.exe and, when it is in the job, for every process it started: a restart from the F1 menu starts a
-// new totk.exe from the old one (gfx_present.c gfx_window_closed). Without the job only the first process is waited for.
+// Waits for lumen.exe and, when it is in the job, for every process it started: a restart from the F1 menu starts a
+// new lumen.exe from the old one (gfx_present.c gfx_window_closed). Without the job only the first process is waited for.
 static void wait_all() {
     WaitForSingleObject(g_run.process, INFINITE);
     GetExitCodeProcess(g_run.process, &g_run.code);
@@ -392,7 +389,7 @@ static bool launch_game(std::string *err) {
             return false;
         }
     }
-    // With profile_dir unset the runtime takes "profile" next to totk.exe only when that folder exists, else the path
+    // With profile_dir unset the runtime takes "profile" next to lumen.exe only when that folder exists, else the path
     // set at build time (main.c portable_path), so a first start would put the saves outside the game folder; run.bat
     // avoided it by always setting TOTK_PROFILE_DIR. A profile_dir the player set is created by the runtime itself,
     // parents included (fs_host.c make_dirs).
@@ -1518,7 +1515,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     }
     LocalFree(argv);
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    // The game folder: the one --prepare built (build\lumen-prepare, beside this launcher) when it holds totk.exe.
+    // The game folder: the one --prepare built (build\lumen-prepare, beside this launcher) when it holds lumen.exe.
     std::wstring game_dir = dir;
     if (!dir_given && file_exists(game_exe_in(dir + L"\\build\\lumen-prepare"))) game_dir = dir + L"\\build\\lumen-prepare";
     g_game.dir = game_dir;

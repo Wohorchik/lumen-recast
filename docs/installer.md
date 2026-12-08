@@ -84,7 +84,7 @@ Simplified Chinese, Traditional Chinese and Korean text needs the Switch system 
 ## Constraints
 
 - The keys file path is passed to the tools; key values never appear in logs or files.
-- Paths may hold any Unicode characters (a Cyrillic user name puts the work and game folders under it). Every exe the setup runs or builds reads its arguments and paths as UTF-8 through an `activeCodePage` manifest: hactool (our patch, [building.md](building.md)), lumen.exe (`runtime/totk.rc`), ninja (upstream). The Python steps write their files and logs as UTF-8, and `build_game.py` quotes paths with spaces on its Ninja command lines.
+- Paths may hold any Unicode characters (a Cyrillic user name puts the work and game folders under it). Every exe the setup runs or builds reads its arguments and paths as UTF-8 through an `activeCodePage` manifest: hactool (our patch, [building.md](building.md)), lumen.exe (`runtime/lumen.rc`), ninja (upstream). The Python steps write their files and logs as UTF-8, and `build_game.py` quotes paths with spaces on its Ninja command lines.
 - NSZ input is unpacked through `tools/za_recon.py` and `tools/ncz.py` (`prepare_za.py` takes NSZ or NSP files); the unpacked NSPs are deleted at the end.
 - Unsigned exe: SmartScreen warns on first start.
 

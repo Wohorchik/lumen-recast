@@ -76,7 +76,7 @@ report a problem with mods, list them with their download links.
 ## Steam Deck
 
 Build on Linux ([building.md](building.md), "Linux (in progress)"), in Desktop Mode. The game then runs in either
-mode; for Game Mode, add `totk` (the game's executable name on Linux) from the build folder to Steam as a non-Steam game. The Linux build has not been checked with Pokémon Legends: Z-A.
+mode; for Game Mode, add `lumen` (the game's executable name on Linux) from the build folder to Steam as a non-Steam game. The Linux build has not been checked with Pokémon Legends: Z-A.
 
 The game recognises the Deck (LCD and OLED) and uses its device profile for every setting `lumen.ini` does not set:
 fullscreen, the screen's own 1280x800 (16:10: the camera and interface take that shape), the game's own 3D scale,

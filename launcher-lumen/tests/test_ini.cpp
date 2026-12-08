@@ -1,4 +1,5 @@
 // Checks IniFile against the runtime's reading rules (cfg.c cfg_load/add) and the launcher's in-place writing.
+// Build and run from launcher-lumen/: x86_64-w64-mingw32-clang++ -static tests/test_ini.cpp ini.cpp -o test_ini.exe
 #include <cstdio>
 #include <string>
 
