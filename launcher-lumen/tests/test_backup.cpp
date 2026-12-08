@@ -30,11 +30,17 @@ int main() {
     fs::create_directories(profile / L"save" / L"slot");
     put(profile / L"save" / L"slot" / L"main", "abc");
     CHECK(backup_saves(profile, "1", "20260101-000000", &made, &err) && !made.empty(), "first start with saves copies");
-    CHECK(fs::file_size(made / L"slot" / L"main") == 3, "the copy holds the file");
+    CHECK(fs::file_size(made / L"save" / L"slot" / L"main") == 3, "the copy holds the file");
     CHECK(backup_saves(profile, "1", "20260101-000001", &made, &err) && made.empty(), "same build: no second copy");
     CHECK(backup_saves(profile, "2", "20260101-000000", &made, &err) && made.filename() == "save-20260101-000000-1",
           "a new build copies again, beside the older copy");
     CHECK(fs::exists(profile / L"backups" / L"save-20260101-000000"), "the older copy stays");
+    fs::remove_all(profile / L"save");
+    fs::create_directories(profile / L"save-tx" / L"ready-1");
+    put(profile / L"save-tx" / L"ready-1" / L"main", "abcd");
+    CHECK(backup_saves(profile, "3", "20260101-000002", &made, &err) && !made.empty() &&
+              fs::file_size(made / L"save-tx" / L"ready-1" / L"main") == 4,
+          "a save still waiting in save-tx is copied");
     fs::remove_all(root);
     printf("%s\n", fails ? "FAILED" : "passed");
     return fails != 0;

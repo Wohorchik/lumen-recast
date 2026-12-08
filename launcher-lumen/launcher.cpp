@@ -414,7 +414,8 @@ static bool launch_game(std::string *err) {
     std::string why;
     if (!backup_saves(used, build, stamp_now(), &made, &why)) {
         *err = "Не удалось сделать копию сохранений в " + narrow(used) +
-               "\\backups. Проверьте свободное место и права на папку. Игра не запущена.";
+               "\\backups. Закройте программы, которые могут держать файлы сохранений (антивирус, облачная "
+               "синхронизация), и проверьте свободное место. Игра не запущена.";
         return false;
     }
     CreateDirectoryW((g.dir + L"\\logs").c_str(), nullptr);

@@ -42,7 +42,7 @@ import za_check  # noqa: E402
 OK, MISSING, NOT_2_0_2, BUILD_FAILED, EXTRACT_FAILED, PC_PROBLEM = 0, 1, 2, 3, 4, 5
 # free space asked for before starting: with the RomFS still to extract (unpacked NSPs, RomFS, lifted code, build), and
 # for a rebuild that has it already
-SPACE_FULL, SPACE_REBUILD = 20 * 10**9, 3 * 10**9
+SPACE_FULL, SPACE_REBUILD = 20 * 2**30, 3 * 2**30
 READY_MARKER = '.lumen-ready'
 GAME_VERSION = 'v202'
 # shipped in the release's shader-prep/ folder, copied next to lumen.exe at prepare time
@@ -88,14 +88,17 @@ def pc_problem(folders, need):
                     'не в Program Files.')
         free = shutil.disk_usage(folder).free
         if free < need:
-            return (f'Мало места на диске {folder.anchor}: свободно {free / 1e9:.1f} ГБ, '
-                    f'нужно около {need / 1e9:.0f} ГБ.')
+            return (f'Мало места на диске {folder.anchor}: свободно {free / 2**30:.1f} ГБ, '
+                    f'нужно около {need / 2**30:.0f} ГБ.')
     return None
 
 
 def extract_hint(e):
     """The explanation for a failed extraction."""
-    if any(k in str(e).lower() for k in ('titlekek', 'key_area_key', 'master_key', 'header_key', 'prod.keys')):
+    text = str(e).lower()
+    if getattr(e, 'errno', None) == 28 or 'no space left' in text or 'gib free' in text:
+        return 'Не хватило места на диске при распаковке. Освободите около 20 ГБ и повторите.'
+    if any(k in text for k in ('titlekek', 'key_area_key', 'master_key', 'header_key')):
         return ('В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли '
                 '(прошивка не старее той, что нужна обновлению 2.0.2).')
     return ('Не удалось распаковать файлы игры. Проверьте, что выбраны сама игра, обновление 2.0.2 и свой '

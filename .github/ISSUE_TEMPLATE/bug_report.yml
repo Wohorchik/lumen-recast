@@ -91,4 +91,4 @@ body:
       label: Logs / Логи
       description: >-
         `logs\totk.log` next to `lumen.exe` (earlier runs: `totk.1.log` to `totk.4.log`) and the newest
-        `logs\play-*.log`. Drag the files here. / Файлы из папки `logs` рядом с `lumen.exe`: перетащите их сюда.
+        `logs\play-*.log`. If the setup failed: `logs\prepare.log` and `logs\prepare-error.txt` next to `LumenRecast.exe`. Drag the files here. / Файлы из папки `logs` рядом с `lumen.exe`: перетащите их сюда.
