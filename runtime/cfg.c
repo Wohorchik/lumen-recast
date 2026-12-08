@@ -159,8 +159,8 @@ static const CfgMeta metas[] = {
     {"AMIIBO_DIR", "", NULL, LIVE},
     // Discord Rich Presence (discord_rpc.c): off by default, the Menu tab of the settings menu switches it.
     {"DISCORD_RPC", "0", "0|1", LIVE},
-    {"DISCORD_APP_ID", "1567232599846293504", NULL, LIVE},
-    {"DISCORD_IMAGE", "totk_512x512", NULL, LIVE},
+    {"DISCORD_APP_ID", "1579850532456243303", NULL, LIVE},
+    {"DISCORD_IMAGE", "lumen", NULL, LIVE},
     // Advanced: scheduling
     {"ASYNC_PREEMPT", "1", "0|1|2", RESTART}, {"REPLAY_ASYNC", "0", "0|1", RESTART},
     {"FREE_CORES", "0", "0|1", RESTART}, {"TIMER_1MS", "1", "0|1", RESTART},
