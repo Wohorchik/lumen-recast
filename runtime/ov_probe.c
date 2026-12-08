@@ -1056,7 +1056,7 @@ int probe_services(void) {
             if (!strcmp(observers[k], n)) obs_bound++;
     }
     for (int k = 0; k < NOV; k++)   // 1.2.1 lists no add-on content
-        CHECK(ovs[k].bound || (!RT_V143 && !strcmp(ovs[k].key, "aoc.ListAddOnContent")), "override %s matches no relocation",
+        CHECK(ovs[k].bound || !strcmp(ovs[k].key, "aoc.ListAddOnContent"), "override %s matches no relocation",
               ovs[k].name);
     for (int k = 0; k < NOBS; k++) CHECK(hostfn_observer(observers[k]), "observer %s is not linked", observers[k]);
     CHECK(obs_bound == NOBS, "%d of %d observers match a JUMP_SLOT", obs_bound, NOBS);

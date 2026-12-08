@@ -200,10 +200,9 @@ extern const int rt_exefs_sha256_count;
 extern const char rt_default_exefs[], rt_default_romfs[], rt_default_profile[];
 extern const int rt_game_version;                          // the game build from its profile: 143 (TotK 1.4.3), 202 (Z-A 2.0.2)
 extern const char rt_port_version[];                       // VERSION at the build's root: 0.1.0, 0.1.0+973c626 in a release
-// TotK's own addresses and data slots (menu cursor, mouse, frame rate, resolution, probes) apply to TotK alone: for
-// another game (games/<game>/game.toml) RT_V110 and RT_V143 are false and those features find no patch table.
+// The base project's mouse tables (mouse_direct.c) apply to TotK alone: for another game (games/<game>/game.toml)
+// RT_V143 is false.
 #define RT_TOTK (rt_game.program_id == 0x0100F2C0115B6000ull)
-#define RT_V110 (RT_TOTK && rt_game_version == 110)         // 1.1.0: its own boot constants and data slots
 #define RT_V143 (RT_TOTK && rt_game_version >= 143)
 
 // ---- kernel (kernel.c)
@@ -284,9 +283,7 @@ int res_heapdef_build(const void *in, size_t n, void **out, size_t *out_n);   //
 void res_heapdef_served(void);                             // romfs.c serves the grown table
 void res_init(void);                                       // after rt_patches_init: the patch page and the sets
 float res_dlss_lod_bias(void);                             // TOTK_DLSS upscaling: texture LOD bias (<= 0)
-int res_dlss_mode(const char *mode);                       // TOTK_DLSS changed while running: new scene size
-void res_fn_hit(uint64_t addr, uint64_t x0);               // main.c fnprof_hit: catches the renderer at start
-void res_present(Cpu *c);                                  // nvnQueuePresentTexture: applies a pending scene size
+void res_dlss_mode(const char *mode);                      // TOTK_DLSS changed while running: logs the restart
 void res_sizes(unsigned out[2], unsigned scene[2]);      // the output and scene sizes in effect (the game's own
                                                            // until res_init switched the sets on)
 int res_is_16x9(unsigned w, unsigned h);                   // within 1% of 16:9 (the test res_init and romfs.c share)

@@ -156,7 +156,7 @@ static RtConfig cfg;
 const RtConfig *rt_config(void) { return &cfg; }
 
 // ---- runtime services the generated code calls (cpu.h)
-volatile int g_fnprof = 0;   // resolution.c switches it on until the game sets its render size (res_fn_hit)
+volatile int g_fnprof = 0;   // on while TOTK_WATCH_FN watches a function
 // TOTK_WATCH_FN=0xaddr,0xaddr: log the first entry of each listed guest function with its caller (diagnostics).
 static uint64_t watch_fn[16];
 static int watch_n;
@@ -180,7 +180,6 @@ void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0) {
             rt_log("watch: function %#llx entered, x0 %#llx, from %s", (unsigned long long)addr, (unsigned long long)x0,
                    ldr_describe(lr, d, sizeof d));
         }
-    res_fn_hit(addr, x0);
 }
 
 void rt_brk(Cpu *c, uint32_t imm, uint64_t pc) {
