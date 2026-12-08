@@ -6,6 +6,25 @@ A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game'
 
 **Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; prebuilt archives go under Releases when they are published.
 
+## Compatibility
+
+**Tested on one PC only:** NVIDIA GeForce RTX 5060 Ti (driver 621.14), AMD Ryzen 7 5700X, 32 GB of RAM, Windows 11
+Pro (build 26300), game version 2.0.2.
+
+**Not tested:** AMD and Intel graphics, Intel processors, Windows 10, long play sessions, battles in depth, a full
+playthrough, the DLC.
+
+**Known limits:**
+
+- 60 frames per second at most (30 or 60).
+- No choice of the render resolution: the window size only scales the finished picture.
+- Of the DLSS modes only DLAA (anti-aliasing) is of use; the quality modes do not upscale the game.
+- Mods that patch the game's code do not work.
+- Windows only.
+
+**Needed:** a processor with AVX2 (x86-64-v3), a graphics card with a current Vulkan driver, and about 20 GB of free
+space for the setup.
+
 ## What this repository does not contain
 
 - **No game files.** No base game, updates, DLC, RomFS, ExeFS, keys, firmware, or game fonts. (The bundled Roboto font is a third-party font; see THIRD_PARTY_NOTICES.md.) You need your own legally obtained copy of the game and your own keys.
@@ -49,7 +68,7 @@ Never attach game files, keys (`prod.keys`, `title.keys`), dumps, RomFS or ExeFS
 
 ## Disclaimer
 
-Lumen Recast is an unofficial fan project. It is not made, endorsed or supported by Nintendo, Game Freak, The Pokémon Company or Creatures Inc. *Pokémon* and *Pokémon Legends: Z-A* are trademarks of their owners. You must own a legal copy of the game to use this software with it.
+Lumen Recast is an unofficial fan project. It is not made, endorsed or supported by Nintendo, Game Freak, The Pokémon Company or Creatures Inc. *Pokémon* and *Pokémon Legends: Z-A* are trademarks of their owners. You must own a legal copy of the game to use this software with it. The game, keys and firmware are not included.
 
 ## Updating from an older build
 
@@ -62,6 +81,25 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 Порт *Pokémon Legends: Z-A* (Nintendo Switch, версия 2.0.2) на ПК. ARM64-код игры статически перекомпилируется в нативную программу для Windows x86-64, а графические вызовы NVN выполняются через Vulkan. Порт вырос из totk-pc-recomp и использует код и решения из LAS Recomp, MacNativeGames и других проектов, перечисленных в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 **Статус: Preview, в разработке. Неофициальный проект, не связан с Nintendo, Game Freak и The Pokémon Company.** В этом репозитории лежат исходники. Лаунчер и установщик (`LumenRecast.exe`, без файлов игры) собирается из них скриптом `tools/make_release.py`; готовые архивы появятся в разделе Releases, когда будут опубликованы.
+
+## Совместимость
+
+**Проверено только на одном ПК:** NVIDIA GeForce RTX 5060 Ti (драйвер 621.14), AMD Ryzen 7 5700X, 32 ГБ памяти,
+Windows 11 Pro (сборка 26300), версия игры 2.0.2.
+
+**Не проверялось:** видеокарты AMD и Intel, процессоры Intel, Windows 10, долгие игровые сессии, бои вглубь,
+прохождение целиком, DLC.
+
+**Известные ограничения:**
+
+- Не больше 60 кадров в секунду (30 или 60).
+- Нельзя выбрать разрешение отрисовки: размер окна только масштабирует готовую картинку.
+- Из режимов DLSS полезен только DLAA (сглаживание); режимы качества игру не масштабируют.
+- Моды, меняющие код игры, не работают.
+- Только Windows.
+
+**Нужно:** процессор с AVX2 (x86-64-v3), видеокарта со свежим драйвером Vulkan и около 20 ГБ свободного места для
+установки.
 
 ## Чего в репозитории нет
 
@@ -106,7 +144,7 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 
 ## Отказ от ответственности
 
-Lumen Recast это неофициальный фанатский проект. Он не создан, не одобрен и не поддерживается Nintendo, Game Freak, The Pokémon Company и Creatures Inc. *Pokémon* и *Pokémon Legends: Z-A* являются товарными знаками их владельцев. Чтобы использовать это программное обеспечение с игрой, у вас должна быть законная копия игры.
+Lumen Recast это неофициальный фанатский проект. Он не создан, не одобрен и не поддерживается Nintendo, Game Freak, The Pokémon Company и Creatures Inc. *Pokémon* и *Pokémon Legends: Z-A* являются товарными знаками их владельцев. Чтобы использовать это программное обеспечение с игрой, у вас должна быть законная копия игры. Игра, ключи и прошивка в проект не входят.
 
 ## Обновление со старой сборки
 

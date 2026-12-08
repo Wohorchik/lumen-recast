@@ -1,0 +1,94 @@
+name: Bug report / Баг-репорт
+description: Something does not work / Что-то не работает
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ## ⚠️ Do not attach game files, keys or firmware
+        No `prod.keys` or `title.keys`, no NSP/NSZ/XCI, no `romfs`, `exefs`, `lumen.exe`, shader caches or generated code.
+        Such reports are deleted. Logs are fine: read them first and remove personal paths.
+
+        ## ⚠️ Не прикладывайте файлы игры, ключи и прошивку
+        Ни `prod.keys` и `title.keys`, ни NSP/NSZ/XCI, ни `romfs`, `exefs`, `lumen.exe`, кэш шейдеров и сгенерированный
+        код. Такие репорты удаляются. Логи можно: просмотрите их и уберите личные пути.
+  - type: checkboxes
+    id: no_files
+    attributes:
+      label: Before sending / Перед отправкой
+      options:
+        - label: I attach no game files, keys or firmware / Я не прикладываю файлы игры, ключи и прошивку
+          required: true
+  - type: input
+    id: lumen
+    attributes:
+      label: Lumen Recast version / Версия Lumen Recast
+      description: The `version:` line at the top of `logs\totk.log` / Строка `version:` в начале `logs\totk.log`
+      placeholder: Lumen Recast 0.3.13, game 2.0.2
+    validations:
+      required: true
+  - type: input
+    id: game
+    attributes:
+      label: Game version and DLC / Версия игры и DLC
+      placeholder: 2.0.2, no DLC
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows
+      placeholder: Windows 11 23H2
+    validations:
+      required: true
+  - type: input
+    id: cpu
+    attributes:
+      label: CPU / Процессор
+      placeholder: Ryzen 7 5700X
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver version / Видеокарта и версия драйвера
+      placeholder: RTX 5060 Ti, 621.14
+    validations:
+      required: true
+  - type: input
+    id: ram
+    attributes:
+      label: RAM / Оперативная память
+      placeholder: 32 GB
+    validations:
+      required: true
+  - type: input
+    id: mods
+    attributes:
+      label: Russian patch and mods / Русификатор и моды
+      placeholder: Russian patch; no other mods / только русификатор
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / Как повторить
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result / Что ожидалось и что произошло
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs / Логи
+      description: >-
+        `logs\totk.log` next to `lumen.exe` (earlier runs: `totk.1.log` to `totk.4.log`) and the newest
+        `logs\play-*.log`. Drag the files here. / Файлы из папки `logs` рядом с `lumen.exe`: перетащите их сюда.
