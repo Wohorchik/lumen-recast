@@ -558,7 +558,7 @@ static void row_game_lang(void) {
 // fps60 = 0 still means 30.
 static int fps_limit_is_30(void) {
     const char *set = cfg_get("TOTK_FPS_LIMIT"), *old = cfg_get("TOTK_FPS60");
-    return set && *set ? !strcmp(set, "30") : old && !strcmp(old, "0");
+    return set && *set ? strtol(set, NULL, 10) == 30 : old && !strcmp(old, "0");
 }
 
 static void row_fps_limit() {
