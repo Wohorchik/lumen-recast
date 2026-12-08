@@ -199,6 +199,18 @@ The same trace logs up to eight stencil sampled-view bindings to identify draws 
 | `spin` (default `1`) | `0` makes a guest thread that polls memory keep its virtual core. | Polling threads can starve the thread whose item they wait for, so frames can stall. | Caution |
 | `spin_handoff_us` (default `50`) | Microseconds a polling wait lasts before it gives its virtual core to a waiting thread. | A shorter value hands cores over sooner; a longer one keeps them longer. | Caution |
 
+## Environment variables only
+
+These are read straight from the environment. `lumen.ini` has no key for them.
+
+- `LUMEN_CONSOLE=1` (or `TOTK_CONSOLE=1`): keeps the console window that the game otherwise closes or does not open.
+- `LUMEN_PYTHON=<python.exe>`: the Python that runs the first-start shader preparation; without it, `python` from PATH. The launcher sets it.
+- `TOTK_MOUSE_LOOK=0`: turns off the Z-A mouse look, so the mouse only drives the virtual right stick.
+- `TOTK_CRASH_SELF_DUMP=<file>`: on a crash, writes a small minidump to that file.
+- `TOTK_FIRST_FAULT_FILE=<file>`: appends the first exceptions of the process to that file, with registers and stack words.
+- `TOTK_WATCH_FN=0x<address>,...`: logs the first entry of each listed game function with its caller (up to 16).
+- `TOTK_PREP_SPLASH_MONITOR=secondary`: shows the first-start progress window on the second monitor (for test runs).
+
 ## Generated-code patches
 
 These names are code patch sets built into the generated game code (`recomp/patches-*.txt`). `recomp/patches-v202.txt`, the table for Pokémon Legends: Z-A, defines only `fps60` so far, so the sets in the rows below (`aspect`, `fov`, `output`, `scene`, `mouse_direct`) have no site in a Z-A build; they belong to the base project's first game. `rt_patches_init` reads the environment name at start, then the resolution and mouse code switches some sets itself.
