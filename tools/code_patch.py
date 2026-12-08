@@ -72,7 +72,7 @@ def pc_relative(w):
 
 
 def skip_store(body, i):
-    """body[i] is cbz / cbnz wN / xN, +8 and body[i + 1] a str of that register: the skip can go (the cheat stores
+    """body[i] is cbz / cbnz wN / xN, +8 and body[i + 1] a str of that register: the skip can go (the patch stores
     only when the value is non-zero)."""
     w = body[i]
     if w & 0x7E000000 != 0x34000000 or (w >> 5) & 0x7FFFF != 2 or i + 1 >= len(body):

@@ -72,6 +72,6 @@ A mod never stops the game from starting. Whatever the port cannot use is left o
 
 1. Switch the newest mod off on the Mods tab and restart. If the problem goes away, check that the mod is made for your
    game update and does not fight another mod over the same files.
-2. `logs\totk.log` next to `lumen.exe` names every mod at the start (lines starting with `mods:`), and the resource size table (`RomFS: resource size table:`). Open log folder on the Advanced tab of
+2. `logs\totk.log` next to `lumen.exe` names every mod at the start (lines starting with `mods:`). Open log folder on the Advanced tab of
    the menu shows the logs.
 3. When reporting a problem, attach `totk.log` and list your mods with the links you downloaded them from.
