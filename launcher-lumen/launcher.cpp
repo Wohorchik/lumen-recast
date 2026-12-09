@@ -247,6 +247,10 @@ static void check_files() {
     g.installed = file_exists(game_exe_in(g.dir)) && file_exists(path_setting("exefs", L"exefs") + L"\\main.npdm") &&
                   file_exists(path_setting("romfs", L"romfs") + L"\\romfs.bin") &&
                   file_exists(path_setting("romfs_index", L"romfs-index.bin"));
+    // The setup removes .lumen-ready when it starts and writes it last: a cancelled or failed re-setup is not "installed".
+    if (g.dir.size() >= 13 && g.dir.compare(g.dir.size() - 13, 13, L"lumen-prepare") == 0 &&
+        !file_exists(g.dir + L"\\.lumen-ready"))
+        g.installed = false;
     g.has_dlss = file_exists(g.dir + L"\\nvngx_dlss.dll");
 }
 
@@ -440,7 +444,10 @@ static bool prepare_start(const std::wstring &tail, PrepareProc *p, std::string 
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
         lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
         SetInformationJobObject(p->job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
-        AssignProcessToJobObject(p->job, pi.hProcess);
+        if (!AssignProcessToJobObject(p->job, pi.hProcess)) {   // without the job, cancel ends the process itself
+            CloseHandle(p->job);
+            p->job = nullptr;
+        }
     }
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
@@ -1534,8 +1541,10 @@ static void setup_progress() {
     }
     g_su_level = std::max(g_su_level, level);   // the window may no longer show an earlier step's line
     g_su_pct = -1;   // the unpacking steps print "  update: 40%" lines
-    size_t q = t.rfind('%');
-    if (q != std::string::npos && q > 0 && isdigit((unsigned char)t[q - 1])) {
+    while (!t.empty() && (t.back() == '\n' || t.back() == '\r')) t.pop_back();
+    size_t ls = t.rfind('\n');
+    size_t q = t.rfind('%');   // only the last line counts: a finished unpacking step's "100%" must not stay on screen
+    if (q != std::string::npos && q + 1 == t.size() && (ls == std::string::npos || ls < q) && q > 0 && isdigit((unsigned char)t[q - 1])) {
         size_t d = q;
         while (d > 0 && isdigit((unsigned char)t[d - 1])) d--;
         if (d >= 2 && t[d - 1] == ' ' && t[d - 2] == ':') g_su_pct = std::min(100, atoi(t.c_str() + d));
