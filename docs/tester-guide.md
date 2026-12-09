@@ -73,27 +73,6 @@ report a problem with mods, list them with their download links.
 5. For a bug you can trigger again: a recording of your input (`set TOTK_INPUT_RECORD=input.txt`, see
    [controls.md](controls.md), "Scripted input") and the save you started from.
 
-## Steam Deck
-
-Build on Linux ([building.md](building.md), "Linux (in progress)"), in Desktop Mode. The game then runs in either
-mode; for Game Mode, add `lumen` (the game's executable name on Linux) from the build folder to Steam as a non-Steam game. The Linux build has not been checked with Pokémon Legends: Z-A.
-
-The game recognises the Deck (LCD and OLED) and uses its device profile for every setting `lumen.ini` does not set:
-fullscreen, the screen's own 1280x800 (16:10: the camera and interface take that shape), the game's own 3D scale,
-vsync and a 40 fps limit. These are starting points, not measurements. What helps most:
-
-1. The performance overlay (F10, or both stick clicks L3 + R3) in full mode: the frame rate, mean and longest frame
-   time over a minute in a few places of the game (a street scene, an interior, a busy area), with the settings named.
-2. The same with `fps_limit` 30, 45 and 60 and `render_scale` 50, 67 and game, so the defaults can be picked from
-   measurements. Steam's own performance overlay (the ... button) adds power draw and temperatures.
-3. LCD or OLED, SteamOS version (`uname -r` in Desktop Mode's terminal), and the game version.
-4. Anything that looks stretched, squeezed or cut off, with a screenshot. At 16:10 the menus keep their 16:9
-   proportions in the middle of the taller screen, the HUD sits at the top and bottom edges, and full-screen
-   backgrounds reach them; pre-rendered cutscenes play stretched (this describes the base project's first game; not verified for Z-A).
-
-`device_profile = desktop` in `lumen.ini` turns the profile off; `deck` turns it on elsewhere, to try the Deck's
-settings on a PC.
-
 ## Switches for the developer's questions
 
 Only set these when asked; each forces a fallback the build picks by itself on GPUs that need it.

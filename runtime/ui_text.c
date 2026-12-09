@@ -195,7 +195,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PLAY_TIME_HM] = "%llu h %02u min", [UI_MENU_PLAY_TIME_SESSION] = "this run: %s",
     [UI_MENU_MODS_BUILTIN] = "Built into the port", [UI_MENU_MODS_INSTALLED] = "Installed mods",
     [UI_MENU_MODS_NONE] = "No mods yet. Unpack a mod into the mods folder, one folder per mod with its romfs folder "
-                          "inside, and restart the game. TKMM can export its merged mods into a folder there too.",
+                          "inside, and restart the game.",
     [UI_MENU_MODS_OPEN] = "Open mods folder",
     [UI_MENU_MODS_OPEN_DESC] = "Shows the folder the game loads mods from. It is created if it is missing.",
     [UI_MENU_MODS_ROW_DESC] = "Game files it replaces: %u. New files it adds: %u.",
@@ -206,8 +206,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EMPTY] = "This folder has no romfs or exefs files.",
     [UI_MENU_MODS_SUBSDK] = "This mod brings its own game code (a subsdk plugin or a replaced main). The port cannot "
                             "load code modules, so the whole mod stays off.",
-    [UI_MENU_MODS_EXEFS_LATER] = "This mod patches the game code (exefs). The game builds the patches in when it "
-                                 "starts next (a rebuild of a few minutes); until then the whole mod stays off.",
+    [UI_MENU_MODS_EXEFS_LATER] = "This mod patches the game code (exefs). Code patches do not work in this version, so the "
+                                 "whole mod stays off. Only mods that replace game files work.",
     [UI_MENU_MODS_BAD_NAME] = "The folder name contains |, which the mod list uses between names. Rename the folder.",
     [UI_MENU_MODS_OTHER_VERSION] = "%u of its files are made for another game version and are left out. Look for a "
                                    "version of this mod made for your game version.",
@@ -604,7 +604,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PLAY_TIME_HM] = "%llu ч %02u мин", [UI_MENU_PLAY_TIME_SESSION] = "в этом запуске: %s",
     [UI_MENU_MODS_BUILTIN] = "Встроенные в порт", [UI_MENU_MODS_INSTALLED] = "Установленные моды",
     [UI_MENU_MODS_NONE] = "Модов пока нет. Распакуйте мод в папку mods, каждый мод в свою папку с папкой romfs внутри, и "
-                          "перезапустите игру. TKMM тоже может выгрузить туда объединённые моды отдельной папкой.",
+                          "перезапустите игру.",
     [UI_MENU_MODS_OPEN] = "Открыть папку модов",
     [UI_MENU_MODS_OPEN_DESC] = "Показывает папку, из которой игра загружает моды. Если её нет, она будет создана.",
     [UI_MENU_MODS_ROW_DESC] = "Заменяет файлов игры: %u. Добавляет новых файлов: %u.",
@@ -614,8 +614,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EMPTY] = "В этой папке нет файлов romfs или exefs.",
     [UI_MENU_MODS_SUBSDK] = "Этот мод приносит свой код игры (плагин subsdk или заменённый main). Порт не загружает "
                             "модули кода, поэтому мод выключен целиком.",
-    [UI_MENU_MODS_EXEFS_LATER] = "Этот мод меняет код игры (exefs). Игра соберёт эти патчи при следующем запуске "
-                                 "(пересборка на несколько минут); до тех пор мод выключен целиком.",
+    [UI_MENU_MODS_EXEFS_LATER] = "Этот мод меняет код игры (exefs). Патчи кода в этой версии не работают, поэтому мод целиком "
+                                 "выключен. Работают только моды, которые заменяют файлы игры.",
     [UI_MENU_MODS_BAD_NAME] = "В имени папки есть символ |, которым список модов разделяет имена. Переименуйте папку.",
     [UI_MENU_MODS_OTHER_VERSION] = "Файлов для другой версии игры: %u, они пропущены. Поищите версию этого мода для "
                                    "вашей версии игры.",
@@ -869,7 +869,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_PLAY_TIME_HM] = "%llu h %02u min", [UI_MENU_PLAY_TIME_SESSION] = "nesta sessão: %s",
     [UI_MENU_MODS_BUILTIN] = "Embutidos no port", [UI_MENU_MODS_INSTALLED] = "Mods instalados",
     [UI_MENU_MODS_NONE] = "Nenhum mod ainda. Descompacte um mod na pasta mods, uma pasta por mod com a pasta romfs dentro, "
-                          "e reinicie o jogo. O TKMM também pode exportar os mods mesclados para uma pasta ali.",
+                          "e reinicie o jogo.",
     [UI_MENU_MODS_OPEN] = "Abrir pasta de mods",
     [UI_MENU_MODS_OPEN_DESC] = "Mostra a pasta de onde o jogo carrega os mods. Ela é criada se não existir.",
     [UI_MENU_MODS_ROW_DESC] = "Arquivos do jogo que substitui: %u. Arquivos novos que adiciona: %u.",
@@ -879,9 +879,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EMPTY] = "Esta pasta não tem arquivos romfs nem exefs.",
     [UI_MENU_MODS_SUBSDK] = "Este mod traz código próprio do jogo (um plugin subsdk ou um main substituído). O port não "
                             "carrega módulos de código, então o mod inteiro fica desligado.",
-    [UI_MENU_MODS_EXEFS_LATER] = "Este mod altera o código do jogo (exefs). O jogo compila esses patches na próxima "
-                                 "vez que iniciar (uma recompilação de alguns minutos); até lá o mod inteiro fica "
-                                 "desligado.",
+    [UI_MENU_MODS_EXEFS_LATER] = "Este mod altera o código do jogo (exefs). Patches de código não funcionam nesta versão, então o "
+                                 "mod inteiro fica desligado. Só funcionam mods que substituem arquivos do jogo.",
     [UI_MENU_MODS_BAD_NAME] = "O nome da pasta contém |, que a lista de mods usa entre os nomes. Renomeie a pasta.",
     [UI_MENU_MODS_OTHER_VERSION] = "%u dos seus arquivos são de outra versão do jogo e ficam de fora. Procure uma versão "
                                    "deste mod feita para a sua versão do jogo.",
@@ -1317,8 +1316,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
                                "保存在配置文件夹的 playtime.txt 中，与存档放在一起。",
     [UI_MENU_PLAY_TIME_HM] = "%llu 小时 %02u 分钟", [UI_MENU_PLAY_TIME_SESSION] = "本次运行：%s",
     [UI_MENU_MODS_BUILTIN] = "移植版内置", [UI_MENU_MODS_INSTALLED] = "已安装的模组",
-    [UI_MENU_MODS_NONE] = "还没有模组。把模组解压到 mods 文件夹，每个模组一个文件夹，里面放 romfs 文件夹，然后重启游戏。"
-                          "TKMM 也可以把合并后的模组导出到那里的一个文件夹。",
+    [UI_MENU_MODS_NONE] = "还没有模组。把模组解压到 mods 文件夹，每个模组一个文件夹，里面放 romfs 文件夹，然后重启游戏。",
     [UI_MENU_MODS_OPEN] = "打开模组文件夹",
     [UI_MENU_MODS_OPEN_DESC] = "显示游戏加载模组的文件夹。不存在时会创建它。",
     [UI_MENU_MODS_ROW_DESC] = "替换的游戏文件：%u。新增的文件：%u。",
@@ -1327,7 +1325,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
                                "更改在重启后生效。",
     [UI_MENU_MODS_EMPTY] = "此文件夹中没有 romfs 或 exefs 文件。",
     [UI_MENU_MODS_SUBSDK] = "此模组带有自己的游戏代码（subsdk 插件或替换的 main）。移植版无法加载代码模块，因此整个模组保持关闭。",
-    [UI_MENU_MODS_EXEFS_LATER] = "此模组修改游戏代码（exefs）。游戏会在下次启动时把这些补丁构建进去（重新构建需要几分钟）；在此之前整个模组保持关闭。",
+    [UI_MENU_MODS_EXEFS_LATER] = "此模组修改游戏代码（exefs）。本版本不支持代码补丁，因此整个模组保持关闭。只有替换游戏文件的模组可以使用。",
     [UI_MENU_MODS_BAD_NAME] = "文件夹名称含有 |，模组列表用它分隔名称。请重命名该文件夹。",
     [UI_MENU_MODS_OTHER_VERSION] = "它有 %u 个文件是为其他游戏版本制作的，已被跳过。请寻找适用于你的游戏版本的此模组。",
     [UI_MENU_MODS_UNUSED] = "未使用",

@@ -123,7 +123,7 @@ static const char *problem_name(ModProblem p) {
     switch (p) {
     case MOD_EMPTY: return "empty";
     case MOD_PLUGIN: return "has a code module (subsdk or main), not supported; the whole mod stays off";
-    case MOD_EXEFS_LATER: return "ExeFS patches wait for a rebuild of the game code; the whole mod stays off";
+    case MOD_EXEFS_LATER: return "has ExeFS code patches, which do not work in this version; the whole mod stays off";
     case MOD_EXEFS_UNSUPPORTED: return "an ExeFS patch file cannot be applied; the whole mod stays off";
     case MOD_EXEFS_OTHER: return "its ExeFS patches are for another game version";
     case MOD_BAD_NAME: return "its folder name holds '|', which the order list uses; rename the folder";

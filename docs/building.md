@@ -162,48 +162,6 @@ Scripted runs from saves (`tools/run_game.py`) add to the same file. Then:
 writes `build\pgo\pgo-<ver>.profdata` and its record (`.json`: the `recomp/` tree it fits). `make_release.py` ships every
 profile of `build\pgo` in `data\` and warns when a record names another `recomp/` tree than the one released.
 
-## Linux (in progress)
-
-The runtime builds and runs on x86-64 Linux with a window, input and menu on SDL3 (`*_sdl.c`) in place of the Win32
-files (`*_win.c`); `runtime/platform/linux.c` implements `platform.h`. Status, measured with the base project's first game: the selftest and the probes pass; it
-played at 60 fps on RADV (RX 7800 XT) and NVIDIA (RTX 3060), and built, probed and played on RADV (RX 6600, and the
-Vega 7 of a Ryzen 5 4600G at about 34 fps). Nothing of this has been checked with Pokémon Legends: Z-A, and long play sessions and the Steam Deck itself are not verified.
-
-Requirements:
-
-- Linux 6.7 or later: the write watch uses userfaultfd write protection with `PAGEMAP_SCAN`. SteamOS 3.8 qualifies.
-- A Vulkan 1.3 driver with `VK_EXT_external_memory_host` (RADV, NVIDIA).
-- Packages on Arch:
-
-  ```sh
-  pacman -S --needed clang lld ninja make sdl3 opus libvpx zstd vulkan-headers vulkan-icd-loader \
-      vulkan-validation-layers shaderc spirv-tools dotnet-sdk uv git
-  ```
-
-  Vulkan Memory Allocator is a single header (AUR `vulkan-memory-allocator`). Without it, `build_game.py` fetches the
-  version the Windows release pins (3.4.0) into `toolchain/vma/` on first use and checks its hash.
-
-The steps are the Windows ones with POSIX paths: `.venv/bin/python` in place of `.venv\Scripts\python`, and `lumen` in
-place of `lumen.exe`. `build_game.py` takes clang, lld and Ninja from PATH (or the ones in `<dir>/bin` with
-`--toolchain <dir>`) and links against the system libraries, with `libstdc++` static and an `$ORIGIN` rpath;
-`build_hactool.py` builds `hactool` with make. `tools/prepare_shaders.py` reads the shader list from
-`refs/MacNativeGames` at `origin/HEAD`, which must be the pinned commit with its history (the list format changed later).
-
-The probes open a window, so from an SSH session they need the desktop session's display, or they stop at `gpu 0
-skipped: no graphics+compute+present queue family`: on Wayland `XDG_RUNTIME_DIR=/run/user/$(id -u)
-WAYLAND_DISPLAY=wayland-1 SDL_VIDEODRIVER=wayland` (the socket name is in `$XDG_RUNTIME_DIR`), on X11 `DISPLAY=:0`.
-
-Memory: on Windows the GPU imports guest memory and `GetWriteWatch` tracks the CPU's writes to it. On Linux,
-re-protecting imported memory invalidates the driver's userptr buffer on every submit (about 1.3 ms per 16 MiB on
-amdgpu), and importing pins the pages, which drops their write protection. Each CPU-visible pool therefore gets a
-host-visible copy (shadow storage, `runtime/vk_memory.c`): the pages the CPU wrote go in before each submit, and the GPU's
-writes come back at its fence. In play that costs about 0.2 ms a frame and doubles the memory of those pools (about
-1.1 GB). `TOTK_SHADOW=1` turns it on under Windows too. The Steam Deck's RADV has `VK_EXT_external_memory_host` as
-well: the shadow copies are chosen for the measured cost above, not for a missing extension.
-
-The Deck's GPU (Van Gogh) has no native ASTC, so its textures go through the compute decoder (`runtime/vk_astc.c`,
-`TOTK_ASTC`) as on desktop AMD GPUs without it; frame times measured there include it.
-
 ## Checks
 
 Before a commit:
