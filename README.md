@@ -40,7 +40,7 @@ space for the setup.
 | `recomp/` | The recompiler: reads the game's ExeFS and writes C code (`gen.py`, lifter, SIMD lowering, layout). |
 | `runtime/` | The host runtime: Horizon OS services, NVN to Vulkan renderer, audio, input, the in-game menu, and the upscaling passes. |
 | `launcher-lumen/` | Lumen Recast launcher, `LumenRecast.exe` (Dear ImGui, DirectX 11): settings screen and start. Writes `lumen.ini` and starts the game. |
-| `installer/` | `LumenRecast.exe --prepare`: checks the game version, builds the game from your files. |
+| `installer/` | The setup screen of `LumenRecast.exe` (or `--prepare`): checks the game version, builds the game from your files. |
 | `ru-patcher/` | Builds the Russian mod from your own RomFS (`make-russian.bat`). |
 | `tools/` | Extraction, build and check scripts. `tools/vendor/` holds unmodified upstream code (MacNativeGames, Ryujinx), see its licence files. `tools/xlate/` is the shader translator. |
 | `games/za/` | The game profile (ids and version values, no game data). |
@@ -116,7 +116,7 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 | `recomp/` | Рекомпилятор: читает ExeFS игры и пишет C-код (`gen.py`, лифтер, SIMD, раскладка). |
 | `runtime/` | Среда выполнения: службы Horizon OS, рендерер NVN на Vulkan, звук, ввод, внутриигровое меню и проходы апскейла. |
 | `launcher-lumen/` | Лаунчер Lumen Recast, `LumenRecast.exe` (Dear ImGui, DirectX 11): экран настроек и запуск. Пишет `lumen.ini` и запускает игру. |
-| `installer/` | `LumenRecast.exe --prepare`: проверяет версию игры и собирает игру из ваших файлов. |
+| `installer/` | Окно установки в `LumenRecast.exe` (или `--prepare`): проверяет версию игры и собирает игру из ваших файлов. |
 | `ru-patcher/` | Собирает русский мод из вашего RomFS (`make-russian.bat`). |
 | `tools/` | Скрипты извлечения, сборки и проверки. В `tools/vendor/` лежит неизменённый код других проектов (MacNativeGames, Ryujinx), см. их файлы лицензий. `tools/xlate/` это транслятор шейдеров. |
 | `games/za/` | Профиль игры (идентификаторы и значения версий, без данных игры). |
