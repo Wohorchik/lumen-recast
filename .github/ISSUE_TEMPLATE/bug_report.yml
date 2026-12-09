@@ -45,14 +45,14 @@ body:
     id: cpu
     attributes:
       label: CPU / Процессор
-      placeholder: Ryzen 7 5700X
+      placeholder: Ryzen 5 5600
     validations:
       required: true
   - type: input
     id: gpu
     attributes:
       label: GPU and driver version / Видеокарта и версия драйвера
-      placeholder: RTX 5060 Ti, 621.14
+      placeholder: RTX 3060, 566.36
     validations:
       required: true
   - type: input
