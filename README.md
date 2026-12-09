@@ -10,8 +10,7 @@ A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game'
 
 ## Compatibility
 
-**Tested on one PC only:** NVIDIA GeForce RTX 5060 Ti (driver 621.14), AMD Ryzen 7 5700X, 32 GB of RAM, Windows 11
-Pro (build 26300), game version 2.0.2.
+**Tested on one PC only:** NVIDIA GeForce RTX 5060 Ti, AMD Ryzen 7, Windows 11, game version 2.0.2.
 
 **Not tested:** AMD and Intel graphics, Intel processors, Windows 10, long play sessions, battles in depth, a full
 playthrough, the DLC.
@@ -19,8 +18,7 @@ playthrough, the DLC.
 **Known limits:**
 
 - 60 frames per second at most (30 or 60).
-- No choice of the render resolution: the window size only scales the finished picture.
-- Of the DLSS modes only DLAA (anti-aliasing) is of use; the quality modes do not upscale the game.
+- The render resolution cannot be changed yet; of the DLSS modes only DLAA works.
 - Mods that patch the game's code do not work.
 - Windows only.
 
@@ -88,8 +86,7 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 
 ## Совместимость
 
-**Проверено только на одном ПК:** NVIDIA GeForce RTX 5060 Ti (драйвер 621.14), AMD Ryzen 7 5700X, 32 ГБ памяти,
-Windows 11 Pro (сборка 26300), версия игры 2.0.2.
+**Проверено только на одном ПК:** NVIDIA GeForce RTX 5060 Ti, AMD Ryzen 7, Windows 11, версия игры 2.0.2.
 
 **Не проверялось:** видеокарты AMD и Intel, процессоры Intel, Windows 10, долгие игровые сессии, бои вглубь,
 прохождение целиком, DLC.
@@ -97,8 +94,7 @@ Windows 11 Pro (сборка 26300), версия игры 2.0.2.
 **Известные ограничения:**
 
 - Не больше 60 кадров в секунду (30 или 60).
-- Нельзя выбрать разрешение отрисовки: размер окна только масштабирует готовую картинку.
-- Из режимов DLSS полезен только DLAA (сглаживание); режимы качества игру не масштабируют.
+- Разрешение отрисовки пока не меняется, из DLSS работает только DLAA.
 - Моды, меняющие код игры, не работают.
 - Только Windows.
 
