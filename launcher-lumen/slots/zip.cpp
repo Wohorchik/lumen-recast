@@ -178,6 +178,26 @@ uint32_t rd32(const unsigned char *p) { return (uint32_t)p[0] | ((uint32_t)p[1] 
 void wr16(std::string &o, unsigned v) { o.push_back((char)(v & 0xff)); o.push_back((char)((v >> 8) & 0xff)); }
 void wr32(std::string &o, uint32_t v) { wr16(o, v & 0xffff); wr16(o, v >> 16); }
 
+bool valid_utf8(const std::string &s) {
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        int n = c < 0x80 ? 0 : (c >> 5) == 6 ? 1 : (c >> 4) == 14 ? 2 : (c >> 3) == 30 ? 3 : -1;
+        if (n < 0) return false;
+        for (int k = 1; k <= n; k++)
+            if (i + k >= s.size() || ((unsigned char)s[i + k] >> 6) != 2) return false;
+        i += n + 1;
+    }
+    return true;
+}
+std::string latin1_to_utf8(const std::string &s) {
+    std::string o;
+    for (unsigned char c : s) {
+        if (c < 0x80) o.push_back((char)c);
+        else { o.push_back((char)(0xC0 | (c >> 6))); o.push_back((char)(0x80 | (c & 0x3F))); }
+    }
+    return o;
+}
+
 // "a/b/c" -> safe relative path, or empty when the name could escape the destination.
 bool safe_name(std::string n, fs::path *out) {
     for (char &c : n)
@@ -202,8 +222,12 @@ bool safe_name(std::string n, fs::path *out) {
 
 }  // namespace
 
-bool zip_extract(const fs::path &zip, const fs::path &dest, std::string *err) {
+static bool zip_extract_impl(const fs::path &zip, const fs::path &dest, std::string *err) {
     auto fail = [&](const std::string &m) { if (err) *err = m; return false; };
+    std::error_code fec;
+    const auto zsize = fs::file_size(zip, fec);
+    if (fec) return fail("cannot open the ZIP");
+    if (zsize > ((uintmax_t)1 << 30)) return fail("the ZIP is too large");
     std::ifstream in(zip, std::ios::binary);
     if (!in) return fail("cannot open the ZIP");
     std::string buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -232,6 +256,7 @@ bool zip_extract(const fs::path &zip, const fs::path &dest, std::string *err) {
         unsigned nl = rd16(b + p + 28), xl = rd16(b + p + 30), cl = rd16(b + p + 32);
         if (p + 46 + nl + xl + cl > n) return fail("the ZIP is damaged (names)");
         std::string name((const char *)b + p + 46, nl);
+        if (!valid_utf8(name)) name = latin1_to_utf8(name);   // old tools write the local code page; the name is only a label
         p += 46 + nl + xl + cl;
         if (flags & 1) return fail("encrypted ZIP entries are not supported");
         const bool is_dir = !name.empty() && (name.back() == '/' || name.back() == '\\');
@@ -245,7 +270,7 @@ bool zip_extract(const fs::path &zip, const fs::path &dest, std::string *err) {
             continue;
         }
         if (csize == 0xffffffffu || usize == 0xffffffffu) return fail("Zip64 archives are not supported");
-        if (lho + 30 > n || rd32(b + lho) != 0x04034b50) return fail("the ZIP is damaged (local header)");
+        if ((size_t)lho + 30 > n || rd32(b + lho) != 0x04034b50) return fail("the ZIP is damaged (local header)");
         size_t data = (size_t)lho + 30 + rd16(b + lho + 26) + rd16(b + lho + 28);
         if (data + csize > n) return fail("the ZIP is damaged (data)");
         total += usize;
@@ -264,15 +289,15 @@ bool zip_extract(const fs::path &zip, const fs::path &dest, std::string *err) {
         std::ofstream o(target, std::ios::binary | std::ios::trunc);
         o.write(out.data(), (std::streamsize)out.size());
         o.close();
-        if (!o) return fail("cannot write " + target.string());
+        if (!o) return fail("cannot write " + target.u8string());
     }
     return true;
 }
 
-bool zip_write(const fs::path &zip, const std::vector<ZipItem> &items, std::string *err) {
+static bool zip_write_impl(const fs::path &zip, const std::vector<ZipItem> &items, std::string *err) {
     auto fail = [&](const std::string &m) { if (err) *err = m; return false; };
     std::error_code ec;
-    if (fs::exists(zip, ec)) return fail("file already exists: " + zip.string());
+    if (fs::exists(zip, ec)) return fail("file already exists: " + zip.u8string());
     if (items.size() > 4096) return fail("too many files");
     std::time_t t = std::time(nullptr);
     std::tm tmv{};
@@ -288,7 +313,7 @@ bool zip_write(const fs::path &zip, const std::vector<ZipItem> &items, std::stri
         std::string data = it.data;
         if (!it.src.empty()) {
             std::ifstream f(it.src, std::ios::binary);
-            if (!f) return fail("cannot read " + it.src.string());
+            if (!f) return fail("cannot read " + it.src.u8string());
             data.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         }
         if (data.size() >= 0xffffffffu || out.size() >= 0xf0000000u) return fail("the archive would be too large");
@@ -313,9 +338,27 @@ bool zip_write(const fs::path &zip, const std::vector<ZipItem> &items, std::stri
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
         o.write(out.data(), (std::streamsize)out.size());
         o.close();
-        if (!o) { fs::remove(tmp, ec); return fail("cannot write " + tmp.string()); }
+        if (!o) { fs::remove(tmp, ec); return fail("cannot write " + tmp.u8string()); }
     }
     fs::rename(tmp, zip, ec);
-    if (ec) { fs::remove(tmp, ec); return fail("cannot finish " + zip.string()); }
+    if (ec) { fs::remove(tmp, ec); return fail("cannot finish " + zip.u8string()); }
     return true;
+}
+
+bool zip_extract(const fs::path &zip, const fs::path &dest, std::string *err) {
+    try {
+        return zip_extract_impl(zip, dest, err);
+    } catch (const std::exception &e) {
+        if (err) *err = std::string("ZIP: ") + e.what();
+        return false;
+    }
+}
+
+bool zip_write(const fs::path &zip, const std::vector<ZipItem> &items, std::string *err) {
+    try {
+        return zip_write_impl(zip, items, err);
+    } catch (const std::exception &e) {
+        if (err) *err = std::string("ZIP: ") + e.what();
+        return false;
+    }
 }

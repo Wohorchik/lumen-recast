@@ -78,6 +78,8 @@ public:
     const std::string &last_error() const { return error_; }
 
 private:
+    bool export_zip_impl(const std::string &id, const std::filesystem::path &dest_parent, const std::string &stamp);
+    bool import_save_impl(const std::string &id, const std::filesystem::path &src, const std::string &stamp);
     bool guard(const std::string &id, const char *what);   // false when the slot is running or unknown
     bool pending_commit(const std::filesystem::path &profile) const;
     std::string new_id() const;

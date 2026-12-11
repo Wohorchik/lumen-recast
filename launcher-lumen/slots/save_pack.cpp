@@ -180,7 +180,9 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
         (void)rel;
     };
     consider(scan, 0);
+    size_t visited = 0;
     for (fs::recursive_directory_iterator it(scan, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+        if (++visited > 20000) return fail("в источнике слишком много файлов: выберите папку с сохранением, а не корень диска или «Загрузки»");
         if (it.depth() >= 8) { it.disable_recursion_pending(); continue; }
         if (it->is_directory(ec)) consider(it->path(), it.depth() + 1);
     }
@@ -194,6 +196,18 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
         return a.mtime > b.mtime;
     });
     out->root = valid[0].dir;
+    {   // the whole folder is copied: refuse one that is clearly not a save folder
+        uintmax_t total = 0;
+        size_t files = 0;
+        for (fs::recursive_directory_iterator it(out->root, fs::directory_options::skip_permission_denied, ec), end; !ec && it != end; it.increment(ec)) {
+            if (++files > 2000) break;
+            std::error_code e2;
+            if (it->is_regular_file(e2)) total += it->file_size(e2);
+            if (total > ((uintmax_t)256 << 20)) break;
+        }
+        if (files > 2000 || total > ((uintmax_t)256 << 20))
+            return fail("папка с main слишком большая для сохранения (больше 256 МБ или 2000 файлов): выберите саму папку сохранения");
+    }
 
     std::string pl = lower_path(src) + "|" + lower_path(out->root);
     if (lumen) out->kind = zip ? "ZIP Lumen" : "папка Lumen";

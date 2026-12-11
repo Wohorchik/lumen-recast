@@ -342,7 +342,7 @@ bool create_account_uid(const fs::path &profile, std::string *err) {
     return true;
 }
 
-bool SlotStore::export_zip(const std::string &id, const fs::path &dest_parent, const std::string &stamp) {
+bool SlotStore::export_zip_impl(const std::string &id, const fs::path &dest_parent, const std::string &stamp) {
     error_.clear();
     if (!guard(id, "export")) return false;
     const fs::path profile = find(id)->folder;
@@ -363,7 +363,8 @@ bool SlotStore::export_zip(const std::string &id, const fs::path &dest_parent, c
     }
     std::vector<ZipItem> items;
     std::string files;
-    for (const auto &e : fs::recursive_directory_iterator(src, ec)) {
+    for (fs::recursive_directory_iterator it_(src, ec), end_; !ec && it_ != end_; it_.increment(ec)) {
+        const auto &e = *it_;
         if (!e.is_regular_file(ec)) continue;
         std::string rel = fs::relative(e.path(), src, ec).generic_u8string();
         ZipItem it;
@@ -391,7 +392,7 @@ bool SlotStore::export_zip(const std::string &id, const fs::path &dest_parent, c
     return true;
 }
 
-bool SlotStore::import_save(const std::string &id, const fs::path &src, const std::string &stamp) {
+bool SlotStore::import_save_impl(const std::string &id, const fs::path &src, const std::string &stamp) {
     error_.clear();
     warning_.clear();
     source_kind_.clear();
@@ -408,11 +409,19 @@ bool SlotStore::import_save(const std::string &id, const fs::path &src, const st
     std::string why;
     if (!resolve_save_source(src, root_ / "_import-tmp" / stamp, &source, &why)) {
         error_ = why;
+        fs::remove(root_ / "_import-tmp" / stamp, ec);
+        fs::remove(root_ / "_import-tmp", ec);
         return false;
     }
     struct Cleanup {
         fs::path p;
-        ~Cleanup() { std::error_code e; if (!p.empty()) fs::remove_all(p, e); }
+        ~Cleanup() {
+            std::error_code e;
+            if (p.empty()) return;
+            fs::remove_all(p, e);
+            fs::remove(p.parent_path(), e);                    // <stamp>, only when empty
+            fs::remove(p.parent_path().parent_path(), e);      // _import-tmp, only when empty
+        }
     } cleanup{source.temp};
     warning_ = source.warning;
     source_kind_ = source.kind;
@@ -466,11 +475,32 @@ bool SlotStore::import_save(const std::string &id, const fs::path &src, const st
     }
     fs::rename(staging, target, ec);
     if (ec) {
-        if (had_old) fs::rename(old, target, ec);   // put the old save back
+        const std::string swap_err = ec.message();
+        std::error_code rb;
+        if (had_old) fs::rename(old, target, rb);   // put the old save back
         fs::remove_all(staging, ec);
-        error_ = "swap failed, the old save is restored: " + ec.message();
+        if (had_old && rb) error_ = "swap failed and the old save could not be put back: it is in " + old.u8string() + " and in backup";
+        else error_ = "swap failed, the old save is restored: " + swap_err;
         return false;
     }
     if (had_old) fs::remove_all(old, ec);   // the backup copy made above keeps it safe
     return true;
+}
+
+bool SlotStore::export_zip(const std::string &id, const fs::path &dest_parent, const std::string &stamp) {
+    try {
+        return export_zip_impl(id, dest_parent, stamp);
+    } catch (const std::exception &e) {
+        error_ = std::string("export failed: ") + e.what();
+        return false;
+    }
+}
+
+bool SlotStore::import_save(const std::string &id, const fs::path &src, const std::string &stamp) {
+    try {
+        return import_save_impl(id, src, stamp);
+    } catch (const std::exception &e) {
+        error_ = std::string("import failed, check the slot: ") + e.what();
+        return false;
+    }
 }
