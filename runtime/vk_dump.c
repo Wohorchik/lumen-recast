@@ -1112,7 +1112,10 @@ void vk_dump_init(void) {
     }
     int triggered = dump_pair || !strcmp(e, "trigger");
     if (!triggered && !(dump_frame = strtoull(e, NULL, 10))) return;
-    lut_only = dump_pair || rt_knob("DUMP_LUT_ONLY", "0") == 1;
+    // TOTK_DUMP=<frame> with TOTK_DUMP_SPAN=<2..16>: that many consecutive frames, full capture.
+    const char *sp = cfg_get("TOTK_DUMP_SPAN");
+    if (!triggered && sp && *sp) { int n = atoi(sp); dump_pair = n < 2 ? 0 : n > 16 ? 15 : n - 1; }
+    lut_only = (triggered && dump_pair) || rt_knob("DUMP_LUT_ONLY", "0") == 1;
     const char *lf = cfg_get("TOTK_DUMP_LOG");
     if (!triggered && lf && *lf) log_from = strtoull(lf, NULL, 10);
     const char *sr = cfg_get("TOTK_DUMP_SKIP_RUNS");

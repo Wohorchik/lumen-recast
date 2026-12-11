@@ -218,7 +218,6 @@ void vk_dlaa_init(void) {
 
 int vk_dlaa_available(void) { return vk_dlaa_wanted() && N.available; }
 // available, and DLSS has not failed this run: a smaller scene can count on DLSS scaling it up
-int vk_dlaa_usable(void) { return vk_dlaa_wanted() && N.available && !D.failed; }
 
 // ---------------------------------------------------------------- where DLAA runs in TotK's frame
 // Measured (TOTK_DUMP, frame 2100 at Lookout Landing, 2560x1440 scene): the G-buffer passes draw into five targets with
@@ -302,6 +301,7 @@ static struct {
     unsigned cfg_seen;           // cfg_version when preset was read
     uint64_t last_eval_ns;       // plat_now_ns of the previous evaluation (FrameTimeDeltaInMsec)
 } D = {.mv_ok = -1, .cfg_seen = ~0u};
+int vk_dlaa_usable(void) { return vk_dlaa_wanted() && N.available && !D.failed; }
 
 const VkTexImage *vk_dlaa_swap_img;
 VkImageView vk_dlaa_swap_view;
