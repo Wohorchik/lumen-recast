@@ -57,7 +57,7 @@ double za_scene_share(void) {
 // TOTK_ZA_SCENE_SCALE) goes into every level of the scale tables, and the controller's level is put one off so it writes
 // the scale again when the share changed. Off again: the game's own tables come back.
 static float g_orig[2][ZA_SCALE_LEVELS];
-static int g_have_orig;
+static int g_have_orig, g_protect_failed;
 
 static int controller_hook(Cpu *c, uint64_t addr) {
     (void)addr;
@@ -66,13 +66,14 @@ static int controller_hook(Cpu *c, uint64_t addr) {
         for (int i = 0; i < 2; i++) memcpy(g_orig[i], (void *)(uintptr_t)t[i], sizeof g_orig[i]);
         rt_log("[za] scale table X: %g %g %g %g %g %g %g %g", g_orig[0][0], g_orig[0][1], g_orig[0][2], g_orig[0][3], g_orig[0][4], g_orig[0][5], g_orig[0][6], g_orig[0][7]);
         rt_log("[za] scale table Y: %g %g %g %g %g %g %g %g", g_orig[1][0], g_orig[1][1], g_orig[1][2], g_orig[1][3], g_orig[1][4], g_orig[1][5], g_orig[1][6], g_orig[1][7]);
-        for (int i = 0; i < 2; i++) plat_mem_protect(t[i] & ~4095ull, 4096 * 2, PLAT_PROT_RW);
+        for (int i = 0; i < 2; i++)
+            if (!plat_mem_protect(t[i] & ~4095ull, 4096 * 2, PLAT_PROT_RW)) g_protect_failed = 1;
         g_have_orig = 1;
     }
     static double applied;   // the share the tables hold now (0: the game's own)
     double k = res_scene_share();
     if (g_writes_open > 0) g_writes_open--;
-    if (k == applied) return 0;
+    if (k == applied || g_protect_failed) return 0;
     g_writes_open = 300;
     for (int i = 0; i < 2; i++) {
         float *f = (float *)(uintptr_t)t[i];
@@ -102,7 +103,7 @@ static int config_hook(Cpu *c, uint64_t addr) {
     return 1;
 }
 
-// Called from res_init (resolution.c) before the guest runs. Nothing changes unless TOTK_ZA_NODRS=1.
+// Called from res_init (resolution.c) before the guest runs. The hooks only watch until a scene scale (TOTK_ZA_SCENE_SCALE, a DLSS mode) or TOTK_ZA_RES is set.
 void za_drs_init(void) {
     rt_register_fnhook_at(ZA_DRS_CONTROLLER_LO, controller_hook);
     rt_register_fnhook_at(ZA_CONFIG_READ, config_hook);

@@ -183,7 +183,9 @@ void res_init(void) {
     za_res_init();
     za_drs_init();
     decide();
-    rt_log("resolution: the game's own (output 1920x1080, scene 1600x900)");
+    unsigned zw, zh;
+    if (za_res_screen(&zw, &zh)) rt_log("resolution: the game is asked for a %ux%u screen (TOTK_ZA_RES)", zw, zh);
+    else rt_log("resolution: the game's own (output 1920x1080, scene 1600x900)");
 }
 
 // DLSS upscaling: textures are sampled for the output's resolution, not the scene's (NVIDIA's DLSS guide: a mip bias
@@ -221,7 +223,8 @@ void res_wanted(unsigned out[2]) {
 
 // The output and scene sizes in effect: the game's own, or the screen TOTK_ZA_RES asks the game for.
 void res_sizes(unsigned out[2], unsigned scene[2]) {
-    decide();
-    out[0] = R.ow, out[1] = R.oh;
+    unsigned zw, zh;   // (not TOTK_OUTPUT_RES: the game draws 1920x1080 targets whatever the display is)
+    if (za_res_screen(&zw, &zh)) out[0] = zw, out[1] = zh;
+    else out[0] = BASE_W, out[1] = BASE_H;
     scene[0] = SCENE_W, scene[1] = SCENE_H;
 }
