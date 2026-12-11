@@ -341,7 +341,7 @@ void vk_pool_fini(pool_t *p) {
     // the images vk_texture_range_gone just deferred to that submission. The game frees a pool only once its own GPU
     // work is done, so only the port's work can name it. Freed here, the submission ran with freed memory.
     pool_retiring(r);
-    vk_completion_add(retire_value(), pool_retire, r);
+    vk_completion_add_free(retire_value(), pool_retire, r);
 }
 
 // Requests were checked by the front end (nvn_api_core.c, MNG totk_vpool.c); apply them in order.
@@ -1978,7 +1978,7 @@ int vk_mem_mirror_end(VkCommandBuffer cb, uint64_t fence) {
         if (!f) rt_fatal("vk: out of memory");
         f->n = nchunks;
         memcpy(f->c, chunks, sizeof(SnapChunk) * (size_t)nchunks);
-        vk_completion_add(fence, snap_free, f);
+        vk_completion_add_free(fence, snap_free, f);
     }
     if (nwbl) {
         mbarrier(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT, VK_PIPELINE_STAGE_2_COPY_BIT,
@@ -2145,6 +2145,7 @@ static int nspare, cap_spare;
 static uint64_t next_seq, done_seq;   // batches handed out / completed (all batches up to done_seq)
 static Dead *dead;
 static int ndead, cap_dead;
+static int reaper_on;                 // vk_mem_reaper: the completion thread destroys the deferred objects
 static uint64_t tl_noted;             // value of the submission being recorded, else of the last one (vk_mem_note_fence)
 static _Thread_local uint64_t tl_noted_here;   // the value this thread noted: it records that submission
 
@@ -2181,6 +2182,22 @@ static void retire(VkCtx *c, int wait_all) {
     ninflight -= k;
 }
 
+// One deferred object whose users the GPU has finished: tl is the timeline value the GPU had reached when it was taken.
+static void dead_destroy(VkCtx *c, const Dead *d, uint64_t tl) {
+    if (d->kind == DEAD_HOST) {
+        free((void *)(uintptr_t)d->handle);
+        return;
+    }
+    rec_check_handle(d->kind == DEAD_VIEW ? REC_VIEW : d->kind == DEAD_BUFFER_VMA ? REC_BUFFER : REC_IMAGE, d->handle, 1,
+                     d->tl, tl);
+    switch (d->kind) {
+    case DEAD_IMAGE: vkDestroyImage(c->device, (VkImage)(uintptr_t)d->handle, NULL); break;
+    case DEAD_IMAGE_VMA: vmaDestroyImage(c->vma, (VkImage)(uintptr_t)d->handle, d->alloc); break;
+    case DEAD_VIEW: vkDestroyImageView(c->device, (VkImageView)(uintptr_t)d->handle, NULL); break;
+    case DEAD_BUFFER_VMA: vmaDestroyBuffer(c->vma, (VkBuffer)(uintptr_t)d->handle, d->alloc); break;
+    }
+}
+
 static void collect_locked(VkCtx *c) {
     retire(c, 0);
     uint64_t tl = 0;
@@ -2189,18 +2206,7 @@ static void collect_locked(VkCtx *c) {
     for (int i = 0; i < ndead; i++) {
         Dead *d = &dead[i];
         if (d->seq > done_seq || d->tl > tl) { dead[k++] = *d; continue; }
-        if (d->kind == DEAD_HOST) {
-            free((void *)(uintptr_t)d->handle);
-            continue;
-        }
-        rec_check_handle(d->kind == DEAD_VIEW ? REC_VIEW : d->kind == DEAD_BUFFER_VMA ? REC_BUFFER : REC_IMAGE, d->handle, 1,
-                         d->tl, tl);
-        switch (d->kind) {
-        case DEAD_IMAGE: vkDestroyImage(c->device, (VkImage)(uintptr_t)d->handle, NULL); break;
-        case DEAD_IMAGE_VMA: vmaDestroyImage(c->vma, (VkImage)(uintptr_t)d->handle, d->alloc); break;
-        case DEAD_VIEW: vkDestroyImageView(c->device, (VkImageView)(uintptr_t)d->handle, NULL); break;
-        case DEAD_BUFFER_VMA: vmaDestroyBuffer(c->vma, (VkBuffer)(uintptr_t)d->handle, d->alloc); break;
-        }
+        dead_destroy(c, d, tl);
     }
     ndead = k;
 }
@@ -2375,7 +2381,12 @@ uint64_t vk_upload_flush(int wait) {
             retire(c, 0);
         }
     }
-    if (c) collect_locked(c);
+    // With the completion thread reaping, the finished deferred objects are its to destroy: here they held the replay
+    // thread and cmd_lock for their vkFreeMemory, the stall the reaper keeps off both.
+    if (c) {
+        if (__atomic_load_n(&reaper_on, __ATOMIC_RELAXED)) retire(c, 0);
+        else collect_locked(c);
+    }
     plat_rmutex_unlock(&cmd_lock);
     return seq;
 }
@@ -2459,6 +2470,49 @@ void vk_mem_collect(void) {
     plat_rmutex_unlock(&cmd_lock);
 }
 
+// The completion thread's collect (vk_sync.c completion_main, after it published `done`). Under cmd_lock it only
+// retires the finished upload batches and moves up to max finished deferred objects out of the list; it destroys them
+// after the unlock. vkDestroy* and vmaDestroy* of a dedicated allocation (vkFreeMemory) took up to tens of ms a pass
+// on weak machines (#1715, #1768), and under cmd_lock that held vk_upload_begin and, through it, create_tex and every
+// thread waiting for the texture lock behind it. The objects are the ones collect_locked would free: the GPU is past
+// their stamp and their upload batch, both read under cmd_lock, so destroying them after the unlock frees nothing
+// earlier. reap_lock is held through the destroys, so vk_mem_shutdown (which takes it first) never destroys the
+// allocator's pools while one is in flight. Returns 1 when finished objects are left for the next pass.
+// Ported from valentderah/totk-pc-recomp 96fd1d88.
+static PlatMutex reap_lock = PLAT_MUTEX_INIT;
+static Dead *reap_buf;
+static int reap_cap;
+
+void vk_mem_reaper(int on) { __atomic_store_n(&reaper_on, on, __ATOMIC_RELAXED); }
+
+int vk_mem_reap(int max) {
+    VkCtx *c = vk_ctx();
+    if (!c) return 0;
+    plat_once(&cmd_once, cmd_init, NULL);
+    plat_mutex_lock(&reap_lock);
+    plat_rmutex_lock(&cmd_lock);
+    retire(c, 0);
+    uint64_t tl = 0;
+    if (c->timeline) vkGetSemaphoreCounterValue(c->device, c->timeline, &tl);
+    if (reap_cap < max) {
+        Dead *n = realloc(reap_buf, sizeof *n * (size_t)max);
+        if (!n) rt_fatal("vk: out of memory (deferred frees)");
+        reap_buf = n, reap_cap = max;
+    }
+    int k = 0, n = 0, more = 0;
+    for (int i = 0; i < ndead; i++) {
+        Dead *d = &dead[i];
+        if (d->seq > done_seq || d->tl > tl) dead[k++] = *d;
+        else if (n < max) reap_buf[n++] = *d;
+        else dead[k++] = *d, more = 1;
+    }
+    ndead = k;
+    plat_rmutex_unlock(&cmd_lock);
+    for (int i = 0; i < n; i++) dead_destroy(c, &reap_buf[i], tl);
+    plat_mutex_unlock(&reap_lock);
+    return more;
+}
+
 void vk_mem_shutdown(void) {
     VkCtx *c = vk_ctx();
     if (!c) return;
@@ -2467,6 +2521,7 @@ void vk_mem_shutdown(void) {
     vkDeviceWaitIdle(c->device);
     vk_queue_unlock();
     vk_texture_shutdown();
+    plat_mutex_lock(&reap_lock);   // no completion-thread destroy in flight from here on (vk_mem_reap)
     plat_rmutex_lock(&cmd_lock);
     retire(c, 1);
     uint64_t keep = tl_noted;
@@ -2488,6 +2543,7 @@ void vk_mem_shutdown(void) {
     scr_pool = NULL;
     scr_pool_tried = 0;
     plat_rmutex_unlock(&cmd_lock);
+    plat_mutex_unlock(&reap_lock);
     plat_mutex_lock(&pool_lock);
     for (int i = 0; i < pool_index.n; i++) destroy_rec(c, pool_index.e[i].buf);
     pool_index.n = 0;
