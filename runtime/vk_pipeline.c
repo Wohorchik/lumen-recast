@@ -80,6 +80,7 @@ static struct {
     struct { uint64_t links, wlinks, dlinks, requeued, link_fail, defer, lib_n[4], lib_fail, swaps, slow, pre_used[4]; double link_ms, link_max, lib_ms[4], lib_max[4], dlink_ms, dlink_max; } g;
     int vs_outs_all;                   // TOTK_VS_OUTS: 0 union of paired fragment inputs, 1 (all) all 32 output locations
     int dyn_vi, dyn_clamp, dyn_poly, dyn_blend_en, dyn_blend_eq, dyn_wmask, dyn_a2c;
+    uint32_t spv_mark;                 // nonzero: the value of the constant make_module adds (spirv_mark)
     int f_logic_op, f_depth_clamp, f_fill_non_solid, f_dual_src;
     int pv_last;                       // provokingVertexLast enabled: NVN's default is the last vertex
     VkShaderStageFlags sg32_stages;    // stages that accept requiredSubgroupSize = 32 (0: not available)
@@ -304,6 +305,18 @@ static int ensure_init(void) {
         VK_DYNAMIC_STATE_PRIMITIVE_RESTART_ENABLE};
     P.n_dyn = 0;
     for (size_t i = 0; i < sizeof core / sizeof *core; i++) P.dyn[P.n_dyn++] = core[i];
+    // AMD's own driver keeps the shaders it compiles in caches of its own, keyed by program path (Windows' D3DSCache
+    // folder for the exe, %LOCALAPPDATA%\AMD\VkCache), which outlive our pipeline cache, and finds them by the SPIR-V
+    // without the vertex input mode: a vertex shader compiled for dynamic vertex input is handed to a pipeline with
+    // fixed vertex input and the other way round, and the first frame after a change of TOTK_VK_DYN_VERTEX draws black
+    // or loses the device. Metroid Dread Recomp measured it on a Ryzen 9900X's Radeon iGPU
+    // (runtime/snxvk/src_new/nx/gpu/vk/pipeline.c spv_marked, vk_create_module): a copy of the folder at a new path
+    // drew right both ways, and one constant more in the SPIR-V body ended it where a changed header word did not. So
+    // with dynamic vertex input off on that driver every module gets one unused constant (spirv_mark), and neither
+    // mode's compiled shaders match the other's. The default mode stays unmarked, so the caches of players who never
+    // change it stay valid.
+    P.spv_mark = vk_caps.amd_prop && !P.dyn_vi && c->has_vertex_input_dynamic_state ? 0x544b0001u : 0;
+    if (P.spv_mark) rt_log("vk_pipeline: AMD's driver with dynamic vertex input off: shader modules marked for this mode");
     P.dyn[P.n_dyn++] = P.dyn_vi ? VK_DYNAMIC_STATE_VERTEX_INPUT_EXT : VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE;
     if (P.dyn_clamp) P.dyn[P.n_dyn++] = VK_DYNAMIC_STATE_DEPTH_CLAMP_ENABLE_EXT;
     if (P.dyn_poly) P.dyn[P.n_dyn++] = VK_DYNAMIC_STATE_POLYGON_MODE_EXT;
@@ -875,10 +888,42 @@ static void pin_subgroup32(VkPipelineShaderStageCreateInfo *st, VkPipelineShader
     st->pNext = rq;
 }
 
+// w with one unused OpConstant of value P.spv_mark (a new id, the bound grows by one) placed just before the first
+// OpFunction, where the global types, constants and variables end; its type is a 32-bit integer or float type the
+// module declares. NULL without a mark, without such a type or without a function. Every module of a game shader goes
+// through make_module, so all of them carry it: the full pipelines, the pipeline library stages, compute, and the
+// builds of the boot prewarm and --warm-shaders. Our own keys (pipeline-keys.bin, the shader cache) name the shader
+// input, not the module, so they hold for both modes; the driver's pipeline cache misses once per marked module.
+static uint32_t *spirv_mark(const uint32_t *w, uint64_t n, uint64_t *out_n) {
+    enum { OP_TYPE_INT = 21, OP_TYPE_FLOAT = 22, OP_CONSTANT = 43, OP_FUNCTION = 54 };
+    if (!P.spv_mark || n < 6) return NULL;
+    uint32_t type = 0;
+    uint64_t at = 0;   // the first OpFunction
+    for (uint64_t i = 5; i < n && !at;) {
+        uint32_t len = w[i] >> 16, op = w[i] & 0xffff;
+        if (!len || i + len > n) return NULL;
+        if (op == OP_FUNCTION) at = i;
+        else if (!type && len >= 3 && w[i + 2] == 32 && (op == OP_TYPE_INT || op == OP_TYPE_FLOAT)) type = w[i + 1];
+        i += len;
+    }
+    if (!type || !at) return NULL;
+    uint32_t *m = malloc((n + 4) * sizeof *m);
+    if (!m) return NULL;
+    memcpy(m, w, at * sizeof *m);
+    m[3] = w[3] + 1;
+    m[at] = 4u << 16 | OP_CONSTANT, m[at + 1] = type, m[at + 2] = w[3], m[at + 3] = P.spv_mark;
+    memcpy(m + at + 4, w + at, (n - at) * sizeof *m);
+    *out_n = n + 4;
+    return m;
+}
+
 static VkShaderModule make_module(const uint32_t *w, uint64_t words) {
     uint64_t fixed_n = 0;
     uint32_t *fixed = spirv_fixup(w, words, &fixed_n);
     if (fixed) w = fixed, words = fixed_n;
+    uint64_t marked_n = 0;
+    uint32_t *marked = spirv_mark(w, words, &marked_n);
+    if (marked) free(fixed), fixed = marked, w = marked, words = marked_n;
     VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = (size_t)words * 4, .pCode = w};
     VkShaderModule m = VK_NULL_HANDLE;
     VkResult r = vkCreateShaderModule(P.device, &ci, NULL, &m);
