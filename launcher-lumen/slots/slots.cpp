@@ -1,3 +1,4 @@
+#define _CRT_RAND_S
 #include "slots.hpp"
 
 #include <cstdint>
@@ -7,6 +8,10 @@
 #include <algorithm>
 #include <fstream>
 #include <sstream>
+#include <cstring>
+
+#include "save_pack.hpp"
+#include "zip.hpp"
 
 namespace fs = std::filesystem;
 
@@ -299,35 +304,127 @@ bool SlotStore::export_save(const std::string &id, const fs::path &dest_parent, 
     return true;
 }
 
+bool create_account_uid(const fs::path &profile, std::string *err) {
+    // Same file the runtime writes (ov_system.c load_uid): 16 random bytes, lo then hi, not all zero, written via a temp
+    // file and renamed so a crash never leaves a half-written uid.
+    std::error_code ec;
+    fs::create_directories(profile, ec);
+    unsigned char b[16];
+    std::random_device rd;
+    do {
+        for (int i = 0; i < 16; i += 4) {
+            unsigned v = 0;
+#ifdef _WIN32
+            if (rand_s(&v) != 0) v = rd();
+#else
+            v = rd();
+#endif
+            memcpy(b + i, &v, 4);
+        }
+    } while (!std::any_of(b, b + 16, [](unsigned char c) { return c != 0; }));
+    const fs::path tmp = profile / "account.uid.tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char *>(b), 16);
+        out.close();
+        if (!out) {
+            if (err) *err = "cannot create account.uid";
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    fs::rename(tmp, profile / "account.uid", ec);
+    if (ec) {
+        fs::remove(tmp, ec);
+        if (err) *err = "cannot create account.uid: " + ec.message();
+        return false;
+    }
+    return true;
+}
+
+bool SlotStore::export_zip(const std::string &id, const fs::path &dest_parent, const std::string &stamp) {
+    error_.clear();
+    if (!guard(id, "export")) return false;
+    const fs::path profile = find(id)->folder;
+    if (pending_commit(profile)) {
+        error_ = "a finished save commit is waiting: start the game once, close it, then export";
+        return false;
+    }
+    const std::string name = save_dir_name(profile);
+    const fs::path src = profile / "save" / name;
+    std::error_code ec;
+    if (name.empty() || !fs::is_directory(src, ec)) {
+        error_ = "this slot has no save yet: start the game once first";
+        return false;
+    }
+    if (!za_main_valid(src / "main")) {
+        error_ = "the slot's save has no valid main file; nothing exported";
+        return false;
+    }
+    std::vector<ZipItem> items;
+    std::string files;
+    for (const auto &e : fs::recursive_directory_iterator(src, ec)) {
+        if (!e.is_regular_file(ec)) continue;
+        std::string rel = fs::relative(e.path(), src, ec).generic_u8string();
+        ZipItem it;
+        it.name = "save/" + rel;
+        it.src = e.path();
+        items.push_back(it);
+        if (!files.empty()) files += ", ";
+        files += "\"" + rel + "\"";
+    }
+    if (items.empty()) {
+        error_ = "the save folder is empty";
+        return false;
+    }
+    ZipItem man;
+    man.name = "manifest.json";
+    man.data = std::string("{\n  \"format\": \"LumenSave\",\n  \"version\": 1,\n  \"title_id\": \"") + kZaTitleId +
+               "\",\n  \"game_version\": \"" + kZaGameVersion + "\",\n  \"created\": \"" + stamp + "\",\n  \"files\": [" + files + "]\n}\n";
+    items.insert(items.begin(), man);
+    fs::create_directories(dest_parent, ec);
+    std::string zerr;
+    if (!zip_write(dest_parent / (stamp + "-" + id + ".zip"), items, &zerr)) {
+        error_ = "export failed: " + zerr;
+        return false;
+    }
+    return true;
+}
+
 bool SlotStore::import_save(const std::string &id, const fs::path &src, const std::string &stamp) {
     error_.clear();
+    warning_.clear();
+    source_kind_.clear();
     if (!guard(id, "import")) return false;
     const fs::path profile = find(id)->folder;
     std::error_code ec;
-    if (!fs::is_directory(src, ec) || fs::is_empty(src, ec)) {
-        error_ = "the import folder is missing or empty";
-        return false;
-    }
     if (pending_commit(profile)) {
         error_ = "a finished save commit is waiting: start the game once, close it, then import";
         return false;
     }
-    // A slot that was never started has no account.uid yet: create one, the same way the game does (16 random bytes).
+    // 0. What is it? Find the folder with a valid Z-A "main" in a folder, a ZIP or a JKSV / Checkpoint / Ryujinx / yuzu
+    // backup. Nothing in the slot changes if this fails.
+    SaveSource source;
+    std::string why;
+    if (!resolve_save_source(src, root_ / "_import-tmp" / stamp, &source, &why)) {
+        error_ = why;
+        return false;
+    }
+    struct Cleanup {
+        fs::path p;
+        ~Cleanup() { std::error_code e; if (!p.empty()) fs::remove_all(p, e); }
+    } cleanup{source.temp};
+    warning_ = source.warning;
+    source_kind_ = source.kind;
+
+    // A slot that was never started has no account.uid yet: create one as the runtime does.
     std::string name = save_dir_name(profile);
     if (name.empty()) {
-        fs::create_directories(profile, ec);
-        unsigned char b[16];
-        std::random_device rd;
-        do {
-            for (auto &x : b) x = static_cast<unsigned char>(rd());
-        } while (!std::any_of(b, b + 16, [](unsigned char c) { return c != 0; }));
-        std::ofstream out(profile / "account.uid", std::ios::binary | std::ios::trunc);
-        out.write(reinterpret_cast<const char *>(b), 16);
-        if (!out) {
-            error_ = "cannot create account.uid";
+        std::string uerr;
+        if (!create_account_uid(profile, &uerr)) {
+            error_ = uerr;
             return false;
         }
-        out.close();
         name = save_dir_name(profile);
         if (name.empty()) {
             error_ = "cannot read the new account.uid";
@@ -351,7 +448,7 @@ bool SlotStore::import_save(const std::string &id, const fs::path &src, const st
     // 2. Stage the new save next to the target, then swap with two renames (like the game's own commit).
     const fs::path staging = save_root / (".import-" + stamp);
     fs::remove_all(staging, ec);
-    fs::copy(src, staging, fs::copy_options::recursive, ec);
+    fs::copy(source.root, staging, fs::copy_options::recursive, ec);
     if (ec) {
         error_ = "staging copy failed, the slot is unchanged: " + ec.message();
         fs::remove_all(staging, ec);

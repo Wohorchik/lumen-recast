@@ -54,10 +54,20 @@ public:
     // commit waits in <profile>/save-tx/ready-N (the game would apply it on the next start and overwrite the import).
     // Export copies <profile>/save/<UID>/ to dest_parent/<stamp>-<id>-export (copy, the slot is not changed).
     bool export_save(const std::string &id, const std::filesystem::path &dest_parent, const std::string &stamp);
-    // Import replaces <profile>/save/<UID>/ with the contents of src (a folder in the same layout as save/<UID>).
+    // Import replaces <profile>/save/<UID>/ with the save found in src: a folder, a ZIP, a single "main" file, or a JKSV /
+// Checkpoint / Ryujinx / yuzu backup (the folder with a valid Z-A "main" is searched for). Not a Z-A save: refused.
     // <UID> is the one in the target slot's account.uid, so the save matches this slot. A missing account.uid is
     // created first. The current save is copied to <root>/backup/<stamp>-import/<id>/ before anything changes.
     bool import_save(const std::string &id, const std::filesystem::path &src, const std::string &stamp);
+
+    // Export as a ZIP: dest_parent/<stamp>-<id>.zip with manifest.json (format LumenSave, version 1, title_id,
+    // game_version) and save/<files>. No account UID inside: it is the machine's, not the save's.
+    bool export_zip(const std::string &id, const std::filesystem::path &dest_parent, const std::string &stamp);
+
+    // After import_save: what the source was ("Ryujinx", "ZIP Lumen", ...) and a warning to show (version unknown or
+    // different, several saves found). Empty when there is nothing to say.
+    const std::string &import_warning() const { return warning_; }
+    const std::string &import_source_kind() const { return source_kind_; }
 
     // Folder to open in the file manager ("Открыть папку сохранения").
     std::string open_folder(const std::string &id) const { return profile_dir(id); }
@@ -74,8 +84,11 @@ private:
     std::filesystem::path root_;
     IsRunning is_running_;
     std::vector<Slot> slots_;
-    std::string error_;
+    std::string error_, warning_, source_kind_;
 };
+
+// Creates <profile>/account.uid the way the runtime does (16 random bytes, temp file + rename).
+bool create_account_uid(const std::filesystem::path &profile, std::string *err);
 
 // Save folder name under <profile>/save/: the account uid as %016llx%016llx of hi then lo (fs_host.c).
 // account.uid is 16 bytes: lo then hi, little-endian. Returns "" when the file is missing or malformed.

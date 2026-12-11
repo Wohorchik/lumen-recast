@@ -1092,6 +1092,29 @@ static bool pick_folder(std::string *out) {
     return ok;
 }
 
+static bool pick_zip(std::string *out) {
+    IFileOpenDialog *d = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
+    static const COMDLG_FILTERSPEC kZip[] = {{L"Сохранение (zip)", L"*.zip"}, {L"Все файлы", L"*.*"}};
+    d->SetFileTypes(2, kZip);
+    DWORD opt = 0;
+    d->GetOptions(&opt);
+    d->SetOptions(opt | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+    bool ok = false;
+    if (SUCCEEDED(d->Show(g_hwnd))) {
+        IShellItem *it = nullptr;
+        wchar_t *path = nullptr;
+        if (SUCCEEDED(d->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            *out = narrow(path);
+            CoTaskMemFree(path);
+            ok = true;
+        }
+        if (it) it->Release();
+    }
+    d->Release();
+    return ok;
+}
+
 static void row_label(const Item &it) {
     ImGui::TextUnformatted(it.label);
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y * 0.7f);   // hint under its label
@@ -1332,24 +1355,34 @@ static void slots_block(float s) {
         ShellExecuteW(nullptr, L"open", widen(pick->folder.u8string()).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     ImGui::SameLine();
-    if (button("Экспорт сохранения", false, 200 * s) && pick) {
+    if (button("Экспорт в ZIP", false, 180 * s) && pick) {
         std::string dest;
         if (!pick_folder(&dest)) slot_say("Папка для экспорта не выбрана.", true);
-        else if (!st.export_save(pick->id, std::filesystem::path(widen(dest)), stamp_now())) slot_say(st.last_error(), true);
-        else slot_say("Сохранение скопировано в " + dest + ".", false);
+        else if (!st.export_zip(pick->id, std::filesystem::path(widen(dest)), stamp_now())) slot_say(st.last_error(), true);
+        else slot_say("Сохранение записано в ZIP в папке " + dest + ".", false);
     }
     ImGui::SameLine();
-    if (button(import_armed ? "Нажмите ещё раз: заменить" : "Импорт сохранения", false, 260 * s) && pick) {
+    // Import: the first click arms it, the second picks the source. A source is a ZIP, a folder or a JKSV / Checkpoint /
+    // Ryujinx / yuzu backup; SlotStore finds the Z-A save in it and refuses anything else.
+    const bool zip_click = button(import_armed ? "Заменить: выбрать ZIP" : "Импорт из ZIP", false, 240 * s);
+    ImGui::SameLine();
+    const bool dir_click = button(import_armed ? "Заменить: выбрать папку" : "Импорт из папки", false, 260 * s);
+    if ((zip_click || dir_click) && pick) {
         if (!import_armed) {
             import_armed = true;
             import_armed_for = pick->id;
-            slot_say("Текущее сохранение слота будет заменено (копия сохранится в backup). Нажмите ещё раз, чтобы выбрать папку.", true);
+            slot_say("Текущее сохранение слота будет заменено (копия сохранится в backup). Нажмите ещё раз и выберите источник: ZIP или папку (подойдёт и бэкап JKSV, Checkpoint, Ryujinx, yuzu).", true);
         } else {
             import_armed = false;
             std::string src;
-            if (!pick_folder(&src)) slot_say("Папка для импорта не выбрана.", true);
+            bool picked = zip_click ? pick_zip(&src) : pick_folder(&src);
+            if (!picked) slot_say("Источник не выбран.", true);
             else if (!st.import_save(pick->id, std::filesystem::path(widen(src)), stamp_now())) slot_say(st.last_error(), true);
-            else slot_say("Сохранение загружено в слот «" + pick->name + "». Прежнее сохранение в backup.", false);
+            else {
+                std::string m = "Сохранение (" + st.import_source_kind() + ") загружено в слот «" + pick->name + "». Прежнее сохранение в backup.";
+                if (!st.import_warning().empty()) m += " Внимание: " + st.import_warning();
+                slot_say(m, !st.import_warning().empty());
+            }
         }
     }
     if (!g_slot_msg.empty()) {
