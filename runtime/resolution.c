@@ -171,9 +171,11 @@ static uint64_t cfg_tex_heap_kib(void) {
 uint64_t res_tex_heap_extra_bytes(void) { return ((cfg_tex_heap_kib() << 10) + 0x1fffff) & ~0x1fffffull; }
 
 // ---- start
+void za_res_init(void);
 void za_drs_init(void);   // (za_drs.c: TOTK_ZA_NODRS pins the game's dynamic resolution to the full target; off by default)
 
 void res_init(void) {
+    za_res_init();
     za_drs_init();
     decide();
     rt_log("resolution: the game's own (output 1920x1080, scene 1600x900)");

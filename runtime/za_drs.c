@@ -88,6 +88,7 @@ static int controller_hook(Cpu *c, uint64_t addr) {
 // The engine's system config read (0x7001b2fc30, x1 = the info struct): info + 0x28 points to the dynamic resolution's data,
 // a byte (on) and four floats (as LZA-Recomp's za_fixes.c logs them).
 #define ZA_CONFIG_READ 0x7001b2fc30ull
+void za_res_config(uint64_t info);
 static int config_hook(Cpu *c, uint64_t addr) {
     uint64_t info = c->x[1];
     rt_call_original(c, addr);
@@ -97,6 +98,7 @@ static int config_hook(Cpu *c, uint64_t addr) {
         rt_log("[za] dynamic resolution data: on %d, floats %g %g %g %g (raw %08x %08x)", *(uint8_t *)(uintptr_t)drs, f[0], f[1], f[2], f[3],
                *(uint32_t *)(uintptr_t)drs, *(uint32_t *)(uintptr_t)(drs + 4));
     }
+    za_res_config(info);
     return 1;
 }
 
