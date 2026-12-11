@@ -217,6 +217,8 @@ void vk_dlaa_init(void) {
 }
 
 int vk_dlaa_available(void) { return vk_dlaa_wanted() && N.available; }
+// available, and DLSS has not failed this run: a smaller scene can count on DLSS scaling it up
+int vk_dlaa_usable(void) { return vk_dlaa_wanted() && N.available && !D.failed; }
 
 // ---------------------------------------------------------------- where DLAA runs in TotK's frame
 // Measured (TOTK_DUMP, frame 2100 at Lookout Landing, 2560x1440 scene): the G-buffer passes draw into five targets with
@@ -309,6 +311,7 @@ static int dl_active(void) { return N.available && !D.failed && D.on; }
 static void dl_fail(const char *what, NgxResult r) {
     rt_log("dlaa: %s failed (%08x): DLAA off for this run", what, (unsigned)r);
     D.failed = 1;
+    D.zaup = D.zasub = 0;   // (Z-A's upscale draw then runs as the game wrote it)
 }
 
 static int image2d(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage, VkImage *img, VmaAllocation *mem,
@@ -1310,8 +1313,6 @@ static int za_sub_wanted(void) {
 
 void vk_dlaa_pass(VkExec *ex) {
     const VkExecTarget *c = &ex->color[0], *z = &ex->depth;
-    int za_pend = ZA.pending;   // (zaaa_pass uses it up)
-    VkExecTarget za_src = ZA.src;
     zaaa_pass(ex);
     // TOTK_DLAA_SEQFRAME=<frame> (diagnostic, default off): every pass of that frame, in order, with its serial, colour 0
     // format and size, colour count and whether it has a depth target. Before any early return below, so the frame's
@@ -1404,7 +1405,7 @@ void vk_dlaa_pass(VkExec *ex) {
             int seen = 0;
             for (int i = 0; i < D.nsubseen; i++) seen |= D.subseen[i] == c->image;
             if (seen) {
-                const VkExecTarget *col = za_pend && za_src.image ? &za_src : &ZA.prev;
+                const VkExecTarget *col = c;   // this pass's target still holds the tonemap's picture (before the AA pass drew into the other one)
                 D.done = D.zaup = 1, D.zasub = 0;
                 if (col->image && col->width == c->width) evaluate_c(ex, c, col, 1);
                 else D.zaup = 0;
@@ -1450,6 +1451,7 @@ static void preset_check(void) {
 
 void vk_dlaa_frame(void) {
     vk_dlaa_swap_img = NULL, vk_dlaa_swap_view = VK_NULL_HANDLE;
+    D.zaup = D.zasub = D.nsubseen = 0;
     dlss_mode();
     preset_check();
     int on = N.available && cfg_bool("TOTK_DLAA");

@@ -16,6 +16,7 @@
 #include "cfg.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "vk_dlaa.h"
 
 #define BASE_W 1920
 #define BASE_H 1080
@@ -190,7 +191,7 @@ double za_scene_share(void);   // (za_drs.c: TOTK_ZA_SCENE_SCALE)
 // The share of the full-size targets the game's scene is drawn at, live: a DLSS mode other than dlaa (while DLAA runs and
 // the DLSS library is there) stands for its own share, else TOTK_ZA_SCENE_SCALE; 0: the game's own sizes.
 double res_scene_share(void) {
-    double k = dlss_share(cfg_value("TOTK_DLSS"));
+    double k = vk_dlaa_usable() ? dlss_share(cfg_value("TOTK_DLSS")) : 0;
     return k > 0 ? k : za_scene_share();
 }
 
