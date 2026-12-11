@@ -243,6 +243,8 @@ static struct {
     VkExecTarget color, depth;   // the armed pair, valid in the frame it was armed
     int armed, done, gbuf;       // this frame: armed on the light target, DLAA ran, the G-buffer was drawn
     int ended, up;               // this frame: the scene is drawn (jitter over), DLSS wrote the scaled output
+    int zasub, zaup, nsubseen;   // Z-A's subrect path: waiting for the game's upscale pass / DLSS ran there (its draw is skipped) / rgba8 pass targets seen
+    VkImage subseen[4];
     struct Size {                // a DLSS feature and its work images per scene size (dynamic resolution flips it)
         uint32_t w, h, ow, oh;   // render size, output size
         VkImage out, mv;
@@ -254,6 +256,7 @@ static struct {
         int chars_cur, chars_ok; // chars[chars_cur] is written next; chars_ok: the other holds last frame's
         NgxHandle *feat;
         uint64_t used;           // evals count when it last ran
+        int ldr, pq;             // Z-A's subrect path: the feature takes the tonemapped picture; the quality value it was made for
     } sizes[5], *last;           // last: the one the previous DLAA frame ran with
     VkImage last_color;          // the target DLAA ran on last frame: another one means a new history
     NgxParam *params;
@@ -344,10 +347,12 @@ static void free_size(struct Size *e) {
 // the target) and motion vectors (RG16F at the scene size, render pixels), both kept in GENERAL like every image of the
 // back end. TotK's dynamic resolution switches between a few sizes; each keeps its feature, the least recently used
 // goes for a new one.
+static int g_ldr, g_pq;   // what size_for keys on besides the sizes (set by evaluate_c)
 static struct Size *size_for(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
     struct Size *e = NULL, *lru = &D.sizes[0];
     for (int i = 0; i < 5; i++) {
-        if (D.sizes[i].w == w && D.sizes[i].h == h && D.sizes[i].ow == ow && D.sizes[i].oh == oh) return &D.sizes[i];
+        if (D.sizes[i].w == w && D.sizes[i].h == h && D.sizes[i].ow == ow && D.sizes[i].oh == oh && D.sizes[i].out &&
+            D.sizes[i].ldr == g_ldr && (!g_ldr || D.sizes[i].pq == g_pq)) return &D.sizes[i];
         if (!D.sizes[i].out && !e) e = &D.sizes[i];
         if (D.sizes[i].used < lru->used) lru = &D.sizes[i];
     }
@@ -378,7 +383,7 @@ static struct Size *size_for(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_
     VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 5,
                            .pImageMemoryBarriers = ib};
     vkCmdPipelineBarrier2(cb, &di);
-    e->w = w, e->h = h, e->ow = ow, e->oh = oh;
+    e->w = w, e->h = h, e->ow = ow, e->oh = oh, e->ldr = g_ldr, e->pq = g_pq;
     return e;
 }
 
@@ -569,9 +574,10 @@ static int rect_mode(void) {   // TOTK_DLAA_RECT: 0 off, 1 the rectangle is the 
     return mode;
 }
 
+static int g_sub;   // Z-A's subrect path is evaluating: the drawn rectangle is the render size
 static void rect_size(uint32_t w, uint32_t h, uint32_t *rw, uint32_t *rh) {
     *rw = w, *rh = h;
-    if (rect_mode() == 1 && D.rect_w >= 64 && D.rect_h >= 64 && D.rect_w <= w && D.rect_h <= h) *rw = D.rect_w, *rh = D.rect_h;
+    if ((rect_mode() == 1 || g_sub) && D.rect_w >= 64 && D.rect_h >= 64 && D.rect_w <= w && D.rect_h <= h) *rw = D.rect_w, *rh = D.rect_h;
 }
 
 // TOTK_DLAA_RECT=2: the game drew only part of the target this frame (its dynamic resolution): DLAA skips the frame and
@@ -1083,7 +1089,8 @@ static void next_jitter(uint32_t w, uint32_t ow) {
         double v = s && *s ? atof(s) : 0.0;   // release default 0: 0.25 shimmered in a dark room at a very low frame rate (TOTK_DLAA_JITTER_SCALE=0.25 restores it)
         jscale = (float)(v < 0 ? 0 : v > 1 ? 1 : v);
     }
-    D.jx = (halton(i, 2) - 0.5f) * jscale, D.jy = (halton(i, 3) - 0.5f) * jscale;
+    float js = g_sub ? 1.0f : jscale;   // a scene smaller than the output needs the full sub-pixel jitter
+    D.jx = (halton(i, 2) - 0.5f) * js, D.jy = (halton(i, 3) - 0.5f) * js;
     D.jit_ok = !D.hold && !nj;
 }
 
@@ -1116,12 +1123,15 @@ static int perf_quality(uint32_t w, uint32_t ow) {
 }
 
 // dst: the target DLSS's picture goes to, NULL for the light target itself (DLAA in place).
-static void evaluate(VkExec *ex, const VkExecTarget *dst) {
-    const VkExecTarget *t = &D.color, *z = &D.depth;
+static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *col, int sub) {
+    const VkExecTarget *t = col ? col : &D.color, *z = &D.depth;
     if (!dst) dst = t;
     uint32_t w = t->width, h = t->height, ow = dst->width, oh = dst->height;
     uint32_t rw, rh;   // the scene's drawn rectangle: DLSS's render subrect (the whole target unless TOTK_DLAA_RECT)
+    g_sub = sub;
     rect_size(w, h, &rw, &rh);
+    if (sub) w = rw, h = rh;   // Z-A's subrect path: DLSS is made for, and told of, the drawn rectangle (top-left of the targets)
+    g_ldr = sub, g_pq = sub ? perf_quality(rw, ow) : 0;
     VkCommandBuffer cb = ex->cb;
     vk_exec_barrier(ex);   // what drew the scene is done (no pass is open here)
     if (D.preset_dirty) {   // another model: features are created with it, so every size gets a new one
@@ -1149,7 +1159,7 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
     }
     VkImageView cv = vk_exec_target_view(t->img, t->format, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_COLOR_BIT, t->level,
                                          t->base_layer, 1, 0);
-    struct Snap *mk = D.mv_samp ? mask_pass(cb, cv, w, h) : NULL;
+    struct Snap *mk = D.mv_samp && !sub ? mask_pass(cb, cv, w, h) : NULL;
     int timed = T.on > 0 && T.used[T.slot];   // mv_pass began this frame's slot
     if (timed) times_mark(cb, T_DL0);
     uint64_t c0 = timed ? kern_now_ns() : 0;
@@ -1163,8 +1173,9 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
         p_setu(p, "OutWidth", ow);
         p_setu(p, "OutHeight", oh);
         p_seti(p, "PerfQualityValue", perf_quality(w, ow));
-        // IsHDR | MVLowRes | AutoExposure: linear scene light, motion vectors at the render size, no exposure texture
-        p_seti(p, "DLSS.Feature.Create.Flags", (1 << 0) | (1 << 1) | (1 << 6));
+        // IsHDR | MVLowRes | AutoExposure: linear scene light, motion vectors at the render size, no exposure texture;
+        // Z-A's subrect path feeds the tonemapped picture (MVLowRes only)
+        p_seti(p, "DLSS.Feature.Create.Flags", sub ? (1 << 1) : (1 << 0) | (1 << 1) | (1 << 6));
         p_seti(p, "DLSS.Enable.Output.Subrects", 0);
         // The model per mode (NVSDK_NGX_DLSS_Hint_Render_Preset: 1 A ... 11 K, 12 L, 13 M), as NVIDIA recommends for
         // DLSS 4.5 (310.x): K (transformer) for DLAA, Quality and Balanced, M for Performance, L for Ultra Performance.
@@ -1184,7 +1195,7 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
         rt_log("dlaa: DLSS feature created at %ux%u -> %ux%u, quality value %d, preset %c (scene format %d, depth format "
                "%d)", w, h, ow, oh, q, 'A' + pr - 1, (int)t->format, (int)z->format);
     }
-    if (D.last_color != t->image) D.reset = 1, D.why[2]++, D.last_color = t->image;
+    if (!sub && D.last_color != t->image) D.reset = 1, D.why[2]++, D.last_color = t->image;
     NgxResourceVK rc = res_image(cv, t->image, t->format, w, h, VK_IMAGE_ASPECT_COLOR_BIT, 0);
     NgxResourceVK ro = res_image(e->out_view, e->out, VK_FORMAT_R16G16B16A16_SFLOAT, ow, oh, VK_IMAGE_ASPECT_COLOR_BIT, 1);
     NgxResourceVK rz = res_image(zv, z->image, z->format, w, h, VK_IMAGE_ASPECT_DEPTH_BIT, 0);
@@ -1241,11 +1252,12 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
     vkCmdBlitImage(cb, mvdebug ? e->mv : maskdebug && mk ? mk->mask : e->out, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &b,
                    VK_FILTER_NEAREST);
     full_barrier(cb);
-    if (dst != t) vk_dlaa_swap_img = t->img, vk_dlaa_swap_view = e->out_view;   // the scaling draw reads DLSS's picture
+    if (dst != t && !sub) vk_dlaa_swap_img = t->img, vk_dlaa_swap_view = e->out_view;   // the scaling draw reads DLSS's picture
     ex->recorded += 4;
     vk_exec_draw_new_cb();   // NGX bound pipelines and descriptor sets of its own: the next draw binds everything again
     D.jdepth = z->image;
     next_jitter(w, ow);
+    g_sub = 0;
     if (++D.evals == 1 || D.evals == 300 || D.evals % 3600 == 0)   // 300: one early line with the frames counted
         rt_log("dlaa: %llu frames anti-aliased (scene %ux%u, output %ux%u; %llu frames without the DLAA point, %llu with camera "
                "motion, %llu with the characters' mask, %llu without a camera, %llu jitter holds; resets: %llu size, %llu "
@@ -1255,6 +1267,8 @@ static void evaluate(VkExec *ex, const VkExecTarget *dst) {
                (unsigned long long)D.holds, (unsigned long long)D.why[0], (unsigned long long)D.why[1],
                (unsigned long long)D.why[2], (unsigned long long)R.made, (unsigned long long)R.missed);
 }
+
+static void evaluate(VkExec *ex, const VkExecTarget *dst) { evaluate_c(ex, dst, NULL, 0); }
 
 static int scene_color(VkFormat f) {
     return f == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || f == VK_FORMAT_R16G16B16A16_SFLOAT;
@@ -1287,8 +1301,17 @@ static void zaaa_pass(VkExec *ex) {
     ZA.prev = ZA.cur, ZA.cur = *c, ZA.have_cur = 1;
 }
 
+// Z-A with the scene drawn smaller than its targets (a DLSS mode, TOTK_ZA_SCENE_SCALE): the game's own upscale pass is where
+// DLSS runs (vk_dlaa_pass), and that pass's draw is skipped (vk_dlaa_skip_draw).
+#define ZA_UPSCALE_FS 0xb297d676851e9465ull
+static int za_sub_wanted(void) {
+    return res_scene_share() > 0 && D.rect_w >= 64 && D.rect_h >= 64 && (D.rect_w < D.color.width || D.rect_h < D.color.height);
+}
+
 void vk_dlaa_pass(VkExec *ex) {
     const VkExecTarget *c = &ex->color[0], *z = &ex->depth;
+    int za_pend = ZA.pending;   // (zaaa_pass uses it up)
+    VkExecTarget za_src = ZA.src;
     zaaa_pass(ex);
     // TOTK_DLAA_SEQFRAME=<frame> (diagnostic, default off): every pass of that frame, in order, with its serial, colour 0
     // format and size, colour count and whether it has a depth target. Before any early return below, so the frame's
@@ -1357,6 +1380,10 @@ void vk_dlaa_pass(VkExec *ex) {
         D.ended = 1;
         unsigned o[2], s[2];
         res_sizes(o, s);
+        if (D.color.width >= o[0] && za_sub_wanted()) {   // Z-A, the scene smaller than the targets: wait for the game's upscale pass
+            D.zasub = 1, D.nsubseen = 0;
+            return;
+        }
         if (D.color.width >= o[0]) {   // DLAA in place; else wait for the scaling pass
             D.done = 1;
             if (rect_partial(&D.color)) {   // (the next frame starts afresh)
@@ -1371,6 +1398,20 @@ void vk_dlaa_pass(VkExec *ex) {
     // the game's scaling pass: one colour target of the output size, no depth
     unsigned o[2], s[2];
     res_sizes(o, s);
+    if (D.zasub) {   // Z-A: tonemap, AA and the upscale are full-size RGBA8 passes; the upscale is the first to draw into a target an earlier one did
+        if (pass_colors(ex) == 1 && c->image && !z->image && c->format == VK_FORMAT_R8G8B8A8_UNORM && c->width == o[0] &&
+            c->height == o[1] && c->samples <= 1 && !c->is3d) {
+            int seen = 0;
+            for (int i = 0; i < D.nsubseen; i++) seen |= D.subseen[i] == c->image;
+            if (seen) {
+                const VkExecTarget *col = za_pend && za_src.image ? &za_src : &ZA.prev;
+                D.done = D.zaup = 1, D.zasub = 0;
+                if (col->image && col->width == c->width) evaluate_c(ex, c, col, 1);
+                else D.zaup = 0;
+            } else if (D.nsubseen < 4) D.subseen[D.nsubseen++] = c->image;
+        }
+        return;
+    }
     if (pass_colors(ex) == 1 && c->image && !z->image && scene_color(c->format) && c->width > D.color.width &&
         c->width == o[0] && c->height == o[1] && c->samples <= 1 && !c->is3d) {
         D.done = D.up = 1;
@@ -1426,6 +1467,7 @@ void vk_dlaa_frame(void) {
     else if (D.hold) D.hold--;
     if (!D.done) D.jit_ok = 0;
     D.armed = D.done = D.jit_used = D.gbuf = D.ended = D.up = D.ids_ok = 0;
+    D.zasub = D.zaup = D.nsubseen = 0;
     D.cam_addr = 0, D.cam_vp_ok = 0;
 }
 
@@ -1477,6 +1519,11 @@ int vk_dlaa_skip_draw(VkExec *ex, const GfxShader *fs) {
             rt_log("dlaa: fxaa = 0 found no draw of the game's FXAA in %llu frames (its fragment shader is not in "
                    "FXAA_FS): the FXAA stays on", (unsigned long long)fx_off_frames);
         }
+    }
+    if (D.zaup && fs && spirv_hash(fs) == ZA_UPSCALE_FS) {   // Z-A: DLSS wrote the upscaled picture into this pass's target
+        static int said;
+        if (!said++) rt_log("dlaa: Z-A's upscale draw (fragment shader %016llx) skipped: DLSS wrote the picture", (unsigned long long)ZA_UPSCALE_FS);
+        return 1;
     }
     if (fxaa && !D.up) return 0;   // nothing to skip: no shader lookup per draw at the defaults
     if (!fxaa && fs && ZA.have_cur && ZA.prev.image && spirv_hash(fs) == 0x93235814e34cbb2cull) {   // Z-A's AA pass

@@ -185,6 +185,15 @@ float res_dlss_lod_bias(void) {
     return R.dlss_k ? (float)log2(R.dlss_k) : 0.0f;
 }
 
+double za_scene_share(void);   // (za_drs.c: TOTK_ZA_SCENE_SCALE)
+
+// The share of the full-size targets the game's scene is drawn at, live: a DLSS mode other than dlaa (while DLAA runs and
+// the DLSS library is there) stands for its own share, else TOTK_ZA_SCENE_SCALE; 0: the game's own sizes.
+double res_scene_share(void) {
+    double k = dlss_share(cfg_value("TOTK_DLSS"));
+    return k > 0 ? k : za_scene_share();
+}
+
 // 16:9 within 1% (1366x768 counts): the shape the game's own layouts and camera are made for.
 int res_is_16x9(unsigned w, unsigned h) {
     double rel = ((double)w / h) / ((double)BASE_W / BASE_H);
