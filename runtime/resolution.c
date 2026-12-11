@@ -92,6 +92,7 @@ static double dlss_share(const char *m) {
     return 0;
 }
 
+int za_res_screen(unsigned *w, unsigned *h);
 static void decide(void) {
     if (R.decided) return;
     R.decided = 1;
@@ -105,6 +106,10 @@ static void decide(void) {
         R.oh = h & ~1u;
     } else {
         rt_log("resolution: TOTK_OUTPUT_RES=%s is not <width>x<height> in 1280x720..7680x4320; 1920x1080", o);
+    }
+    {   // TOTK_ZA_RES: the game itself sizes its screen and targets so
+        unsigned zw, zh;
+        if (za_res_screen(&zw, &zh)) R.ow = zw, R.oh = zh;
     }
     const char *s = cfg_value("TOTK_RENDER_SCALE");
     double k = 5.0 / 6.0;
@@ -214,8 +219,9 @@ void res_wanted(unsigned out[2]) {
     out[0] = R.ow, out[1] = R.oh;
 }
 
-// The output and scene sizes in effect: the game's own.
+// The output and scene sizes in effect: the game's own, or the screen TOTK_ZA_RES asks the game for.
 void res_sizes(unsigned out[2], unsigned scene[2]) {
-    out[0] = BASE_W, out[1] = BASE_H;
+    decide();
+    out[0] = R.ow, out[1] = R.oh;
     scene[0] = SCENE_W, scene[1] = SCENE_H;
 }

@@ -64,6 +64,18 @@ static int res_scale_hook(Cpu *c, uint64_t addr) {
     return 1;
 }
 
+// The screen size asked for by TOTK_ZA_RES (the output size resolution.c then works with); 0 when unset.
+int za_res_screen(unsigned *w, unsigned *h) {   // (read from the setting itself: resolution.c asks before res_init)
+    const char *r = cfg_get("TOTK_ZA_RES");
+    unsigned rw = 0, rh = 0;
+    char tail;
+    if (!r || !*r || sscanf(r, "%ux%u%c", &rw, &rh, &tail) != 2 || rw < 1280 || rh < 720 || rw > 7680 || rh > 4320) return 0;
+    rw &= ~7u, rh &= ~7u;
+    if (rw == 1920 && rh == 1080) return 0;
+    *w = rw, *h = rh;
+    return 1;
+}
+
 // Called from res_init (resolution.c) before the guest runs. Nothing changes unless TOTK_ZA_RES=<w>x<h> or
 // TOTK_RENDER_SCALE=<pct> is valid.
 void za_res_init(void) {
