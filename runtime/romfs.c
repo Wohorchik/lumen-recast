@@ -40,6 +40,7 @@
 #include "romfs_path.h"
 #include "platform/platform.h"
 #include "restbl.h"
+#include "trpfd_merge.h"
 #include "sha256.h"
 
 #include <zstd.h>
@@ -394,6 +395,20 @@ static void restbl_collect(void) {
         if (restbl_rel[0] && !strcmp(overlays[k].name, restbl_rel)) shipped_add(overlays[k].path, overlays[k].mod, 0);
 }
 
+// ---- arc/data.trpfd: the paths of every enabled mod's files (trpfd_overlay turns them into one merged table)
+#define TRPFD_REL "arc/data.trpfd"
+static uint64_t *trpfd_hashes;
+static size_t ntrpfd_hashes, trpfd_cap;
+
+static void trpfd_note(const char *rel) {
+    if (ntrpfd_hashes == trpfd_cap) {
+        trpfd_cap = trpfd_cap ? trpfd_cap * 2 : 256;
+        trpfd_hashes = realloc(trpfd_hashes, trpfd_cap * sizeof *trpfd_hashes);
+        need(trpfd_hashes != NULL, "mod file hashes");
+    }
+    trpfd_hashes[ntrpfd_hashes++] = trpfd_hash(rel);
+}
+
 typedef struct { int k, prio; const char *dir, *rel; } ModWalk;
 
 static void mod_walk(int k, int prio, const char *dir, const char *rel);
@@ -419,6 +434,13 @@ static int mod_walk_cb(const char *leaf, int kind, uint64_t size, void *ctx) {
         return 1;
     }
     uint64_t i = index_any_case(path);
+    if (!strcasecmp(path, TRPFD_REL)) {
+        // two mods with a table of their own cannot both win the whole file: trpfd_overlay builds one for all
+        if (!m->trpfd_ignored) rt_log("mods: %s: its own %s is ignored; one table is built from the game's and every "
+                                      "mod's file paths", m->name, TRPFD_REL);
+        m->trpfd_ignored = 1;
+        return 1;
+    }
     if (i == UINT64_MAX && other_version(path)) {
         if (is_restbl(path)) shipped_add(file, w->k + 1, 1);   // its entries for this mod's files still apply
         m->other_version++;
@@ -434,6 +456,7 @@ static int mod_walk_cb(const char *leaf, int kind, uint64_t size, void *ctx) {
     char *copy = strdup(file), *rp = strdup(i == UINT64_MAX ? path : entry_name(entry(i)));
     need(copy && rp, "overlay path copy");
     overlay_push((Overlay){i == UINT64_MAX ? ADDED : i, id.size, copy, rp, id, w->prio, w->k + 1});
+    trpfd_note(rp);
     return 1;
 }
 
@@ -560,6 +583,8 @@ static void *read_served(const char *rel, Overlay **base, size_t *n, const char 
 
 // Serves out[0..out_n) (malloc'd, freed here) in place of RomFS file `rel` and of an overlay that replaces it (base):
 // written to <profile>/<sub>/<file name of rel>. `what` names the change in the log. 0 when it cannot be written.
+static int serve_file(const char *rel, Overlay *base, const char *file, size_t out_n, const char *what, int ok,
+                      const char *keeps);
 static int serve_generated(const char *rel, Overlay *base, void *out, size_t out_n, const char *sub, const char *what,
                            const char *keeps) {
     char dir[2100], file[2200];
@@ -569,6 +594,12 @@ static int serve_generated(const char *rel, Overlay *base, void *out, size_t out
     plat_file_mkdir_p(dir);
     int ok = plat_file_write(file, out, out_n);
     free(out);
+    return serve_file(rel, base, file, out_n, what, ok, keeps);
+}
+
+// Registers file (out_n bytes, already written when ok) as the overlay of RomFS file `rel` (see serve_generated).
+static int serve_file(const char *rel, Overlay *base, const char *file, size_t out_n, const char *what, int ok,
+                      const char *keeps) {
     PlatFile *r = ok ? open_read(file) : NULL;
     if (!r) {
         rt_log("RomFS: cannot write %s; %s", file, keeps);
@@ -595,6 +626,121 @@ static int serve_generated(const char *rel, Overlay *base, void *out, size_t out
     }
     rt_log("RomFS overlay: %s (%zu bytes, %s) replaces %s", file, out_n, what, base ? "the mod's file" : "the original");
     return 1;
+}
+
+// ---- arc/data.trpfd (trpfd_merge.c)
+
+static int hash_order(const void *a, const void *b) {
+    uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+    return (x > y) - (x < y);
+}
+
+// The game lists each file of arc/data.trpfs by path hash, packed or loose. A mod's file the game lists as packed is
+// ignored until its hash moves to the loose list. A mod's own arc/data.trpfd cannot do that for several mods (the
+// contest keeps one whole file), so mod_walk_cb skips them all and this builds ONE table from the game's own
+// (or romfs-patches') and the paths of every enabled mod's files, served in place of arc/data.trpfd. It is rebuilt only
+// when that set of paths changes: <profile>/mods/data.trpfd.key holds the SHA-256 of the inputs and of the result.
+static void trpfd_overlay(void) {
+    if (!ntrpfd_hashes) return;
+    static const char keeps[] = "the mods' files the game lists as packed stay unseen";
+    double t0 = now_s();
+    uint64_t gi = lower(TRPFD_REL);
+    if (gi >= file_count || strcmp(entry_name(entry(gi)), TRPFD_REL)) {
+        rt_log("RomFS: %s missing; %s", TRPFD_REL, keeps);
+        return;
+    }
+    qsort(trpfd_hashes, ntrpfd_hashes, sizeof *trpfd_hashes, hash_order);
+    size_t nh = 0;
+    for (size_t k = 0; k < ntrpfd_hashes; k++)
+        if (!nh || trpfd_hashes[nh - 1] != trpfd_hashes[k]) trpfd_hashes[nh++] = trpfd_hashes[k];
+    Overlay *served = NULL;
+    for (size_t k = 0; k < noverlay; k++)
+        if (overlays[k].index == gi) served = &overlays[k];
+    Sha256 sh;
+    uint8_t d[32];
+    char keyhex[65], dir[2100], file[2200], keyfile[2300];
+    sha256_init(&sh);
+    sha256_update(&sh, "lumen-trpfd-merge-1", 20);
+    sha256_update(&sh, ROMFS_INDEX_SHA256, strlen(ROMFS_INDEX_SHA256));
+    if (served) {   // another table than the game's is the base: its place, size and time are part of the inputs
+        sha256_update(&sh, served->path, strlen(served->path));
+        sha256_update(&sh, &served->id.size, sizeof served->id.size);
+        sha256_update(&sh, &served->id.write_time, sizeof served->id.write_time);
+    }
+    sha256_update(&sh, trpfd_hashes, nh * sizeof *trpfd_hashes);
+    sha256_final(&sh, d);
+    hex32(d, keyhex);
+    need(snprintf(dir, sizeof dir, "%s/mods", rt_config()->profile) < (int)sizeof dir, "generated overlay path");
+    need(snprintf(file, sizeof file, "%s/data.trpfd", dir) < (int)sizeof file, "generated overlay path");
+    need(snprintf(keyfile, sizeof keyfile, "%s/data.trpfd.key", dir) < (int)sizeof keyfile, "generated overlay path");
+    char want_prefix[80];
+    snprintf(want_prefix, sizeof want_prefix, "%s ", keyhex);
+    uint64_t kn = 0;
+    char *key = (char *)plat_file_read(keyfile, &kn);   // "<inputs sha> <size> <result sha>\n"
+    if (key && kn > 130 && kn < 200) {
+        char text[256];
+        memcpy(text, key, kn);
+        text[kn] = 0;
+        unsigned long long size = 0;
+        char sha_want[65] = {0};
+        if (!strncmp(text, want_prefix, 65) && sscanf(text + 65, "%llu %64s", &size, sha_want) == 2) {
+            uint64_t rn = 0;
+            uint8_t *old = plat_file_read(file, &rn);
+            char sha_have[65] = "";
+            if (old && rn == size) {
+                rt_sha256(old, (size_t)rn, d);
+                hex32(d, sha_have);
+            }
+            free(old);
+            if (!strcmp(sha_have, sha_want) &&
+                serve_file(TRPFD_REL, served, file, (size_t)size, "cached merged file lists", 1, keeps)) {
+                free(key);
+                rt_log("RomFS: %s: %zu mod file paths, merged table from the cache (%.0f ms)", TRPFD_REL, nh,
+                       (now_s() - t0) * 1000);
+                return;
+            }
+        }
+    }
+    free(key);
+    // the base: the table romfs-patches serves, else the game's
+    uint8_t *in = NULL;
+    uint64_t in_n = 0;
+    if (served) {
+        in = plat_file_read(served->path, &in_n);
+    } else {
+        Entry e = entry(gi);
+        in = e.size < (64u << 20) ? malloc(e.size ? (size_t)e.size : 1) : NULL;
+        if (in && read_at(image, in, (uint32_t)e.size, e.offset) != (int64_t)e.size) {
+            free(in);
+            in = NULL;
+        }
+        in_n = e.size;
+    }
+    if (!in) {
+        rt_log("RomFS: cannot read %s; %s", TRPFD_REL, keeps);
+        return;
+    }
+    uint8_t *out = NULL;
+    size_t out_n = 0, moved = 0, absent = 0;
+    const char *err = trpfd_merge(in, (size_t)in_n, trpfd_hashes, nh, &out, &out_n, &moved, &absent);
+    free(in);
+    if (err) {
+        rt_log("RomFS: cannot merge %s (%s); %s", TRPFD_REL, err, keeps);
+        return;
+    }
+    if (!out) {
+        rt_log("RomFS: %s: none of the %zu mod file paths is listed as packed; the game's table stays", TRPFD_REL, nh);
+        return;
+    }
+    rt_sha256(out, out_n, d);
+    char outhex[65], line[200];
+    hex32(d, outhex);
+    snprintf(line, sizeof line, "%s %zu %s\n", keyhex, out_n, outhex);
+    if (serve_generated(TRPFD_REL, served, out, out_n, "mods", "merged file lists", keeps)) {
+        plat_file_write(keyfile, line, strlen(line));
+        rt_log("RomFS: %s: %zu mod file paths, %zu moved from the packed to the loose list, %zu absent from the game's "
+               "lists (%.0f ms)", TRPFD_REL, nh, moved, absent, (now_s() - t0) * 1000);
+    }
 }
 
 // ---- the resource size table (restbl.c)
@@ -968,6 +1114,7 @@ static void overlay_init(void) {
     overlay_contest();
     mods_overlay_log();
     restbl_overlay();
+    trpfd_overlay();
     added_init();
     if (noverlay) qsort(overlays, noverlay, sizeof *overlays, overlay_order);
     for (size_t k = 1; k < noverlay; k++)   // overlay_contest left one per file; the generated ones replace in place
