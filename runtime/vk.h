@@ -607,6 +607,6 @@ PFN_vkUpdateDescriptorSetWithTemplate vk_pipeline_update_tpl_fn(void);
 typedef struct { uint64_t graphics, compute, failures, hits, layouts, push_layouts, async_built, pending_skips; } VkPipeStats;
 void vk_pipeline_stats(VkPipeStats *s);
 void vk_pipeline_save(void);               // writes the VkPipelineCache to pipeline-cache.bin next to lumen.exe
-void vk_pipeline_autosave(void);           // vk_pipeline_save at most every 20 s, when pipelines were built since
+void vk_pipeline_autosave(void);           // vk_pipeline_save in the background, about every 30 min (autosave_once)
 
 #include "vk_rec.h"   // last: its macros route the vkCmd* calls of every file that includes vk.h
