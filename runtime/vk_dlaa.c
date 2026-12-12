@@ -1449,8 +1449,33 @@ static void preset_check(void) {
     D.preset = p, D.preset_dirty = 1, D.reset = 1;
 }
 
+// TOTK_DLSS_FLIP=<frame>:<mode>[,<frame>:<mode>...] (test, default off): TOTK_DLSS changes to <mode> at that frame the way the
+// menu changes it (cfg_set), so a mode switch in a running game can be tried without a menu.
+static void dlss_flip_test(void) {
+    static unsigned long long n;
+    static const char *script;
+    static int parsed;
+    if (!parsed) parsed = 1, script = cfg_get("TOTK_DLSS_FLIP");
+    n++;
+    for (const char *q = script; q && *q;) {
+        char *end;
+        unsigned long long f = strtoull(q, &end, 10);
+        if (end == q || *end != ':') return;
+        const char *m = end + 1;
+        size_t len = strcspn(m, ",");
+        if (f == n) {
+            char mode[32];
+            snprintf(mode, sizeof mode, "%.*s", (int)len, m);
+            rt_log("dlaa: test flip: TOTK_DLSS=%s at frame %llu", mode, f);
+            cfg_set("TOTK_DLSS", mode);
+        }
+        q = m + len + (m[len] == ',');
+    }
+}
+
 void vk_dlaa_frame(void) {
     vk_dlaa_swap_img = NULL, vk_dlaa_swap_view = VK_NULL_HANDLE;
+    dlss_flip_test();
     D.zaup = D.zasub = D.nsubseen = 0;
     dlss_mode();
     preset_check();
