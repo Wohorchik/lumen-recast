@@ -85,6 +85,7 @@ static void put_hdr(uint8_t *p, uint32_t op, uint32_t size) {
 // recording, and a failed allocation waits for memory instead of ending the game (realloc_wait).
 #define POOL_SLOTS 16
 #define POOL_MAX_BYTES ((size_t)4 << 20)   // a larger buffer (a recording that inlined a big one) goes back to the heap
+#define RELEASE_AT_END ((size_t)64 << 10)  // EndRecording returns the buffer when the recording used no more than this
 static PlatMutex pool_lock = PLAT_MUTEX_INIT;
 static struct { uint8_t *p; size_t size; } pool[POOL_SLOTS];
 static uint32_t npool;
@@ -856,8 +857,16 @@ NVN_API(nvnCommandBufferEndRecording) {
     put_hdr(cmd_alloc(o, 8), OP_END, 8);
     o->hw_used -= 8;
     o->recording = 0;
-    uint8_t *copy = flatten_recording(o->seg, (size_t)(o->cur - o->seg));
+    size_t used = (size_t)(o->cur - o->seg);
+    uint8_t *copy = flatten_recording(o->seg, used);
     ((copy_prefix *)copy - 1)->syncs = pending_take(o);
+    // The records are copied out, so a small recording's buffer goes back to the pool: the game keeps thousands of
+    // recorded command buffers, and one 64 KiB buffer each held about 730 MiB (Z-A, measured). A large recording keeps
+    // its buffer, as the per-frame recorders record again at once.
+    if (used <= RELEASE_AT_END) {
+        pool_put(o->seg, (size_t)(o->end - o->seg));
+        o->seg = o->cur = o->end = NULL;
+    }
     // Finalizing the recorder does not retire its handle; only reusing the control memory it was recorded in does.
     uintptr_t lo = (uintptr_t)o->ctl + (o->ctl_used < o->ctl_size ? o->ctl_used : 0);
     uintptr_t hi = o->ctl ? lo + 1 : 0;
