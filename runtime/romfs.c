@@ -434,7 +434,9 @@ static int mod_walk_cb(const char *leaf, int kind, uint64_t size, void *ctx) {
         return 1;
     }
     uint64_t i = index_any_case(path);
-    if (!strcasecmp(path, TRPFD_REL)) {
+    char archive[4200];   // a mod that repacks the archive itself needs its own table for it: kept, and the base below
+    if (!strcasecmp(path, TRPFD_REL) &&
+        !(snprintf(archive, sizeof archive, "%s/data.trpfs", w->dir) < (int)sizeof archive && plat_file_exists(archive))) {
         // two mods with a table of their own cannot both win the whole file: trpfd_overlay builds one for all
         if (!m->trpfd_ignored) rt_log("mods: %s: its own %s is ignored; one table is built from the game's and every "
                                       "mod's file paths", m->name, TRPFD_REL);
@@ -638,7 +640,7 @@ static int hash_order(const void *a, const void *b) {
 // The game lists each file of arc/data.trpfs by path hash. A mod's file whose hash is in that list is never read
 // until the hash is taken out. A mod's own arc/data.trpfd cannot do that for several mods (the
 // contest keeps one whole file), so mod_walk_cb skips them all and this builds ONE table from the game's own
-// (or romfs-patches') and the paths of every enabled mod's files, served in place of arc/data.trpfd. It is rebuilt only
+// (or romfs-patches', or that of a mod that repacks data.trpfs) and the paths of every enabled mod's files, served in place of arc/data.trpfd. It is rebuilt only
 // when that set of paths changes: <profile>/mods/data.trpfd.key holds the SHA-256 of the inputs and of the result.
 static void trpfd_overlay(void) {
     if (!ntrpfd_hashes) return;
