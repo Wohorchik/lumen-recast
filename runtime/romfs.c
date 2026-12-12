@@ -635,14 +635,14 @@ static int hash_order(const void *a, const void *b) {
     return (x > y) - (x < y);
 }
 
-// The game lists each file of arc/data.trpfs by path hash, packed or loose. A mod's file the game lists as packed is
-// ignored until its hash moves to the loose list. A mod's own arc/data.trpfd cannot do that for several mods (the
+// The game lists each file of arc/data.trpfs by path hash. A mod's file whose hash is in that list is never read
+// until the hash is taken out. A mod's own arc/data.trpfd cannot do that for several mods (the
 // contest keeps one whole file), so mod_walk_cb skips them all and this builds ONE table from the game's own
 // (or romfs-patches') and the paths of every enabled mod's files, served in place of arc/data.trpfd. It is rebuilt only
 // when that set of paths changes: <profile>/mods/data.trpfd.key holds the SHA-256 of the inputs and of the result.
 static void trpfd_overlay(void) {
     if (!ntrpfd_hashes) return;
-    static const char keeps[] = "the mods' files the game lists as packed stay unseen";
+    static const char keeps[] = "mod files the game reads from its archive stay unseen";
     double t0 = now_s();
     uint64_t gi = lower(TRPFD_REL);
     if (gi >= file_count || strcmp(entry_name(entry(gi)), TRPFD_REL)) {
@@ -660,7 +660,7 @@ static void trpfd_overlay(void) {
     uint8_t d[32];
     char keyhex[65], dir[2100], file[2200], keyfile[2300];
     sha256_init(&sh);
-    sha256_update(&sh, "lumen-trpfd-merge-1", 20);
+    sha256_update(&sh, "lumen-trpfd-remove-1", 21);
     sha256_update(&sh, ROMFS_INDEX_SHA256, strlen(ROMFS_INDEX_SHA256));
     if (served) {   // another table than the game's is the base: its place, size and time are part of the inputs
         sha256_update(&sh, served->path, strlen(served->path));
@@ -721,15 +721,15 @@ static void trpfd_overlay(void) {
         return;
     }
     uint8_t *out = NULL;
-    size_t out_n = 0, moved = 0, absent = 0;
-    const char *err = trpfd_merge(in, (size_t)in_n, trpfd_hashes, nh, &out, &out_n, &moved, &absent);
+    size_t out_n = (size_t)in_n, moved = 0, absent = 0;   // the table keeps its size
+    const char *err = trpfd_merge(in, (size_t)in_n, trpfd_hashes, nh, &out, &moved, &absent);
     free(in);
     if (err) {
         rt_log("RomFS: cannot merge %s (%s); %s", TRPFD_REL, err, keeps);
         return;
     }
     if (!out) {
-        rt_log("RomFS: %s: none of the %zu mod file paths is listed as packed; the game's table stays", TRPFD_REL, nh);
+        rt_log("RomFS: %s: none of the %zu mod file paths is in the game's list; the game's table stays", TRPFD_REL, nh);
         return;
     }
     rt_sha256(out, out_n, d);
@@ -738,8 +738,7 @@ static void trpfd_overlay(void) {
     snprintf(line, sizeof line, "%s %zu %s\n", keyhex, out_n, outhex);
     if (serve_generated(TRPFD_REL, served, out, out_n, "mods", "merged file lists", keeps)) {
         plat_file_write(keyfile, line, strlen(line));
-        rt_log("RomFS: %s: %zu mod file paths, %zu moved from the packed to the loose list, %zu absent from the game's "
-               "lists (%.0f ms)", TRPFD_REL, nh, moved, absent, (now_s() - t0) * 1000);
+        rt_log("RomFS: %s: %zu mod file paths, %zu removed from the game's list, %zu not in it (%.0f ms)", TRPFD_REL, nh, moved, absent, (now_s() - t0) * 1000);
     }
 }
 

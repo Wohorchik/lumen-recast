@@ -1,5 +1,5 @@
 // Test driver for runtime/trpfd_merge.c: trpfd_merge_main <in.trpfd> <hashes.txt (decimal per line)> <out.trpfd>
-// Prints "moved absent bytes" or the error. tests/trpfd_merge_check.py runs it against tools/trpfd_unlist.py.
+// Prints "removed absent bytes" or the error. tests/trpfd_merge_check.py compares it with ru-patcher's method.
 #include <stdio.h>
 #include <stdlib.h>
 #include "../runtime/trpfd_merge.h"
@@ -18,17 +18,16 @@ int main(int argc, char **argv) {
     if (fread(in, 1, n, f) != (size_t)n) return 2;
     fclose(f);
     unsigned long long *h = malloc(1 << 24), v;
-    size_t nh = 0;
+    size_t nh = 0, u = 0;
     f = fopen(argv[2], "r");
     while (f && fscanf(f, "%llu", &v) == 1) h[nh++] = v;
     if (f) fclose(f);
     qsort(h, nh, 8, cmp);
-    size_t u = 0;
     for (size_t k = 0; k < nh; k++) if (!u || h[u - 1] != h[k]) h[u++] = h[k];
-    uint8_t *out; size_t out_n, moved, absent;
-    const char *e = trpfd_merge(in, n, (uint64_t *)h, u, &out, &out_n, &moved, &absent);
+    uint8_t *out; size_t removed, absent;
+    const char *e = trpfd_merge(in, n, (uint64_t *)h, u, &out, &removed, &absent);
     if (e) { printf("error %s\n", e); return 1; }
-    if (out) { f = fopen(argv[3], "wb"); fwrite(out, 1, out_n, f); fclose(f); }
-    printf("%zu %zu %zu\n", moved, absent, out ? out_n : 0);
+    if (out) { f = fopen(argv[3], "wb"); fwrite(out, 1, n, f); fclose(f); }
+    printf("%zu %zu %zu\n", removed, absent, out ? (size_t)n : 0);
     return 0;
 }
