@@ -2504,6 +2504,7 @@ static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
     dst->tpidr = from->tpidr;
     dst->tpidrro = from->tpidrro;
     dst->fpcr = from->fpcr;
+    rt_fpcr_threshold(dst);
     dst->fpsr = from->fpsr;
     dst->excl_addr = ~0ull;
     dst->thread = t;
