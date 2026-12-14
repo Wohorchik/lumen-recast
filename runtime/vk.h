@@ -292,7 +292,8 @@ int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact);
 // block of each memory type in use ahead of the render thread.
 const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void);
 void vk_headroom_start(void);
-void memdiag_start(void);   // memdiag.c: TOTK_MEMDIAG=1 logs the process heaps by block size
+void memdiag_start(void);   // memdiag.c: TOTK_MEMDIAG=1 heaps by block size, TOTK_MEMORY_SNAPSHOT_MS=n snapshots
+void vk_mem_log_usage(void);   // vk_memory.c: memsnap lines of the Vulkan memory, by heap and memory type
 void vk_headroom_stop(void);   // before vmaDestroyAllocator
 int vk_mem_resolve(uint64_t addr, uint64_t size, VkMemSpan *out);   // 1 when all of [addr, addr+size) is backed
 // Changes whenever vk_mem_resolve plus VK_MEM_USE may give another span for an address: a pool added, finalized or

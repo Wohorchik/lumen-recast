@@ -2354,6 +2354,25 @@ void vk_upload_pools_init(void) {
     if (vk_scratch_buffer(16, &b, &a) == VK_SUCCESS) vmaDestroyBuffer(c->vma, b, a);
 }
 
+void vk_mem_log_usage(void) {
+    VkCtx *c = vk_ctx();
+    if (!c || !c->vma) return;
+    VmaTotalStatistics st;
+    vmaCalculateStatistics(c->vma, &st);
+    VmaBudget budget[VK_MAX_MEMORY_HEAPS];
+    vmaGetHeapBudgets(c->vma, budget);
+    for (uint32_t i = 0; i < c->mem_props.memoryHeapCount; i++)
+        rt_log("memsnap: vk heap %u flags %#x: process usage %.1f MiB of budget %.1f", i,
+               (unsigned)c->mem_props.memoryHeaps[i].flags, budget[i].usage / 1048576.0, budget[i].budget / 1048576.0);
+    for (uint32_t i = 0; i < c->mem_props.memoryTypeCount; i++)
+        if (st.memoryType[i].statistics.blockBytes)
+            rt_log("memsnap: vk type %u flags %#x: blocks %.1f MiB in %u, allocations %.1f MiB in %u", i,
+                   (unsigned)c->mem_props.memoryTypes[i].propertyFlags,
+                   st.memoryType[i].statistics.blockBytes / 1048576.0, st.memoryType[i].statistics.blockCount,
+                   st.memoryType[i].statistics.allocationBytes / 1048576.0,
+                   st.memoryType[i].statistics.allocationCount);
+}
+
 uint64_t vk_upload_flush(int wait) {
     plat_once(&cmd_once, cmd_init, NULL);
     plat_rmutex_lock(&cmd_lock);

@@ -1889,3 +1889,15 @@ int plat_restart_wait(uint32_t timeout_ms) {
     close(fd);
     return r;
 }
+
+uint32_t plat_process_tree_memory(PlatProcessMemory *out, uint32_t cap) {
+    if (!cap) return 0;
+    *out = (PlatProcessMemory){.pid = plat_process_id(), .image = "lumen"};
+    plat_process_memory(&out->resident_bytes, &out->private_bytes);
+    return 1;
+}
+
+void plat_mem_usage(uint64_t addr, uint64_t n, uint64_t *committed, uint64_t *resident) {
+    (void)addr, (void)n;
+    *committed = *resident = 0;
+}

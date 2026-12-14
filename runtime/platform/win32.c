@@ -7,6 +7,7 @@
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <psapi.h>
+#include <tlhelp32.h>
 #include <restartmanager.h>
 #include <shellapi.h>
 #include <timeapi.h>
@@ -1836,6 +1837,74 @@ void plat_process_memory(uint64_t *resident, uint64_t *private_bytes) {
 struct PlatChild {
     HANDLE proc, in, out;                                  // in: our write end, out: our read end
 };
+
+static uint64_t proc_started(HANDLE p) {
+    FILETIME c, e, k, u;
+    return GetProcessTimes(p, &c, &e, &k, &u) ? (uint64_t)c.dwHighDateTime << 32 | c.dwLowDateTime : 0;
+}
+
+uint32_t plat_process_tree_memory(PlatProcessMemory *out, uint32_t cap) {
+    enum { TREE_MAX = 64 };
+    struct { DWORD pid, parent; uint64_t started; } tree[TREE_MAX];
+    uint32_t n = 1, got = 0;
+    tree[0].pid = GetCurrentProcessId(), tree[0].parent = 0, tree[0].started = proc_started(GetCurrentProcess());
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap != INVALID_HANDLE_VALUE) {
+        for (uint32_t at = 0; at < n; at++) {   // breadth first: the children of each process already in the tree
+            PROCESSENTRY32W pe = {.dwSize = sizeof pe};
+            for (BOOL more = Process32FirstW(snap, &pe); more; more = Process32NextW(snap, &pe)) {
+                if (pe.th32ParentProcessID != tree[at].pid || pe.th32ProcessID == tree[0].pid || n == TREE_MAX) continue;
+                HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+                if (!p) continue;
+                uint64_t started = proc_started(p);
+                CloseHandle(p);
+                if (started < tree[at].started) continue;   // a reused parent id: not our child
+                tree[n].pid = pe.th32ProcessID, tree[n].parent = tree[at].pid, tree[n].started = started, n++;
+            }
+        }
+        CloseHandle(snap);
+    }
+    for (uint32_t i = 0; i < n && got < cap; i++) {
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, tree[i].pid);
+        if (!p) continue;
+        PROCESS_MEMORY_COUNTERS_EX pm = {.cb = sizeof pm};
+        if (K32GetProcessMemoryInfo(p, (PROCESS_MEMORY_COUNTERS *)&pm, sizeof pm)) {
+            PlatProcessMemory *o = &out[got++];
+            *o = (PlatProcessMemory){.pid = tree[i].pid, .parent_pid = tree[i].parent,
+                                     .resident_bytes = pm.WorkingSetSize, .private_bytes = pm.PrivateUsage};
+            char path[MAX_PATH];
+            DWORD len = sizeof path;
+            if (QueryFullProcessImageNameA(p, 0, path, &len)) {
+                const char *base = strrchr(path, '\\');
+                snprintf(o->image, sizeof o->image, "%s", base ? base + 1 : path);
+            }
+        }
+        CloseHandle(p);
+    }
+    return got;
+}
+
+void plat_mem_usage(uint64_t addr, uint64_t n, uint64_t *committed, uint64_t *resident) {
+    enum { BATCH = 4096 };
+    static PSAPI_WORKING_SET_EX_INFORMATION ws[BATCH];
+    uint64_t end = addr + n, c = 0, r = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    while (addr < end && VirtualQuery((void *)(uintptr_t)addr, &mbi, sizeof mbi)) {
+        uint64_t top = (uint64_t)(uintptr_t)mbi.BaseAddress + mbi.RegionSize;
+        if (top > end) top = end;
+        if (mbi.State == MEM_COMMIT) {
+            c += top - addr;
+            for (uint64_t a = addr; a < top;) {
+                uint32_t k = 0;
+                for (; k < BATCH && a < top; k++, a += 4096) ws[k].VirtualAddress = (void *)(uintptr_t)a;
+                if (!K32QueryWorkingSetEx(GetCurrentProcess(), ws, (DWORD)(k * sizeof ws[0]))) break;
+                for (uint32_t i = 0; i < k; i++) r += ws[i].VirtualAttributes.Valid ? 4096 : 0;
+            }
+        }
+        addr = top;
+    }
+    *committed = c, *resident = r;
+}
 
 PlatChild *plat_child_start(const char *exe, const char *arg, uint32_t *err) {
     wchar_t we[WPATH], wa[256] = L"", cmd[WPATH + 300];

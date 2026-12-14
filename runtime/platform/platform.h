@@ -429,6 +429,16 @@ void plat_commit_info(double *proc_mb, double *used_mb, double *limit_mb);
 // This process's memory in bytes: resident (the working set) and private (Windows: committed private bytes; Linux: the
 // resident anonymous pages). 0 when unknown.
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes);
+// Private commit and working set of this process and every process started under it (the shader translators): the cost
+// of one copy of the game. Returns the number of processes counted (at most cap are written to out).
+typedef struct {
+    uint32_t pid, parent_pid;
+    uint64_t resident_bytes, private_bytes;
+    char image[64];
+} PlatProcessMemory;
+uint32_t plat_process_tree_memory(PlatProcessMemory *out, uint32_t cap);
+// Committed and resident bytes of [addr, addr+n) (both 0 where the OS cannot tell).
+void plat_mem_usage(uint64_t addr, uint64_t n, uint64_t *committed, uint64_t *resident);
 
 // ---- child processes: a program with stdin and stdout piped to us (stderr discarded), no console window.
 typedef struct PlatChild PlatChild;
