@@ -10,7 +10,8 @@ A folder, a `.zip` or `.lumensave`, or a single `main` file. The launcher looks 
 simplest source is the folder opened by "Open User Save Directory" or "Open Save Data Location". In a Ryujinx save
 folder the committed copy `0` wins over the working copy `1`. Folder names are only hints; the file contents decide.
 
-All files of the save folder are copied, not only `main`. Left out: `.nx_save_meta.bin` (JKSV), `.DS_Store`,
+All files of the save folder are copied, not only `main`. A single picked `main` brings only itself and the game's
+`backup` next to it; nothing else from its folder. Left out: `.nx_save_meta.bin` (JKSV), `.DS_Store`,
 `desktop.ini`, `Thumbs.db`. Symbolic links and junctions inside a save are refused.
 
 ## How `main` is checked
