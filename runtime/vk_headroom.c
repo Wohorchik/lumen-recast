@@ -71,6 +71,16 @@ static void drop_anchor(const VkCtx *c, uint32_t type) {
 }
 
 static void top_up(const VkCtx *c, uint32_t type) {
+    // Device-local types the host can map (resizable BAR: the uniform snapshot arenas, mapped buffers) get no spare
+    // block: xc2-recomp saw every write-watch reset of the process cost about six times as much from the second
+    // 256 MiB block of such a type on (15 to 90 us a query, RTX 4070 Laptop; mechanism not known), and valentderah/
+    // totk-pc-recomp #1636 (RX 6800) shows write-watch time 0.05 -> 17 ms a frame at the same query count. Those types
+    // grow in arena steps, so a block allocated there on the render thread is rare.
+    VkMemoryPropertyFlags f = c->mem_props.memoryTypes[type].propertyFlags;
+    if ((f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) {
+        drop_anchor(c, type);
+        return;
+    }
     VkDeviceSize block = block_size(c, type);
     if (!room(c, type, block)) {
         drop_anchor(c, type);

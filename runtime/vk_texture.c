@@ -949,11 +949,62 @@ static void upload_cpu(Tex *e) {
 #define DESWZ_CHUNK (32ull << 20)
 
 // Uploads by path since the last perf summary (TOTK_TRACE=perf): 0 GPU, else why the CPU took it.
-enum { UP_GPU, UP_MODE, UP_LINEAR, UP_RGB, UP_ASTC_CPU, UP_BPB, UP_NOT_LIVE, UP_GEOM, UP_LIMITS, UP_SCRATCH, UP_WHY };
+enum { UP_GPU, UP_MODE, UP_LINEAR, UP_RGB, UP_ASTC_CPU, UP_BPB, UP_NOT_LIVE, UP_GEOM, UP_LIMITS, UP_SCRATCH,
+       UP_LINEAR_POOL, UP_LINEAR_FMT, UP_LINEAR_NOT_LIVE, UP_WHY };
 static const char *const up_why_name[UP_WHY] = {"gpu", "cpu mode", "linear", "rgb", "astc on cpu", "bytes per block",
-                                                "not an imported pool", "layout", "device limits", "scratch"};
+                                                "not an imported pool", "layout", "device limits", "scratch",
+                                                "linear from pool", "linear on cpu: format",
+                                                "linear on cpu: not a live aligned pool"};
 static uint64_t up_n[UP_WHY], up_bytes[UP_WHY], up_ns[UP_WHY];
-static int up_why;   // upload_gpu's reason for returning 0 (texture lock held)
+static int up_why;   // upload_gpu's path, or its reason for returning 0 (texture lock held)
+
+// TOTK_TEX_RAW (default 1): a linear texture is copied into its image on the GPU straight from the pool's buffer
+// (upload_linear), so the replay thread makes no row copy of it. 0: on the CPU (upload_cpu), as before.
+// Ported from valentderah/totk-pc-recomp 2749d8ac (without its sync-ahead guard: this tree has none).
+static int tex_raw = -1;
+
+static int tex_raw_on(void) {
+    if (tex_raw < 0) {
+        tex_raw = cfg_bool("TOTK_TEX_RAW");
+        rt_log("vk: linear textures copied on the GPU from the pool: %s (TOTK_TEX_RAW)", tex_raw ? "on" : "off");
+    }
+    return tex_raw;
+}
+
+// A linear (pitch) texture, TOTK_TEX_RAW on: one copy of its rows into level 0, layer 0, as upload_cpu's linear case
+// makes it (nvn_deswizzle's linear move). The copy reads the pool's buffer when the batch runs, under the conditions
+// upload_gpu's pool reads have (an imported pool over guest memory, the offset a multiple of the texel block and of 4).
+// 0 when not handled, before anything is recorded; up_why says why.
+static int upload_linear(Tex *e) {
+    const tex_t *t = &e->t;
+    const nvn_texdesc *d = &t->d;
+    int bw, bh, bpb = nvn_fmt_bpb(d->format, &bw, &bh);
+    uint32_t stride = nvn_tex_linear_stride(d), w = d->width, h = e->pub.type == VK_IMAGE_TYPE_1D ? 1 : d->height;
+    uint64_t row = bpb ? (uint64_t)(w + bw - 1) / bw * bpb : 0, rows = d->target == 0 ? 1 : (h + bh - 1) / bh;
+    up_why = UP_LINEAR_FMT;
+    if (e->f.expand_rgb || e->f.astc_bw || !bpb || d->samples > 1 ||
+        (d->target != 0 && d->target != 1 && d->target != 7) || !row || stride < row || stride % bpb)
+        return 0;
+    uint64_t need = (rows - 1) * stride + row;
+    if (need > t->L.size) return 0;
+    VkMemSpan sp;
+    up_why = UP_LINEAR_NOT_LIVE;
+    if (!vk_mem_resolve(e->pub.addr, need, &sp) || !vk_mem_span_live(&sp) || sp.avail < need || sp.offset % 4 ||
+        sp.offset % (uint32_t)bpb)
+        return 0;
+    VkCommandBuffer cb = vk_upload_begin();
+    VkBufferImageCopy rg = {.bufferOffset = sp.offset, .bufferRowLength = stride / (uint32_t)bpb * (uint32_t)bw,
+                            .bufferImageHeight = (uint32_t)rows * (uint32_t)bh,
+                            .imageSubresource = {e->pub.aspect, 0, 0, 1}, .imageExtent = {w, h, 1}};
+    // Earlier GPU writes into the pool before the read; the image's earlier uses before its copy.
+    barrier(cb, ALL_RW, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT);
+    vkCmdCopyBufferToImage(cb, sp.buffer, e->pub.image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+    barrier(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, ALL_RW);
+    vk_upload_end();
+    if (vk_upload_held() > UPLOAD_HELD_MAX) vk_upload_flush(0);
+    up_why = UP_LINEAR_POOL;
+    return 1;
+}
 
 static int upload_gpu(Tex *e) {
     static volatile int32_t n_scratch_fail, n_undecoded, n_bad;
@@ -962,6 +1013,7 @@ static int upload_gpu(Tex *e) {
     const nvn_texdesc *d = &t->d;
     int mode = vk_deswz_mode();
     up_why = mode == VK_DESWZ_CPU ? UP_MODE : nvn_tex_is_linear(d) ? UP_LINEAR : e->f.expand_rgb ? UP_RGB : UP_GPU;
+    if (up_why == UP_LINEAR && tex_raw_on()) return upload_linear(e);
     if (up_why) return 0;
     int astc = e->f.astc_bw != 0, agpu = astc && vk_astc_gpu();
     if (astc && (!agpu || vk_astc_mode() == VK_ASTC_CHECK)) return up_why = UP_ASTC_CPU, 0;   // or ASTC's check mode
@@ -1117,6 +1169,7 @@ static int upload_gpu(Tex *e) {
     vk_upload_end();
     if (vk_upload_held() > UPLOAD_HELD_MAX) vk_upload_flush(0);
     free(dr), free(rg), free(ar);
+    up_why = UP_GPU;
     return 1;
 }
 
@@ -1137,6 +1190,7 @@ static void upload(Tex *e) {
         why = UP_MODE, upload_cpu(e);
         e->t.mem = orig;
     } else if (!upload_gpu(e)) why = up_why, upload_cpu(e);
+    else why = up_why;
     uint64_t dt = kern_now_ns() - u0;
     up_n[why]++, up_bytes[why] += t->L.size, up_ns[why] += dt;
     if (e->uploaded) {

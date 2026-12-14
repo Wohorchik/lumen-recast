@@ -22,7 +22,7 @@
 
 #define WEAK __attribute__((weak))
 
-typedef struct { uint64_t fence; void (*fn)(void *); void *arg; } Pending;
+typedef struct { uint64_t fence; void (*fn)(void *); void *arg; int late; } Pending;   // late: vk_completion_add_free
 typedef struct { VkCommandBuffer cb; uint64_t fence; } CmdSlot;   // reusable once the timeline reached fence
 
 static PlatMutex start_lock = PLAT_MUTEX_INIT;
@@ -243,11 +243,24 @@ WEAK int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint
     return 0;
 }
 
+// TOTK_DONE_FIRST (default 1): the completion thread publishes `done` once the callbacks with side effects ran, then
+// runs the callbacks that only free (vk_completion_add_free) and destroys the finished deferred objects outside cmd_lock,
+// at most REAP_MAX a pass (vk_memory.c vk_mem_reap); the replay's upload flush leaves those objects to it. 0: the order
+// before, every callback and the whole collect under cmd_lock ahead of `done`, so every fence waiter waited for the
+// frees and every vk_upload_begin (create_tex under the texture lock) for the collect. Nothing is freed earlier: a
+// callback still needs its value reached on the GPU, a deferred object its stamp (vk_memory.c defer), both read from
+// the GPU's timeline, not from `done`. Ported from valentderah/totk-pc-recomp 96fd1d88 (#1715, #1768).
+#define REAP_MAX 16
+static int done_first = -1;
+
 static void completion_main(void *arg) {
     VkCtx *c = arg;
+    int reap_more = 0;
+    Pending *late = NULL;
+    int nlate = 0, clate = 0;
     plat_mutex_lock(&st_lock);
     for (;;) {
-        while (!stop && done == issued && !(qn && queue[qhead].fence <= done))
+        while (!stop && done == issued && !(qn && queue[qhead].fence <= done) && !reap_more)
             plat_cond_wait(&cv_work, &st_lock);
         if (stop) break;
         uint64_t reached = done;
@@ -256,7 +269,8 @@ static void completion_main(void *arg) {
             plat_mutex_unlock(&st_lock);
             VkSemaphoreWaitInfo wi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1,
                                       .pSemaphores = &c->timeline, .pValues = &want};
-            VkResult r = vkWaitSemaphores(c->device, &wi, 100000000ull);   // 100 ms: stop is checked between waits
+            // 100 ms: stop is checked between waits; a poll while finished objects wait for the next reap pass
+            VkResult r = vkWaitSemaphores(c->device, &wi, reap_more ? 0 : 100000000ull);
             if (r != VK_SUCCESS && r != VK_TIMEOUT) {
                 vk_device_fault_report(r);
                 rt_fatal("vk: vkWaitSemaphores failed (%d; device lost?)", (int)r);
@@ -268,11 +282,33 @@ static void completion_main(void *arg) {
         while (qn && queue[qhead].fence <= reached) {
             Pending p = queue[qhead++];
             qn--;
+            if (p.late && done_first) {   // after the publish below
+                if (nlate == clate) {
+                    clate = clate ? clate * 2 : 64;
+                    late = realloc(late, sizeof *late * (size_t)clate);
+                    if (!late) rt_fatal("vk: out of memory (completion queue)");
+                }
+                late[nlate++] = p;
+                continue;
+            }
             plat_mutex_unlock(&st_lock);
             p.fn(p.arg);
             plat_mutex_lock(&st_lock);
         }
-        if (reached > done) {
+        if (done_first) {
+            int advanced = reached > done;
+            if (advanced) {
+                __atomic_store_n(&done, reached, __ATOMIC_RELEASE);
+                plat_cond_broadcast(&cv_done);
+            }
+            if (advanced || reap_more || nlate) {
+                plat_mutex_unlock(&st_lock);
+                for (int i = 0; i < nlate; i++) late[i].fn(late[i].arg);
+                nlate = 0;
+                reap_more = vk_mem_reap(REAP_MAX);
+                plat_mutex_lock(&st_lock);
+            }
+        } else if (reached > done) {
             plat_mutex_unlock(&st_lock);
             vk_mem_collect();
             plat_mutex_lock(&st_lock);
@@ -280,6 +316,7 @@ static void completion_main(void *arg) {
             plat_cond_broadcast(&cv_done);
         }
     }
+    free(late);   // empty: each pass ran its late callbacks before the loop went on
     plat_mutex_unlock(&st_lock);
     return;
 }
@@ -303,6 +340,12 @@ void vk_sync_start(void) {
                                         .value = issued};
             if (vkSignalSemaphore(c->device, &si) != VK_SUCCESS) rt_fatal("vk: timeline restart at %llu", (unsigned long long)issued);
             now = issued;
+        }
+        if (done_first < 0) {
+            done_first = rt_knob("DONE_FIRST", "1") != 0;
+            vk_mem_reaper(done_first);
+            rt_log("vk: the completion thread publishes done %s (TOTK_DONE_FIRST=%d)",
+                   done_first ? "before the frees, which run after it and outside cmd_lock" : "after the frees", done_first);
         }
         plat_mutex_lock(&st_lock);
         issued = done = now;
@@ -446,7 +489,7 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
     return fence;
 }
 
-void vk_completion_add(uint64_t fence, void (*fn)(void *), void *arg) {
+static void completion_add(uint64_t fence, void (*fn)(void *), void *arg, int late) {
     plat_mutex_lock(&st_lock);
     if (qhead + qn == qcap) {
         if (qhead) {
@@ -459,12 +502,16 @@ void vk_completion_add(uint64_t fence, void (*fn)(void *), void *arg) {
             queue = q, qcap = cap;
         }
     }
-    queue[qhead + qn++] = (Pending){fence, fn, arg};
+    queue[qhead + qn++] = (Pending){fence, fn, arg, late};
     // The completion thread sleeps only while nothing is issued beyond done: a callback for a later value (the replay's,
     // for the submission it records: counter reports, freed resources) becomes due through the submit, which wakes it.
     if (fence <= done) plat_cond_broadcast(&cv_work);
     plat_mutex_unlock(&st_lock);
 }
+
+void vk_completion_add(uint64_t fence, void (*fn)(void *), void *arg) { completion_add(fence, fn, arg, 0); }
+
+void vk_completion_add_free(uint64_t fence, void (*fn)(void *), void *arg) { completion_add(fence, fn, arg, 1); }
 
 static int fence_wait_impl(uint64_t value, uint64_t timeout_ns);
 
