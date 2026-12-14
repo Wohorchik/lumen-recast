@@ -117,6 +117,15 @@ Many rows below are developer tools that only act together with another setting 
 | `xlate_keep` (default `0`) | `1` keeps the translation job of a last-frame variant as `<key>.job` with its code. | Writes extra files to the shader cache folder; meant for running the translator by hand. | Caution |
 | `xlate_procs` (default `2`) | Number of translator processes allowed during play. | More processes translate new shaders sooner and use more CPU and memory; values below 1 count as 1. | Caution |
 
+## Memory
+
+| Setting | What it does | Effect of changing it | Safety |
+| --- | --- | --- | --- |
+| `vk_staging_min_blocks` (default `2`) | Number of 64 MiB upload staging blocks kept from boot (1 to 8). | `1` saves 64 MiB; the pool still grows when a burst needs more. | Safe |
+| `vk_scratch_min_blocks` (default `2` with 8 GiB of video memory, else `1`) | Number of 64 MiB texture upload scratch blocks kept (1 to 8). | `1` saves 64 MiB; large loads may add blocks during play. | Safe |
+| `memory_snapshot_ms` | Logs the memory of the game and its translators every this many milliseconds (Windows). | Diagnostic; a snapshot costs some milliseconds on a thread of its own. | Safe |
+| `vk_commit_probe` (default `0`) | `1` allocates 128 MiB in each video memory type at start and logs the private memory each costs. | Diagnostic only; slows the start. | Caution |
+
 ## Graphics experiments
 
 With `TOTK_TRACE=gfx`, the runtime logs up to 32 draws into a 32³ color texture with the selected attachment layers and

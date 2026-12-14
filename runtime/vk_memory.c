@@ -2254,6 +2254,14 @@ void vk_upload_end(void) { plat_rmutex_unlock(&cmd_lock); }
 // the headroom thread (vk_headroom.c) or a burst of uploads held every staging allocation of the render thread: one
 // took 47-50 ms, for a few bytes, in the first frame after a save load. Larger buffers than a block go to the default
 // pool.
+// TOTK_VK_STAGING_MIN_BLOCKS / TOTK_VK_SCRATCH_MIN_BLOCKS (1..8) set how many blocks each of the two pools keeps.
+// Fewer kept blocks save memory; the pools still grow when a burst needs more.
+static uint32_t kept_blocks(const char *key, uint32_t def) {
+    const char *e = cfg_get(key);
+    int v = e && *e ? atoi(e) : 0;
+    return v >= 1 && v <= 8 ? (uint32_t)v : def;
+}
+
 #define STG_BLOCK (64ull << 20)
 #define STG_MIN_BLOCKS 2
 static VmaPool stg_pool;
@@ -2270,13 +2278,14 @@ void *vk_staging(VkDeviceSize size, VkBuffer *buf, VmaAllocation *alloc) {
         plat_rmutex_lock(&cmd_lock);
         if (!stg_pool_tried) {
             uint32_t type;
-            VmaPoolCreateInfo pi = {.blockSize = STG_BLOCK, .minBlockCount = STG_MIN_BLOCKS};
+            VmaPoolCreateInfo pi = {.blockSize = STG_BLOCK,
+                                    .minBlockCount = kept_blocks("TOTK_VK_STAGING_MIN_BLOCKS", STG_MIN_BLOCKS)};
             if (vmaFindMemoryTypeIndexForBufferInfo(c->vma, &bi, &aci, &type) == VK_SUCCESS) {
                 pi.memoryTypeIndex = type;
                 if (vmaCreatePool(c->vma, &pi, &stg_pool) != VK_SUCCESS) stg_pool = NULL;
             }
-            rt_log("vk: staging pool %s (%d blocks of %llu MiB kept)", stg_pool ? "created" : "unavailable: default pool",
-                   STG_MIN_BLOCKS, (unsigned long long)(STG_BLOCK >> 20));
+            rt_log("vk: staging pool %s (%u blocks of %llu MiB kept)", stg_pool ? "created" : "unavailable: default pool",
+                   (unsigned)pi.minBlockCount, (unsigned long long)(STG_BLOCK >> 20));
             __atomic_store_n(&stg_pool_tried, 1, __ATOMIC_RELEASE);
         }
         plat_rmutex_unlock(&cmd_lock);
@@ -2322,7 +2331,8 @@ VkResult vk_scratch_buffer(VkDeviceSize size, VkBuffer *buf, VmaAllocation *allo
                 if (c->mem_props.memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT && c->mem_props.memoryHeaps[h].size > vram)
                     vram = c->mem_props.memoryHeaps[h].size;
             uint32_t type;
-            VmaPoolCreateInfo pi = {.blockSize = SCR_BLOCK, .minBlockCount = vram >= (8ull << 30) ? 2 : 1};
+            VmaPoolCreateInfo pi = {.blockSize = SCR_BLOCK,
+                                    .minBlockCount = kept_blocks("TOTK_VK_SCRATCH_MIN_BLOCKS", vram >= (8ull << 30) ? 2 : 1)};
             if (vmaFindMemoryTypeIndexForBufferInfo(c->vma, &bi, &aci, &type) == VK_SUCCESS) {
                 pi.memoryTypeIndex = type;
                 if (vmaCreatePool(c->vma, &pi, &scr_pool) != VK_SUCCESS) scr_pool = NULL;
@@ -2344,9 +2354,56 @@ VkDeviceSize vk_upload_held(void) { return open_active ? open_b.held : 0; }
 // At device creation: the staging and scratch pools with their kept blocks, made through a first small buffer each
 // (freed at once), so the first world frame does not allocate them (staging was first used there once the GPU took
 // the early texture uploads).
+// TOTK_VK_COMMIT_PROBE=1: allocates 128 MiB in each memory type in turn, fills it on the GPU and logs the process's
+// private commit before, with and after it. A one-off diagnostic for a single copy.
+static double probe_private_mb(void) {
+    uint64_t ws = 0, priv = 0;
+    plat_process_memory(&ws, &priv);
+    return priv / 1048576.0;
+}
+
+static void vk_mem_commit_probe(VkCtx *c) {
+    for (uint32_t i = 0; i < c->mem_props.memoryTypeCount; i++) {
+        VkBufferCreateInfo bi = {.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, .size = 128ull << 20,
+                                 .usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT};
+        VkBuffer b;
+        VkDeviceMemory m;
+        if (vkCreateBuffer(c->device, &bi, NULL, &b) != VK_SUCCESS) return;
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(c->device, b, &req);
+        if (!(req.memoryTypeBits & (1u << i))) {
+            vkDestroyBuffer(c->device, b, NULL);
+            continue;
+        }
+        VkMemoryAllocateInfo ai = {.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, .allocationSize = req.size,
+                                   .memoryTypeIndex = i};
+        double before = probe_private_mb();
+        VkResult r = vkAllocateMemory(c->device, &ai, NULL, &m);
+        if (r != VK_SUCCESS || vkBindBufferMemory(c->device, b, m, 0) != VK_SUCCESS) {
+            rt_log("vk commit probe: type %u: allocation failed (%d)", i, (int)r);
+            if (r == VK_SUCCESS) vkFreeMemory(c->device, m, NULL);
+            vkDestroyBuffer(c->device, b, NULL);
+            continue;
+        }
+        double allocated = probe_private_mb();
+        vkCmdFillBuffer(vk_upload_begin(), b, 0, VK_WHOLE_SIZE, 0);
+        vk_upload_end();
+        vk_upload_flush(1);
+        double filled = probe_private_mb();
+        vkDestroyBuffer(c->device, b, NULL);
+        vkFreeMemory(c->device, m, NULL);
+        rt_log("vk commit probe: type %u heap %u flags %#x, %.0f MiB: private commit %+.1f allocated, %+.1f filled, "
+               "%+.1f freed", i, c->mem_props.memoryTypes[i].heapIndex,
+               (unsigned)c->mem_props.memoryTypes[i].propertyFlags, req.size / 1048576.0, allocated - before,
+               filled - before, probe_private_mb() - before);
+    }
+}
+
 void vk_upload_pools_init(void) {
     VkCtx *c = vk_ctx();
     if (!c) return;
+    const char *probe = cfg_get("TOTK_VK_COMMIT_PROBE");
+    if (probe && atoi(probe)) vk_mem_commit_probe(c);
     VkBuffer b;
     VmaAllocation a;
     vk_staging(16, &b, &a);
