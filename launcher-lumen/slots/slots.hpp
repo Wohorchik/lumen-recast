@@ -20,6 +20,13 @@ struct Slot {
     bool adopted = false;  // true when the folder is outside <root>/slots (the player's existing save)
 };
 
+// An earlier save of a slot that can be put back with import_save(id, dir, ...).
+struct SaveCopy {
+    std::filesystem::path dir;   // holds "main"
+    std::string stamp;           // YYYYMMDD-HHMMSS
+    std::string origin;          // shown to the player
+};
+
 class SlotStore {
 public:
     // is_running(id) must return true while the game runs with that slot (the launcher knows its child process).
@@ -57,7 +64,8 @@ public:
     // Import replaces <profile>/save/<UID>/ with the save found in src: a folder, a ZIP, a single "main" file, or a JKSV /
 // Checkpoint / Ryujinx / yuzu backup (the folder with a valid Z-A "main" is searched for). Not a Z-A save: refused.
     // <UID> is the one in the target slot's account.uid, so the save matches this slot. A missing account.uid is
-    // created first. The current save is copied to <root>/backup/<stamp>-import/<id>/ before anything changes.
+    // created first. The current save is copied to <root>/backup/<stamp>-import-<token>/<id>/ and verified before anything
+    // changes; the swap is journaled (save_tx.hpp).
     bool import_save(const std::string &id, const std::filesystem::path &src, const std::string &stamp);
 
     // Export as a ZIP: dest_parent/<stamp>-<id>.zip with manifest.json (format LumenSave, version 1, title_id,
@@ -68,6 +76,15 @@ public:
     // different, several saves found). Empty when there is nothing to say.
     const std::string &import_warning() const { return warning_; }
     const std::string &import_source_kind() const { return source_kind_; }
+
+    // Newest first: copies taken before imports and the game's own save-backup folders.
+    std::vector<SaveCopy> save_copies(const std::string &id) const;
+
+    // Finishes or rolls back imports a crash interrupted (load() calls it; call again before starting the game).
+    // Returns what was done or went wrong, empty when nothing.
+    std::string recover();
+    const std::string &recovery_note() const { return recovery_; }   // what load() had to finish or roll back
+    bool import_unfinished(const std::string &id) const;              // a journal recover() could not settle
 
     // Folder to open in the file manager ("Открыть папку сохранения").
     std::string open_folder(const std::string &id) const { return profile_dir(id); }
@@ -86,7 +103,7 @@ private:
     std::filesystem::path root_;
     IsRunning is_running_;
     std::vector<Slot> slots_;
-    std::string error_, warning_, source_kind_;
+    std::string error_, warning_, source_kind_, recovery_;
 };
 
 // Creates <profile>/account.uid the way the runtime does (16 random bytes, temp file + rename).

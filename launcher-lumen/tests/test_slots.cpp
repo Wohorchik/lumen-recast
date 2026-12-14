@@ -1,9 +1,13 @@
 // Checks SlotStore import/export (slots/slots.cpp, save_pack.cpp, zip.cpp) in a folder of its own.
 // Build and run from launcher-lumen/:
-//   x86_64-w64-mingw32-clang++ -std=c++17 -static tests/test_slots.cpp slots/slots.cpp slots/save_pack.cpp slots/zip.cpp -o test_slots.exe
+//   x86_64-w64-mingw32-clang++ -std=c++17 -static tests/test_slots.cpp slots/slots.cpp slots/save_importer.cpp slots/za_check.cpp slots/save_fs.cpp slots/save_tx.cpp slots/zip.cpp -o test_slots.exe
 #include "../slots/slots.hpp"
-#include "../slots/save_pack.hpp"
+#include "../slots/save_importer.hpp"
 #include "../slots/zip.hpp"
+#include "../slots/save_tx.hpp"
+#include "../slots/save_fs.hpp"
+
+#include <cstdlib>
 
 #include <cstdio>
 #include <cstring>
@@ -40,21 +44,181 @@ static const unsigned char kOutro[64] = {
     0x75, 0x79, 0xAF, 0xCB, 0x2E, 0x80, 0x07, 0xE6, 0xF1, 0x26, 0xE0, 0x03, 0x0A, 0xE6, 0x6F, 0xF6, 0x41, 0xBF, 0x7E, 0x59,
     0xC2, 0xAE, 0x55, 0xFD};
 
-// A fake "main" with the right trailer: needs the SHA-256 the library offers (sha256_hex of intro+body+outro).
-static std::string fake_main(const std::string &body) {
+static const unsigned char kPad[128] = {
+    0xA0, 0x92, 0xD1, 0x06, 0x07, 0xDB, 0x32, 0xA1, 0xAE, 0x01, 0xF5, 0xC5, 0x1E, 0x84, 0x4F, 0xE3, 0x53, 0xCA,
+    0x37, 0xF4, 0xA7, 0xB0, 0x4D, 0xA0, 0x18, 0xB7, 0xC2, 0x97, 0xDA, 0x5F, 0x53, 0x2B, 0x75, 0xFA, 0x48, 0x16,
+    0xF8, 0xD4, 0x8A, 0x6F, 0x61, 0x05, 0xF4, 0xE2, 0xFD, 0x04, 0xB5, 0xA3, 0x0F, 0xFC, 0x44, 0x92, 0xCB, 0x32,
+    0xE6, 0x1B, 0xB9, 0xB1, 0x2E, 0x01, 0xB0, 0x56, 0x53, 0x36, 0xD2, 0xD1, 0x50, 0x3D, 0xDE, 0x5B, 0x2E, 0x0E,
+    0x52, 0xFD, 0xDF, 0x2F, 0x7B, 0xCA, 0x63, 0x50, 0xA4, 0x67, 0x5D, 0x23, 0x17, 0xC0, 0x52, 0xE1, 0xA6, 0x30,
+    0x7C, 0x2B, 0xB6, 0x70, 0x36, 0x5B, 0x2A, 0x27, 0x69, 0x33, 0xF5, 0x63, 0x7B, 0x36, 0x3F, 0x26, 0x9B, 0xA3,
+    0xED, 0x7A, 0x53, 0x00, 0xA4, 0x48, 0xB3, 0x50, 0x9E, 0x14, 0xA0, 0x52, 0xDE, 0x7E, 0x10, 0x2B, 0x1B, 0x77,
+    0x6E, 0x00};
+
+// A synthetic save in the real format: SCBlocks, XOR pad, trailer hash.
+struct Block {
+    uint32_t key;
+    unsigned char type;   // 4 = object, 11 = u64
+    std::string data;
+};
+static std::string encode(const std::vector<Block> &blocks) {
+    std::string p;
+    for (const Block &b : blocks) {
+        for (int i = 0; i < 4; i++) p.push_back((char)(b.key >> (8 * i)));
+        uint32_t st = b.key;
+        auto adv = [&] { st ^= st << 2; st ^= st >> 15; st ^= st << 13; };
+        for (uint32_t k = b.key; k; k &= k - 1) adv();
+        int c = 0;
+        auto put1 = [&](unsigned char v) {
+            p.push_back((char)(v ^ (unsigned char)(st >> (8 * c))));
+            if (++c == 4) { c = 0; adv(); }
+        };
+        put1(b.type);
+        if (b.type == 4)
+            for (int i = 0; i < 4; i++) put1((unsigned char)(b.data.size() >> (8 * i)));
+        for (char ch : b.data) put1((unsigned char)ch);
+    }
+    for (size_t i = 0; i < p.size(); i++) p[i] ^= (char)kPad[i % 127];
+    return p;
+}
+static std::string seal(const std::string &enc) {
     std::vector<unsigned char> v(kIntro, kIntro + 64);
-    v.insert(v.end(), body.begin(), body.end());
+    v.insert(v.end(), enc.begin(), enc.end());
     v.insert(v.end(), kOutro, kOutro + 64);
     std::string hex = sha256_hex(v.data(), v.size());
-    std::string out = body;
+    std::string out = enc;
     for (int i = 0; i < 32; i++) out.push_back((char)std::stoi(hex.substr(i * 2, 2), nullptr, 16));
     return out;
+}
+static std::vector<Block> blocks_of(const std::string &body) {
+    return {{0x0926555A, 11, std::string("\2\0\0\0\0\0\0\0", 8)}, {0x0D66012C, 4, body}, {0x19722C89, 4, "names"},
+            {0x21C9BD44, 4, "items"}, {0x2D87BE5C, 4, "dex"}, {0x3AA1A9AD, 4, "party"}, {0xE3E89BD1, 4, "trainer"}};
+}
+static std::string fake_main(const std::string &body) { return seal(encode(blocks_of(body))); }
+static ZaCheck check_of(const std::string &s) { return za_check_bytes(reinterpret_cast<const unsigned char *>(s.data()), s.size()); }
+
+static void format_tests() {
+    const ZaCheck c = check_of(fake_main("x"));
+    CHECK(c.ok && c.revision == 2 && c.blocks == 7 && !c.known_size, "synthetic save accepted, revision read");
+    std::vector<Block> b = blocks_of("x");
+    b.erase(b.begin());
+    CHECK(check_of(seal(encode(b))).ok && check_of(seal(encode(b))).revision == -1, "no revision block: accepted, unknown");
+    b = blocks_of("x");
+    b.pop_back();
+    CHECK(!check_of(seal(encode(b))).ok, "right hash, a required block missing: refused");
+    b = blocks_of("x");
+    b.push_back(b[1]);
+    CHECK(!check_of(seal(encode(b))).ok, "right hash, a key twice: refused");
+    std::string e = encode(blocks_of("x"));
+    CHECK(!check_of(seal(e.substr(0, e.size() - 3))).ok, "right hash, truncated block: refused");
+    CHECK(!check_of(seal(e + "abc")).ok, "right hash, bytes after the last block: refused");
+    b = blocks_of("x");
+    b[1].type = 99;
+    CHECK(!check_of(seal(encode(b))).ok, "right hash, unknown block type: refused");
+    std::string flipped = fake_main("x");
+    flipped[10] ^= 1;
+    CHECK(!check_of(flipped).ok, "one flipped byte: refused");
+    CHECK(!check_of("short").ok && !check_of("").ok, "tiny files refused");
+}
+
+// A crash at every step of an install, then recovery: the slot holds the old save or the new one, complete.
+static void crash_tests(const fs::path &root) {
+    const std::string o = fake_main("old one"), n = fake_main("new one");
+    put(root / "newsrc" / "main", n);
+    for (int had_old = 0; had_old < 2; had_old++)
+        for (int point = 1; point <= 4; point++)
+            for (int game_ran = 0; game_ran < 2; game_ran++) {
+                const fs::path prof = root / ("c" + std::to_string(had_old) + std::to_string(point) + std::to_string(game_ran));
+                std::string err, note, name, tag = std::string(had_old ? "with" : "no") + " old save, crash " + std::to_string(point) +
+                                                   (game_ran ? ", game started" : "");
+                if (had_old) {
+                    create_account_uid(prof, &err);
+                    name = save_dir_name(prof);
+                    put(prof / "save" / name / "main", o);
+                    put(prof / "save" / name / "extra.bin", "extra");
+                } else {
+                    fs::create_directories(prof);
+                }
+                save_tx_crash_after = point;
+                CHECK(!save_tx_install(prof, root / "newsrc", prof / "bk", "t1", &err), (tag + ": stops").c_str());
+                save_tx_crash_after = 0;
+                // The runtime makes account.uid and an empty save/<uid> when started on such a profile.
+                if (game_ran) {
+                    if (save_dir_name(prof).empty()) create_account_uid(prof, &err);
+                    fs::create_directories(prof / "save" / save_dir_name(prof));
+                }
+                CHECK(save_tx_recover(prof, prof / "rescue", &note, &err), (tag + ": recovers " + err).c_str());
+                CHECK(!fs::exists(prof / "save-import.journal"), (tag + ": journal gone").c_str());
+                if (!name.empty()) CHECK(save_dir_name(prof) == name, (tag + ": uid unchanged").c_str());
+                name = save_dir_name(prof);
+                const std::string now = name.empty() ? "" : get(prof / "save" / name / "main");
+                if (point < 4) CHECK(now == (had_old ? o : ""), (tag + ": old state").c_str());
+                else CHECK(now == n, (tag + ": new save").c_str());
+                if (had_old && point < 4) CHECK(get(prof / "save" / name / "extra.bin") == "extra", (tag + ": other files kept").c_str());
+                if (!had_old && point < 4 && !game_ran) CHECK(!fs::exists(prof / "account.uid"), (tag + ": no uid left").c_str());
+                size_t left = 0;
+                if (fs::exists(prof / "save"))
+                    for (auto &d : fs::directory_iterator(prof / "save"))
+                        if (d.path().filename().string()[0] == '.') left++;
+                CHECK(left == 0, (tag + ": no temp folders").c_str());
+            }
+    // The game saved something new after a crash that left the old save aside: nothing is deleted.
+    const fs::path prof = root / "rescue-case";
+    std::string err, note;
+    create_account_uid(prof, &err);
+    const std::string name = save_dir_name(prof);
+    put(prof / "save" / name / "main", o);
+    save_tx_crash_after = 3;
+    save_tx_install(prof, root / "newsrc", prof / "bk", "t2", &err);
+    save_tx_crash_after = 0;
+    put(prof / "save" / name / "main", "written by the game");
+    CHECK(save_tx_recover(prof, prof / "rescue", &note, &err), "recover after new game save");
+    CHECK(get(prof / "save" / name / "main") == "written by the game" && get(prof / "rescue" / name / "main") == o, "both saves kept");
+}
+
+// Optional: real saves, ZA_REAL_SAVES="path1;path2". Read only.
+static void real_tests(const fs::path &root) {
+    const char *env = std::getenv("ZA_REAL_SAVES");
+    if (!env) {
+        printf("skip: real saves (set ZA_REAL_SAVES)\n");
+        return;
+    }
+    std::string all = env;
+    size_t a = 0;
+    int n = 0;
+    while (a < all.size()) {
+        size_t b = all.find(';', a);
+        if (b == std::string::npos) b = all.size();
+        const fs::path src = fs::u8path(all.substr(a, b - a));
+        a = b + 1;
+        const std::string raw = get(src);
+        const ZaCheck c = check_of(raw);
+        printf("real: %s size 0x%llX revision %lld blocks %zu\n", src.filename().u8string().c_str(), (unsigned long long)c.size,
+               c.revision, c.blocks);
+        CHECK(c.ok && c.known_size, "real save accepted");
+        SlotStore st(root / ("real" + std::to_string(n)), [](const std::string &) { return false; });
+        st.create("R");
+        const std::string id = st.slots()[0].id;
+        const fs::path dir = root / ("realsrc" + std::to_string(n));
+        put(dir / "main", raw);
+        CHECK(st.import_save(id, dir, "20260103-000000"), ("real import " + st.last_error()).c_str());
+        const fs::path prof = st.slots()[0].folder;
+        CHECK(get(prof / "save" / save_dir_name(prof) / "main") == raw, "real main byte for byte");
+        CHECK(st.export_zip(id, root / "realout", "2026010" + std::to_string(n) + "-000000"), "real export");
+        CHECK(st.create("R2"), "slot");
+        const std::string id2 = st.slots()[1].id;
+        CHECK(st.import_save(id2, root / "realout" / ("2026010" + std::to_string(n) + "-000000-" + id + ".zip"), "20260103-000001"),
+              ("real LumenSave round trip " + st.last_error()).c_str());
+        const fs::path prof2 = st.slots()[1].folder;
+        CHECK(get(prof2 / "save" / save_dir_name(prof2) / "main") == raw && save_dir_name(prof2) != save_dir_name(prof),
+              "round trip byte for byte, own uid");
+        n++;
+    }
 }
 
 int main() {
     // sha256 known answer
     CHECK(sha256_hex((const unsigned char *)"abc", 3) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad", "sha256 abc");
-    CHECK(za_main_valid(fs::path()) == false, "missing main is invalid");
+    CHECK(!za_check_main(fs::path()).ok, "missing main is invalid");
 
     fs::path root = fs::current_path() / L"test-slots-проба";
     fs::remove_all(root);
@@ -99,7 +263,11 @@ int main() {
     CHECK(st.import_save(id, root / "Ryujinx" / "bis" / "user" / "save", "20260101-000005"), "Ryujinx tree");
     CHECK(st.import_source_kind() == "Ryujinx", "kind Ryujinx");
     CHECK(get(prof / "save" / name / "main") == g2, "Ryujinx main in place");
-    CHECK(fs::exists(root / "saves" / "backup" / "20260101-000005-import" / id / "save" / name / "main"), "previous save backed up");
+    bool backed = false;
+    for (auto &d : fs::directory_iterator(root / "saves" / "backup"))
+        if (d.path().filename().string().rfind("20260101-000005-import-", 0) == 0 && get(d.path() / id / "save" / name / "main") == good)
+            backed = true;
+    CHECK(backed, "previous save backed up byte for byte");
     const std::string g3 = fake_main("third");
     put(root / "yuzu" / "nand" / "user" / "save" / "0000000000000000" / "PROFILE" / "0100F43008C44000" / "main", g3);
     CHECK(st.import_save(id, root / "yuzu" / "nand", "20260101-000006") && st.import_source_kind() == "yuzu", "yuzu tree");
@@ -128,7 +296,9 @@ int main() {
     const std::string id2 = st.slots()[1].id;
     CHECK(st.import_save(id2, z, "20260102-000001"), "import zip into empty slot");
     CHECK(st.import_source_kind() == "ZIP Lumen", "kind ZIP Lumen");
-    CHECK(st.import_warning().empty(), "no warning for matching version");
+    // The synthetic save has a size no game version writes; that is the only thing to warn about.
+    CHECK(st.import_warning().find("2.0.2") == std::string::npos && st.import_warning().find("Размер") != std::string::npos,
+          "no version warning for a matching LumenSave");
     std::string name2 = save_dir_name(st.slots()[1].folder);
     CHECK(!name2.empty() && name2 != name, "second slot has its own uid");
     CHECK(get(st.slots()[1].folder / "save" / name2 / "main") == g4 + "" || get(st.slots()[1].folder / "save" / name2 / "main").size() > 32, "zip content landed");
@@ -157,6 +327,61 @@ int main() {
     // 7. pending commit
     fs::create_directories(prof / "save-tx" / "ready-1");
     CHECK(!st.import_save(id, src1, "20260102-000003"), "refused with a pending commit");
+
+    // 8. LumenSave hashes, hostile ZIP names, Ryujinx committed copy, links, copy history
+    fs::remove_all(prof / "save-tx");
+    {
+        std::string e;
+        std::vector<ZipItem> it;
+        ZipItem m; m.name = "manifest.json";
+        m.data = "{\"format\": \"LumenSave\", \"version\": 2, \"title_id\": \"0100F43008C44000\", \"game_version\": \"2.0.2\", "
+                 "\"entries\": [{\"path\": \"save/main\", \"size\": 1, \"sha256\": \"00\"}]}";
+        ZipItem f; f.name = "save/main"; f.data = fake_main("tampered");
+        it.push_back(m); it.push_back(f);
+        CHECK(zip_write(root / "t.lumensave", it, &e), "write tampered lumensave");
+        CHECK(!st.import_save(id, root / "t.lumensave", "20260102-000004"), "manifest mismatch refused");
+        for (const char *bad : {"save/CON", "save/nul.txt", "save/MAIN"}) {
+            std::vector<ZipItem> z2;
+            ZipItem a; a.name = "save/main"; a.data = "a";
+            ZipItem b2; b2.name = bad; b2.data = "b";
+            z2.push_back(a); z2.push_back(b2);
+            const fs::path zp = root / ("bad" + std::to_string(std::string(bad).size()) + std::string(1, bad[5]) + ".zip");
+            zip_write(zp, z2, &e);
+            CHECK(!zip_extract(zp, root / "bad-out" / std::string(1, bad[5]), &e), (std::string("ZIP name refused: ") + bad).c_str());
+        }
+        const fs::path ry0 = root / "ry2" / "bis" / "user" / "save" / "0000000000000001";
+        put(ry0 / "0" / "main", fake_main("committed"));
+        put(ry0 / "1" / "main", fake_main("working"));
+        CHECK(st.import_save(id, ry0, "20260102-000005") && get(prof / "save" / name / "main") == fake_main("committed"),
+              "Ryujinx: committed copy 0, not the newer 1");
+        const fs::path jk = root / "jk-meta";
+        put(jk / "main", fake_main("meta"));
+        put(jk / ".nx_save_meta.bin", "m");
+        put(jk / "sub" / "more.bin", "more");
+        CHECK(st.import_save(id, jk, "20260102-000006"), "import with extra files");
+        CHECK(!fs::exists(prof / "save" / name / ".nx_save_meta.bin") && get(prof / "save" / name / "sub" / "more.bin") == "more",
+              "game files kept, JKSV meta left out");
+        const auto copies = st.save_copies(id);
+        CHECK(!copies.empty(), "copies listed");
+        CHECK(!copies.empty() && st.import_save(id, copies[0].dir, "20260102-000007") &&
+                  get(prof / "save" / name / "main") == fake_main("committed"), "newest copy restored");
+        put(root / "outside" / "secret.txt", "s");
+        const fs::path lk = root / "linked";
+        put(lk / "main", fake_main("linked"));
+        // The test folder name is not ASCII: use relative names.
+        const fs::path cwd = fs::current_path();
+        fs::current_path(root);
+        const int made = std::system("cmd /c mklink /J linked\\j outside >nul");
+        fs::current_path(cwd);
+        CHECK(made == 0 && is_link(lk / "j"), "junction made and seen");
+        CHECK(!st.import_save(id, lk, "20260102-000008"), "source with a junction refused");
+        CHECK(get(prof / "save" / name / "main") == fake_main("committed"), "slot unchanged");
+        fs::remove(lk / "j");
+        CHECK(fs::exists(root / "outside" / "secret.txt"), "junction target untouched");
+    }
+    crash_tests(root / "crash");
+    format_tests();
+    real_tests(root);
 
     fs::remove_all(root);
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
