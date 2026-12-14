@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "host.h"
+#include "pltdirect.h"
 
 #define MAX_HOSTFN 4096   // dispatch.c holds HOST_CAP / 2 host functions
 #define MAX_ADDED 64
@@ -191,6 +192,12 @@ static void return_sentinel(Cpu *c) {
              (unsigned long long)c->x[0]);
 }
 
+_Static_assert(RT_PLT_HOSTFN_BASE == RT_HOSTFN_BASE && RT_PLT_HOSTFN_SLOTS == RT_RET_HOST - RT_HOSTFN_BASE,
+               "pltdirect.h and host.h disagree on the host-function window");
+
+// A PLT stub bound at lift time whose GOT word is a window slot (pltdirect.h RT_PLT_DIRECT).
+void rt_hostfn_entry(Cpu *c) { __attribute__((musttail)) return hostfn_entry(c); }
+
 void hostfn_seal(void) {
     static RtModule mods[16];   // kept by the dispatcher
     if (sealed) return;
@@ -198,6 +205,7 @@ void hostfn_seal(void) {
     sealed = 1;
     int n = rt_linked_modules(mods, 16);
     rt_dispatch_init(mods, n);
+    rt_plt_check();   // the GOT slots as ldr_load bound them
 }
 
 uint64_t hostfn_calls(void) {
