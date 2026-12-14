@@ -114,6 +114,8 @@ bool copy_save_tree(const fs::path &src, const fs::path &dst, std::string *err) 
         fs::create_directories(to.parent_path(), ec);
         fs::copy_file(f.abs, to, fs::copy_options::none, ec);
         std::string a, b;
+        std::error_code pe;
+        fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, pe);
         if (ec || !flush_file(to) || !file_sha256(f.abs, &a) || !file_sha256(to, &b) || a != b) {
             if (err) *err = "копия не совпала с оригиналом или не записалась: " + f.rel;
             return false;

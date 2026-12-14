@@ -62,6 +62,12 @@ bool present(const fs::path &p) {
     std::error_code ec;
     return fs::exists(p, ec);
 }
+bool commit_waiting(const fs::path &profile) {
+    std::error_code ec;
+    for (fs::directory_iterator it(profile / "save-tx", ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().filename().u8string().rfind("ready-", 0) == 0) return true;
+    return false;
+}
 bool empty_or_absent(const fs::path &p) {
     std::error_code ec;
     return !fs::exists(p, ec) || (fs::is_directory(p, ec) && fs::is_empty(p, ec));
@@ -136,7 +142,7 @@ bool save_tx_recover(const fs::path &profile, const fs::path &rescue_dir, std::s
     fs::remove_all(staging, ec);
     fs::remove_all(profile / (".uid-" + token), ec);
     if (!installed && j["new_uid"] == "1" && empty_or_absent(target) && save_dir_name(profile) == uid &&
-        !present(profile / "save-tx" / "ready-1")) {
+        !commit_waiting(profile)) {
         fs::remove(target, ec);
         fs::remove(profile / "account.uid", ec);
     }
@@ -191,7 +197,7 @@ bool save_tx_install(const fs::path &profile, const fs::path &source, const fs::
     auto undo = [&](const std::string &m) {
         std::string n, e;
         if (!save_tx_recover(profile, backup_dir / "rescue", &n, &e)) return fail(m + ". " + e);
-        return fail(m);
+        return fail(n.empty() ? m : m + ". " + n);
     };
     if (new_uid) {
         fs::rename(profile / (".uid-" + token) / "account.uid", profile / "account.uid", ec);

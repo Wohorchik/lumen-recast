@@ -1291,14 +1291,20 @@ static void slot_store_save() {
 static void note_running_slot() {
     g_running_slot.clear();
     Item *pi = profile_item();
-    if (!pi || pi->value.empty()) return;
-    for (const Slot &sl : slots_store().slots())
-        if (sl.folder.u8string() == pi->value) g_running_slot = sl.id;
+    // The same folder launch_game gives the game: an unset profile_dir is "profile" next to it (the first slot).
+    const std::filesystem::path dir(g_game.dir);
+    const std::filesystem::path used =
+        !pi || pi->value.empty() ? dir / L"profile" : dir / std::filesystem::path(widen(pi->value));
+    for (const Slot &sl : slots_store().slots()) {
+        std::error_code ec;
+        if (sl.folder == used || std::filesystem::equivalent(sl.folder, used, ec)) g_running_slot = sl.id;
+    }
 }
 
 // An interrupted save import is settled before the game reads the slot.
 static bool settle_imports(std::string *err) {
     const std::string done = slots_store().recover();
+    if (!done.empty()) slot_say(done, true);
     if (g_running_slot.empty() || !slots_store().import_unfinished(g_running_slot)) return true;
     *err = "Не удалось завершить прерванный импорт сохранения. " + done;
     return false;
@@ -1408,7 +1414,14 @@ static void slots_block(float s) {
     static bool restore_armed;
     if (pick && (copies_for != pick->id || ImGui::GetTime() - copies_at > 3.0)) {
         if (copies_for != pick->id) copy_sel = 0, restore_armed = false;
+        const std::filesystem::path chosen =
+            copies_for == pick->id && copy_sel < (int)copies.size() ? copies[copy_sel].dir : std::filesystem::path();
         copies = st.save_copies(pick->id);
+        // The list moves when a new copy appears: keep the same copy selected, or start over.
+        bool kept = chosen.empty();
+        for (int i = 0; i < (int)copies.size(); i++)
+            if (copies[i].dir == chosen) copy_sel = i, kept = true;
+        if (!kept) copy_sel = 0, restore_armed = false;
         copies_for = pick->id;
         copies_at = ImGui::GetTime();
     }

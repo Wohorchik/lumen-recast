@@ -379,6 +379,44 @@ int main() {
         fs::remove(lk / "j");
         CHECK(fs::exists(root / "outside" / "secret.txt"), "junction target untouched");
     }
+    // 9. review findings
+    {
+        const fs::path pk = root / "pick";
+        put(pk / "main", fake_main("picked"));
+        put(pk / "0100F43008C44000" / "x" / "main", fake_main("other"));
+        put(pk / "holiday.jpg", "j");
+        CHECK(st.import_save(id, pk / "main", "20260102-000009") && get(prof / "save" / name / "main") == fake_main("picked"),
+              "a picked main file is the one imported");
+        CHECK(!fs::exists(prof / "save" / name / "holiday.jpg"), "its neighbours are left alone");
+        CHECK(st.export_zip(id, root / "out2", "20260102-000010"), "export for the unlisted-file case");
+        std::string e;
+        CHECK(zip_extract(root / "out2" / ("20260102-000010-" + id + ".zip"), root / "un2", &e), "unzip it");
+        std::vector<ZipItem> it;
+        ZipItem m; m.name = "manifest.json"; m.data = get(root / "un2" / "manifest.json");
+        ZipItem a; a.name = "save/main"; a.data = get(root / "un2" / "save" / "main");
+        ZipItem b2; b2.name = "0100F43008C44000/main"; b2.data = fake_main("unlisted");
+        it = {m, a, b2};
+        CHECK(zip_write(root / "extra.zip", it, &e), "write zip with an unlisted save");
+        CHECK(st.import_save(id2, root / "extra.zip", "20260102-000011"), "import it");
+        CHECK(get(st.slots()[1].folder / "save" / name2 / "main") == a.data, "only the listed save is imported");
+        const fs::path ro = root / "ro";
+        put(ro / "main", fake_main("read only"));
+        put(ro / "extra", "e");
+        fs::permissions(ro / "main", fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+        fs::permissions(ro / "extra", fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
+        CHECK(st.import_save(id, ro, "20260102-000012"), ("import read-only files " + st.last_error()).c_str());
+        CHECK(st.import_save(id, src1.parent_path() / "jk-meta", "20260102-000013"), "import over them");
+        fs::permissions(ro / "main", fs::perms::owner_write, fs::perm_options::add);
+        fs::permissions(ro / "extra", fs::perms::owner_write, fs::perm_options::add);
+        SlotStore s3(root / "reuse", [](const std::string &) { return false; });
+        s3.create("one");
+        put(root / "one-src" / "main", fake_main("one"));
+        s3.import_save("slot-1", root / "one-src", "20260102-000014");
+        s3.import_save("slot-1", root / "one-src", "20260102-000015");
+        CHECK(s3.remove("slot-1", "one", "20260102-000016"), "remove it");
+        CHECK(s3.create("two") && s3.slots()[0].id != "slot-1" && s3.save_copies(s3.slots()[0].id).empty(),
+              "a new slot gets a new number and no old copies");
+    }
     crash_tests(root / "crash");
     format_tests();
     real_tests(root);

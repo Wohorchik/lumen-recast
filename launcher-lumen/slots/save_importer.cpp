@@ -110,7 +110,14 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
             if (!zip_extract(src, out->temp, &zerr)) return fail("не удалось распаковать ZIP: " + zerr);
             scan = out->temp;
         } else if (src.filename() == "main") {
-            scan = src.parent_path();
+            // One picked file: that file, and the game's "backup" next to it. Nothing else from its folder.
+            out->temp = tmp_parent / ("file-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+            fs::create_directories(out->temp, ec);
+            if (is_link(src) || !fs::copy_file(src, out->temp / "main", ec) || ec) return fail("не удалось прочитать файл main");
+            const fs::path second = src.parent_path() / "backup";
+            if (fs::is_regular_file(second, ec) && !is_link(second) && za_check_main(second).ok)
+                fs::copy_file(second, out->temp / "backup", ec);
+            scan = out->temp;
         } else {
             return fail("нужна папка, ZIP или файл main");
         }
@@ -141,9 +148,15 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
         valid.push_back({dir, depth, lower_path(dir).find("0100f43008c44000") != std::string::npos,
                          fs::last_write_time(dir / "main", e2), c});
     };
-    consider(scan, 0);
     size_t visited = 0;
-    std::vector<std::pair<fs::path, int>> dirs{{scan, 0}};
+    std::vector<std::pair<fs::path, int>> dirs;
+    if (lumen) {
+        // Only what the manifest lists (save/) may be imported.
+        if (!is_link(scan / "save")) consider(scan / "save", 1);
+    } else {
+        consider(scan, 0);
+        dirs.push_back({scan, 0});
+    }
     while (!dirs.empty()) {
         const auto d = dirs.back();
         dirs.pop_back();

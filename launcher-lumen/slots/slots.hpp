@@ -68,7 +68,7 @@ public:
     // changes; the swap is journaled (save_tx.hpp).
     bool import_save(const std::string &id, const std::filesystem::path &src, const std::string &stamp);
 
-    // Export as a ZIP: dest_parent/<stamp>-<id>.zip with manifest.json (format LumenSave, version 1, title_id,
+    // Export as a ZIP: dest_parent/<stamp>-<id>.zip with manifest.json (format LumenSave, version 2, title_id,
     // game_version) and save/<files>. No account UID inside: it is the machine's, not the save's.
     bool export_zip(const std::string &id, const std::filesystem::path &dest_parent, const std::string &stamp);
 
@@ -100,6 +100,7 @@ private:
     bool guard(const std::string &id, const char *what);   // false when the slot is running or unknown
     bool pending_commit(const std::filesystem::path &profile) const;
     std::string new_id() const;
+    std::filesystem::path rescue_dir(const std::string &id) const;
     std::filesystem::path root_;
     IsRunning is_running_;
     std::vector<Slot> slots_;

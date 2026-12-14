@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 #include <cstring>
+#include <ctime>
 
 #include "save_fs.hpp"
 #include "save_importer.hpp"
@@ -32,6 +33,35 @@ std::string random_token() {
     char b[12];
     std::snprintf(b, sizeof b, "%08x", v);
     return b;
+}
+
+std::string format_stamp(const std::tm &t) {
+    char b[32];
+    std::strftime(b, sizeof b, "%Y%m%d-%H%M%S", &t);
+    return b;
+}
+std::tm local_tm(std::time_t t) {
+    std::tm out{};
+#ifdef _WIN32
+    localtime_s(&out, &t);
+#else
+    localtime_r(&t, &out);
+#endif
+    return out;
+}
+// The game names its save-backup folders in UTC (fs_host.c); ours are local time.
+std::string local_from_utc(const std::string &stamp) {
+    std::tm t{};
+    if (std::sscanf(stamp.c_str(), "%4d%2d%2d-%2d%2d%2d", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &t.tm_sec) != 6)
+        return stamp;
+    t.tm_year -= 1900;
+    t.tm_mon -= 1;
+#ifdef _WIN32
+    const std::time_t u = _mkgmtime(&t);
+#else
+    const std::time_t u = timegm(&t);
+#endif
+    return u == (std::time_t)-1 ? stamp : format_stamp(local_tm(u));
 }
 
 const char *kHeader = "# TotK launcher slots v1";
@@ -79,6 +109,20 @@ std::string SlotStore::new_id() const {
             if (v > n) n = v;
         }
     }
+    // Numbers of removed slots stay taken: their copies are still in backup/ and _deleted/.
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(root_ / "backup", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e;
+        for (std::filesystem::directory_iterator u(it->path(), e), uend; !e && u != uend; u.increment(e)) {
+            const std::string name = u->path().filename().u8string();
+            if (name.rfind("slot-", 0) == 0) n = std::max(n, std::atoi(name.c_str() + 5));
+        }
+    }
+    for (std::filesystem::directory_iterator it(root_ / "_deleted", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().u8string();
+        const size_t at = name.rfind("slot-");
+        if (at != std::string::npos) n = std::max(n, std::atoi(name.c_str() + at + 5));
+    }
     return "slot-" + std::to_string(n + 1);
 }
 
@@ -113,6 +157,10 @@ bool SlotStore::load() {
     return true;
 }
 
+std::filesystem::path SlotStore::rescue_dir(const std::string &id) const {
+    return root_ / "backup" / (format_stamp(local_tm(std::time(nullptr))) + "-recovered-" + random_token()) / id / "save";
+}
+
 bool SlotStore::import_unfinished(const std::string &id) const {
     const Slot *s = find(id);
     std::error_code ec;
@@ -121,11 +169,10 @@ bool SlotStore::import_unfinished(const std::string &id) const {
 
 std::string SlotStore::recover() {
     std::string all;
-    std::random_device rd;
     for (const Slot &s : slots_) {
         if (is_running_ && is_running_(s.id)) continue;
         std::string note, err;
-        const fs::path rescue = root_ / "backup" / ("recovered-" + std::to_string(rd())) / s.id;
+        const fs::path rescue = rescue_dir(s.id);
         if (!save_tx_recover(s.folder, rescue, &note, &err)) all += s.name + ": " + err + " ";
         else if (!note.empty()) all += s.name + ": " + note + " ";
     }
@@ -310,7 +357,7 @@ bool SlotStore::export_save(const std::string &id, const fs::path &dest_parent, 
     if (!guard(id, "export")) return false;
     const fs::path profile = find(id)->folder;
     std::string note, rerr;
-    if (!save_tx_recover(profile, root_ / "backup" / ("recovered-" + random_token()) / id, &note, &rerr)) {
+    if (!save_tx_recover(profile, rescue_dir(id), &note, &rerr)) {
         error_ = rerr;
         return false;
     }
@@ -386,7 +433,7 @@ bool SlotStore::export_zip_impl(const std::string &id, const fs::path &dest_pare
     if (!guard(id, "export")) return false;
     const fs::path profile = find(id)->folder;
     std::string note, rerr;
-    if (!save_tx_recover(profile, root_ / "backup" / ("recovered-" + random_token()) / id, &note, &rerr)) {
+    if (!save_tx_recover(profile, rescue_dir(id), &note, &rerr)) {
         error_ = rerr;
         return false;
     }
@@ -455,7 +502,7 @@ bool SlotStore::import_save_impl(const std::string &id, const fs::path &src, con
     const fs::path backup = root_ / "backup" / (stamp + "-import-" + token.substr(stamp.size() + 1)) / id;
     std::error_code ec;
     std::string note, why;
-    if (!save_tx_recover(profile, backup / "recovered", &note, &why)) {
+    if (!save_tx_recover(profile, rescue_dir(id), &note, &why)) {
         error_ = why;
         return false;
     }
@@ -511,7 +558,7 @@ std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
     }
     // The game's own copies: <profile>/save-backup/<stamp>/
     for (fs::directory_iterator it(s->folder / "save-backup", ec), end; !ec && it != end; it.increment(ec))
-        add(it->path(), it->path().filename().u8string().substr(0, 15), "копия игры");
+        add(it->path(), local_from_utc(it->path().filename().u8string().substr(0, 15)), "копия игры");
     std::sort(out.begin(), out.end(), [](const SaveCopy &a, const SaveCopy &b) { return a.stamp > b.stamp; });
     return out;
 }
