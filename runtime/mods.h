@@ -29,6 +29,8 @@ typedef struct {
     int kind, enabled;
     ModProblem problem;
     uint32_t replaced, added, overridden;   // romfs.c: files served (replacing / added), files a higher mod serves
+    uint32_t trpfd_ignored;                 // 1 when it ships its own arc/data.trpfd, which the port replaces by one table
+                                            // built from the game's and every mod's file paths (romfs.c trpfd_overlay)
     uint32_t other_version;                 // files for another game version (RomFS *.Product.<n>.*, ExeFS patches
                                             // for another build), not used
     char overridden_by[256];                // the first higher mod that took one of its files
