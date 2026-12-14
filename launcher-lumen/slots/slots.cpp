@@ -554,7 +554,8 @@ std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
         std::error_code e;
         const std::string label = it->path().filename().u8string();
         for (fs::directory_iterator u(it->path() / id / "save", e), uend; !e && u != uend; u.increment(e))
-            add(u->path(), label.substr(0, 15), "перед импортом");
+            add(u->path(), label.substr(0, 15),
+                label.find("-recovered-") != std::string::npos ? "убрано после сбоя" : "перед импортом");
     }
     // The game's own copies: <profile>/save-backup/<stamp>/
     for (fs::directory_iterator it(s->folder / "save-backup", ec), end; !ec && it != end; it.increment(ec))

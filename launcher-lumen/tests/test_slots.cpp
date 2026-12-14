@@ -406,6 +406,10 @@ int main() {
         fs::permissions(ro / "extra", fs::perms::owner_write | fs::perms::group_write | fs::perms::others_write, fs::perm_options::remove);
         CHECK(st.import_save(id, ro, "20260102-000012"), ("import read-only files " + st.last_error()).c_str());
         CHECK(st.import_save(id, src1.parent_path() / "jk-meta", "20260102-000013"), "import over them");
+        fs::permissions(ro / "extra", fs::perms::owner_write, fs::perm_options::add);
+        fs::permissions(ro / "main", fs::perms::owner_write, fs::perm_options::remove);
+        CHECK(st.import_save(id, ro / "main", "20260102-000017") && !fs::exists(root / "saves" / "_import-tmp"),
+              "a read-only picked file leaves no temp files");
         fs::permissions(ro / "main", fs::perms::owner_write, fs::perm_options::add);
         fs::permissions(ro / "extra", fs::perms::owner_write, fs::perm_options::add);
         SlotStore s3(root / "reuse", [](const std::string &) { return false; });

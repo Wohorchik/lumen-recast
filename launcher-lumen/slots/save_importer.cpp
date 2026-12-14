@@ -117,6 +117,9 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
             const fs::path second = src.parent_path() / "backup";
             if (fs::is_regular_file(second, ec) && !is_link(second) && za_check_main(second).ok)
                 fs::copy_file(second, out->temp / "backup", ec);
+            // A read-only source must not leave temp files that cannot be deleted.
+            for (const char *name : {"main", "backup"})
+                fs::permissions(out->temp / name, fs::perms::owner_write, fs::perm_options::add, ec);
             scan = out->temp;
         } else {
             return fail("нужна папка, ZIP или файл main");
