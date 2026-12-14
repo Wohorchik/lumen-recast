@@ -265,6 +265,7 @@ uint64_t res_heap_extra_bytes(void);                       // added to the appli
 uint64_t res_tex_heap_extra_bytes(void);                   // TOTK_TEX_HEAP_EXTRA_MB: added to the application pool and
                                                            // the heap cap (mem_init), 2 MiB steps; 0 = none
 void res_init(void);                                       // after rt_patches_init
+double res_scene_share(void);                              // Z-A: the share of its full-size targets the scene is drawn at (0: the game's own)
 float res_dlss_lod_bias(void);                             // TOTK_DLSS upscaling: texture LOD bias (<= 0)
 void res_sizes(unsigned out[2], unsigned scene[2]);      // the output and scene sizes in effect: the game's own
 int res_is_16x9(unsigned w, unsigned h);                   // within 1% of 16:9

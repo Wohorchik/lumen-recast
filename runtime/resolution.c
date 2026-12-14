@@ -16,6 +16,7 @@
 #include "cfg.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "vk_dlaa.h"
 
 #define BASE_W 1920
 #define BASE_H 1080
@@ -91,6 +92,7 @@ static double dlss_share(const char *m) {
     return 0;
 }
 
+int za_res_screen(unsigned *w, unsigned *h);
 static void decide(void) {
     if (R.decided) return;
     R.decided = 1;
@@ -104,6 +106,10 @@ static void decide(void) {
         R.oh = h & ~1u;
     } else {
         rt_log("resolution: TOTK_OUTPUT_RES=%s is not <width>x<height> in 1280x720..7680x4320; 1920x1080", o);
+    }
+    {   // TOTK_ZA_RES: the game itself sizes its screen and targets so
+        unsigned zw, zh;
+        if (za_res_screen(&zw, &zh)) R.ow = zw, R.oh = zh;
     }
     const char *s = cfg_value("TOTK_RENDER_SCALE");
     double k = 5.0 / 6.0;
@@ -170,12 +176,16 @@ static uint64_t cfg_tex_heap_kib(void) {
 uint64_t res_tex_heap_extra_bytes(void) { return ((cfg_tex_heap_kib() << 10) + 0x1fffff) & ~0x1fffffull; }
 
 // ---- start
+void za_res_init(void);
 void za_drs_init(void);   // (za_drs.c: TOTK_ZA_NODRS pins the game's dynamic resolution to the full target; off by default)
 
 void res_init(void) {
+    za_res_init();
     za_drs_init();
     decide();
-    rt_log("resolution: the game's own (output 1920x1080, scene 1600x900)");
+    unsigned zw, zh;
+    if (za_res_screen(&zw, &zh)) rt_log("resolution: the game is asked for a %ux%u screen (TOTK_ZA_RES)", zw, zh);
+    else rt_log("resolution: the game's own (output 1920x1080, scene 1600x900)");
 }
 
 // DLSS upscaling: textures are sampled for the output's resolution, not the scene's (NVIDIA's DLSS guide: a mip bias
@@ -183,6 +193,15 @@ void res_init(void) {
 float res_dlss_lod_bias(void) {
     decide();
     return R.dlss_k ? (float)log2(R.dlss_k) : 0.0f;
+}
+
+double za_scene_share(void);   // (za_drs.c: TOTK_ZA_SCENE_SCALE)
+
+// The share of the full-size targets the game's scene is drawn at, live: a DLSS mode other than dlaa (while DLAA runs and
+// the DLSS library is there) stands for its own share, else TOTK_ZA_SCENE_SCALE; 0: the game's own sizes.
+double res_scene_share(void) {
+    double k = vk_dlaa_usable() ? dlss_share(cfg_value("TOTK_DLSS")) : 0;
+    return k > 0 ? k : za_scene_share();
 }
 
 // 16:9 within 1% (1366x768 counts): the shape the game's own layouts and camera are made for.
@@ -202,8 +221,10 @@ void res_wanted(unsigned out[2]) {
     out[0] = R.ow, out[1] = R.oh;
 }
 
-// The output and scene sizes in effect: the game's own.
+// The output and scene sizes in effect: the game's own, or the screen TOTK_ZA_RES asks the game for.
 void res_sizes(unsigned out[2], unsigned scene[2]) {
-    out[0] = BASE_W, out[1] = BASE_H;
+    unsigned zw, zh;   // (not TOTK_OUTPUT_RES: the game draws 1920x1080 targets whatever the display is)
+    if (za_res_screen(&zw, &zh)) out[0] = zw, out[1] = zh;
+    else out[0] = BASE_W, out[1] = BASE_H;
     scene[0] = SCENE_W, scene[1] = SCENE_H;
 }
