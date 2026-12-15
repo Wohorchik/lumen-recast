@@ -142,9 +142,10 @@ static void present_image(const tex_t *t, const int crop[4], uint64_t at_ns, uin
 // ---- Asynchronous replay
 enum { RI_SUBMIT, RI_PRESENT, RI_RELEASE };
 typedef struct {
-    int kind, n, has_crop, crop[4];
+    int kind, n, has_crop, crop[4], early;
     uint64_t value, submit_no, at, queued;
     uint64_t *h;
+    struct Snap *snap;   // RI_SUBMIT: the uniform blocks as of the submit call (vk_usnap.c)
     const tex_t *tex;   // RI_RELEASE: a copy the item owns (the game may reuse the object's memory)
 } ReplayItem;
 #define RQ_CAP 1024   // a frame queues 1 submit and 1 present, and up to a few hundred releases
@@ -216,7 +217,9 @@ static void replay_main(void *arg) {
         plat_cond_broadcast(&rcv);
         plat_mutex_unlock(&rl);
         if (it.kind == RI_SUBMIT) {
+            if (it.early) vk_usnap_preset(it.snap);
             uint64_t f = submit_sync(it.h, it.n);
+            vk_usnap_preset_clear();
             if (f != it.value)
                 rt_fatal("vk: replayed submission signalled %llu, queued as %llu", (unsigned long long)f,
                          (unsigned long long)it.value);
@@ -402,6 +405,7 @@ static uint64_t vk_be_submit(const uint64_t *handles, int n) {
         it.h = malloc(sizeof *it.h * (size_t)n);
         if (!it.h) rt_fatal("vk: out of memory (replay queue)");
         memcpy(it.h, handles, sizeof *it.h * (size_t)n);
+        if ((it.early = vk_usnap_early())) it.snap = vk_usnap_capture(it.h, n, 0);   // now, not at replay: the game rewrites its uniform blocks after the submit
     }
     return replay_enqueue(&it);
 }
