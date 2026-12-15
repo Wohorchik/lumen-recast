@@ -1,0 +1,111 @@
+# CI uses no game data: only the repository's own files, synthetic test fixtures and the pinned llvm-mingw compiler.
+# Nothing here reads, downloads or builds anything from the game (no recomp/gen.py, no generated/, no romfs, no keys).
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene:
+    name: Repository and translation checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: No game content, keys or generated code in the repository
+        run: python tools/check_content.py
+      - name: Settings documentation matches the code
+        run: python tests/settings_doc_check.py
+      - name: Russian translation structure
+        run: python tools/ci/validate_translation.py
+
+  python-312:
+    name: Python 3.12 tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/requirements.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r tools/requirements.txt flatbuffers
+      - name: Synthetic tests
+        run: |
+          python tests/exefs_patches_test.py
+          python tests/game_profile_test.py
+          python tests/trpfd_unlist_check.py
+          python tests/extract_game_romfs_test.py
+          python tests/pack_shader_cache_test.py
+
+  python-314:
+    name: Python 3.14 tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: tools/requirements-py314.txt
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r tools/requirements-py314.txt
+      - name: Synthetic tests
+        run: |
+          python tests/za_recon_test.py
+          python tests/ncz_test.py
+
+  launcher-windows:
+    name: Windows launcher build and C++ tests
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Cache the pinned llvm-mingw archive
+        uses: actions/cache@v4
+        with:
+          path: toolchain/release-dl
+          key: llvm-mingw-20261020-fd5462b7
+      - name: Build LumenRecast.exe (same code as the release)
+        run: python tools/ci/build_launcher.py build/ci-launcher
+      - name: Build and run launcher unit tests
+        shell: pwsh
+        working-directory: launcher-lumen
+        run: |
+          $clang = (Resolve-Path "../build/ci-launcher/llvm/bin/x86_64-w64-mingw32-clang++.exe").Path
+          & $clang -std=c++17 -static tests/test_ini.cpp ini.cpp -o "$env:RUNNER_TEMP/test_ini.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $clang -std=c++17 -static tests/test_backup.cpp -o "$env:RUNNER_TEMP/test_backup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/test_ini.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/test_backup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload launcher
+        uses: actions/upload-artifact@v4
+        with:
+          name: LumenRecast-launcher-${{ github.sha }}
+          path: |
+            build/ci-launcher/LumenRecast.exe
+            build/ci-launcher/launcher-bg.png
+          if-no-files-found: error
+          retention-days: 3
