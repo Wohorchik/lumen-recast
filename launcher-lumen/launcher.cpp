@@ -920,6 +920,7 @@ static bool button(const char *label, bool primary, float width, float height = 
 // ---------------------------------------------------------------------------------------------------- screens
 
 enum Screen { S_START, S_SETTINGS, S_SETUP };
+static void report_controls(ImVec2 size, float s);   // the start screen's report button and dump switch (below)
 static Screen g_screen = S_START;
 static int g_page = P_MAIN;
 static std::string g_message;   // one line under the buttons: errors and results
@@ -1850,6 +1851,7 @@ static void frame(ImVec2 size, float s) {
     }
     setup_poll();
     if (g_screen == S_START) g_bg ? screen_start_art(size, s) : screen_start(size, s);
+    if (g_screen == S_START && !g_run.running) report_controls(size, s);
     else if (g_screen == S_SETUP) screen_setup(size, s);
     else screen_settings(size, s);
     ImGui::End();
@@ -1859,7 +1861,7 @@ static void frame(ImVec2 size, float s) {
 
 // Builds the report of one session with installer\report_collect.py (the bundled Python, no network). Returns the ZIP
 // path, or "" with the reason in *why. Dumps are included only when the player chose the extended level.
-static std::wstring build_report(const std::wstring &session, std::wstring *why) {
+static std::wstring build_report(const std::wstring &session, const wchar_t *level, std::wstring *why) {
     const std::wstring &dir = g_game.dir;
     std::wstring py = exe_dir() + L"\\python\\python.exe";
     std::wstring script = exe_dir() + L"\\installer\\report_collect.py";
@@ -1872,7 +1874,6 @@ static std::wstring build_report(const std::wstring &session, std::wstring *why)
     wchar_t stamp[32];
     swprintf(stamp, 32, L"%04u%02u%02u-%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     std::wstring out = dir + L"\\reports\\report-" + stamp + L".zip";
-    std::wstring level = report::dump_consent(dir) ? L"extended" : L"standard";
     std::wstring cmd = L"\"" + py + L"\" -X utf8 -I \"" + script + L"\" --session \"" + session + L"\" --root \"" +
                        dir + L"\" --level " + level + L" --out \"" + out + L"\" --prune \"" + dir + L"\\reports\"";
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
@@ -1914,7 +1915,7 @@ static void mark_offered(const std::wstring &session) {
 static void ask_and_build(HWND owner, const std::wstring &session, const std::wstring &question) {
     if (MessageBoxW(owner, question.c_str(), L"Lumen Recast", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
     std::wstring why;
-    std::wstring zip = build_report(session, &why);
+    std::wstring zip = build_report(session, report::dump_consent(g_game.dir) ? L"extended" : L"standard", &why);
     if (zip.empty()) {
         MessageBoxW(owner, why.c_str(), L"Lumen Recast: отчёт не собран", MB_OK | MB_ICONWARNING);
         return;
@@ -1970,6 +1971,72 @@ static void offer_stale_sessions(const std::wstring &dir) {
     if (newest.empty()) return;
     ask_and_build(nullptr, newest, L"Прошлый запуск Lumen Recast завершился неожиданно. Собрать отчёт?");
     mark_offered(newest);
+}
+
+// The newest session folder of this install ("" when the game has not run here yet).
+static std::wstring newest_session() {
+    std::wstring base = g_game.dir + L"\\reports\\sessions\\*";
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW(base.c_str(), &fd);
+    if (find == INVALID_HANDLE_VALUE) return L"";
+    std::wstring newest;
+    FILETIME best = {};
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+        if (newest.empty() || CompareFileTime(&fd.ftLastWriteTime, &best) > 0) {
+            newest = fd.cFileName;
+            best = fd.ftLastWriteTime;
+        }
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    return newest.empty() ? L"" : g_game.dir + L"\\reports\\sessions\\" + newest;
+}
+
+// "Сообщить о проблеме": a standard report (no dump) of the newest session, for a problem that did not end the game.
+static void report_problem() {
+    std::wstring session = newest_session();
+    if (session.empty()) {
+        MessageBoxW(g_hwnd, L"Записей о запусках игры ещё нет. Сначала запустите игру.", L"Lumen Recast",
+                    MB_OK | MB_ICONINFORMATION);
+        return;
+    }
+    std::wstring why;
+    std::wstring zip = build_report(session, L"standard", &why);
+    if (zip.empty()) {
+        MessageBoxW(g_hwnd, why.c_str(), L"Lumen Recast: отчёт не собран", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    std::wstring text = L"Отчёт сохранён:\n" + zip + L"\n\nОткрыть папку с отчётами?";
+    if (MessageBoxW(g_hwnd, text.c_str(), L"Lumen Recast", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+        ShellExecuteW(nullptr, L"open", (g_game.dir + L"\\reports").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// The player's switch for dumps (reports\dump-consent.txt: "1" on, anything else off). Read once per start of the
+// launcher and written when the switch changes; the game reads it at its next start.
+static void write_consent(bool on) {
+    CreateDirectoryW((g_game.dir + L"\\reports").c_str(), nullptr);
+    HANDLE f = CreateFileW((g_game.dir + L"\\reports\\dump-consent.txt").c_str(), GENERIC_WRITE, 0, nullptr,
+                           CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return;
+    char c = on ? '1' : '0';
+    DWORD w = 0;
+    WriteFile(f, &c, 1, &w, nullptr);
+    CloseHandle(f);
+}
+
+static void report_controls(ImVec2 size, float s) {
+    static bool consent, loaded;
+    if (!loaded) {
+        consent = report::dump_consent(g_game.dir);
+        loaded = true;
+    }
+    ImGui::SetCursorPos(ImVec2(size.x - 380 * s, 44 * s));
+    ImGui::BeginGroup();
+    if (ImGui::SmallButton("Сообщить о проблеме")) report_problem();
+    if (ImGui::Checkbox("Дампы при зависании и сбое (большие файлы, с согласия)", &consent)) write_consent(consent);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Дамп содержит фрагменты памяти игры и строки окружения. Включайте, если разработчик попросил.");
+    ImGui::EndGroup();
 }
 
 // ---------------------------------------------------------------------------------------------------- window
