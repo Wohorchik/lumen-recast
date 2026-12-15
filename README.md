@@ -4,9 +4,20 @@
 
 A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game's ARM64 code is statically recompiled to a native Windows x86-64 program, and its NVN graphics calls run on Vulkan. The port grows out of totk-pc-recomp and uses code and design from the LAS Recomp, MacNativeGames and other projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+[![CI](https://github.com/wohorchik/lumen-recast/actions/workflows/ci.yml/badge.svg)](https://github.com/wohorchik/lumen-recast/actions/workflows/ci.yml)
+
 **Windows only. Linux is not supported and has not been tested.**
 
 **Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; prebuilt archives go under Releases when they are published.
+
+## Features
+
+- **60 fps.** The game's own 30 fps mode is raised to 60 (`fps_limit` 30 or 60, switchable while the game runs).
+- **DLAA and DLSS.** DLAA anti-aliasing is on by default when `nvngx_dlss.dll` is present (it is not shipped, see below); DLSS Quality, Balanced and Performance draw a smaller 3D scene and are new and lightly tested.
+- **Mouse and keyboard.** Mouse camera with adjustable sensitivity, keyboard bindings, remapping, plus gamepad support with Nintendo or Xbox button layouts and PC or PlayStation button prompts ([docs/controls.md](docs/controls.md)).
+- **Russian language.** `ru-patcher/` builds a Russian mod from your own RomFS, with Cyrillic menu fonts.
+- **Mods.** Replacement-file (RomFS) mods for Switch emulators are loaded from the `mods` folder, and the menu can switch them on and off and set their order. Mods that change the same archived files get one merged file index ([docs/mods.md](docs/mods.md)). Mods that patch code do not work.
+- **Save slots.** The launcher keeps several save slots and can export a slot's save to a folder or import one from a folder (a backup is made first; the game must be closed).
 
 ## Compatibility
 
@@ -17,7 +28,8 @@ playthrough, the DLC.
 
 **Known limits:**
 
-- 60 frames per second at most (30 or 60).
+- 60 frames per second at most (30 or 60); 120 and 144 fps are not supported.
+- AMD and Intel graphics are untested; the port is only known to run on NVIDIA.
 - DLSS Quality, Balanced and Performance (a smaller 3D scene) are new and lightly tested; DLAA is recommended.
 - Mods that patch the game's code do not work.
 - Windows only.
@@ -80,9 +92,20 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 
 Порт *Pokémon Legends: Z-A* (Nintendo Switch, версия 2.0.2) на ПК. ARM64-код игры статически перекомпилируется в нативную программу для Windows x86-64, а графические вызовы NVN выполняются через Vulkan. Порт вырос из totk-pc-recomp и использует код и решения из LAS Recomp, MacNativeGames и других проектов, перечисленных в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
+[![CI](https://github.com/wohorchik/lumen-recast/actions/workflows/ci.yml/badge.svg)](https://github.com/wohorchik/lumen-recast/actions/workflows/ci.yml)
+
 **Только Windows. Linux не поддерживается и не проверялся.**
 
 **Статус: Preview, в разработке. Неофициальный проект, не связан с Nintendo, Game Freak и The Pokémon Company.** В этом репозитории лежат исходники. Лаунчер и установщик (`LumenRecast.exe`, без файлов игры) собирается из них скриптом `tools/make_release.py`; готовые архивы появятся в разделе Releases, когда будут опубликованы.
+
+## Возможности
+
+- **60 кадров в секунду.** Родной режим игры в 30 кадров/с поднят до 60 (`fps_limit` 30 или 60, переключается во время игры).
+- **DLAA и DLSS.** Сглаживание DLAA включено по умолчанию, если рядом лежит `nvngx_dlss.dll` (она не поставляется, см. ниже); DLSS «Качество», «Баланс» и «Производительность» рисуют 3D-сцену меньше, они новые и проверены мало.
+- **Мышь и клавиатура.** Камера мышью с настройкой чувствительности, клавиатурные назначения и переназначение, а также геймпад с раскладкой Nintendo или Xbox и подсказками кнопок для ПК или PlayStation ([docs/controls.md](docs/controls.md)).
+- **Русский язык.** `ru-patcher/` собирает русский мод из вашего RomFS, с кириллическими шрифтами меню.
+- **Моды.** Моды-замены файлов (RomFS) для эмуляторов Switch загружаются из папки `mods`; меню включает и выключает их и задаёт порядок. Для модов, меняющих одни и те же файлы в архиве, строится один общий индекс файлов ([docs/mods.md](docs/mods.md)). Моды, патчащие код, не работают.
+- **Слоты сохранений.** Лаунчер ведёт несколько слотов сохранений и умеет экспортировать сохранение слота в папку и импортировать из папки (сначала делается резервная копия; игра должна быть закрыта).
 
 ## Совместимость
 
@@ -93,7 +116,8 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 
 **Известные ограничения:**
 
-- Не больше 60 кадров в секунду (30 или 60).
+- Не больше 60 кадров в секунду (30 или 60); 120 и 144 кадра/с не поддерживаются.
+- Видеокарты AMD и Intel не проверялись; работа подтверждена только на NVIDIA.
 - DLSS «Качество», «Баланс» и «Производительность» (3D-сцена меньше) новые и проверены мало; советуем DLAA.
 - Моды, меняющие код игры, не работают.
 - Только Windows.
