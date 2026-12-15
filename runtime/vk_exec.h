@@ -226,6 +226,14 @@ int vk_exec_draw_prepare(VkExec *ex, int prim);
 // sample DLSS's output vk_dlaa_swap_view in its place, so the game's scaling draw scales DLSS's picture.
 extern const VkTexImage *vk_dlaa_swap_img;
 extern VkImageView vk_dlaa_swap_view;
+// vk_dlaa.c, TOTK_DLSS_HDR_INPUT (Z-A, a DLSS mode with a smaller scene): DLSS ran on the bloom composite's HDR image this frame.
+// Draws sampling that image (vk_dlaa_hdr_img) read DLSS's full-size output vk_dlaa_hdr_view; vk_dlaa_hdr_tonemap says whether a
+// draw with fragment shader fs is the game's tonemap, which then draws the whole *w x *h target.
+extern const VkTexImage *vk_dlaa_hdr_img;
+extern VkImageView vk_dlaa_hdr_view;
+int vk_dlaa_hdr_tonemap(const GfxShader *fs, uint32_t *w, uint32_t *h);
+void vk_dlaa_hdr_applied(void);   // the tonemap draw runs with the override: the game's AA and upscale draws are then skipped
+void vk_exec_hdr_restore(VkExec *ex);
 // vk_exec_xfer.c, samples-passed counting: a draw about to be recorded in the open pass (begins an occlusion query
 // when counting and none is active), and the open pass about to end (ends the active query).
 void vk_exec_oq_draw(VkExec *ex);

@@ -680,6 +680,7 @@ void vk_exec_pass_begin(VkExec *ex) {
 }
 
 void vk_exec_pass_end(VkExec *ex) {
+    vk_exec_hdr_restore(ex);
     if (!ex->in_pass) return;
     vk_exec_xfb_stop(ex);   // a capture ends inside the pass it began in
     vk_exec_oq_pass_end(ex);
@@ -894,6 +895,7 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
         case OP_CLEAR_DS: clear_ds(ex, a); break;
         case OP_VIEWPORTS: {
             const p_viewports *v = a;
+            vk_exec_hdr_restore(ex);
             for (int i = 0; i < v->n && v->first + i < 16; i++)
                 if (v->first + i >= 0) memcpy(ex->vp[v->first + i], v->v[i], sizeof ex->vp[0]);
             ex->has_vp = 1;
@@ -901,6 +903,7 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
             break;
         }
         case OP_SCISSOR:
+            vk_exec_hdr_restore(ex);
             ex->scissor = *(const p_scissor *)a;
             ex->has_scissor = 1;
             ex->dirty |= VK_EXEC_DIRTY_SCISSOR;
