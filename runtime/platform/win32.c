@@ -689,7 +689,7 @@ static void crash_self_dump(EXCEPTION_POINTERS *ep) {
     if (f == INVALID_HANDLE_VALUE) return;
     BOOL ok;
     if (report_dump_wanted()) {
-        // Reports: the private dump of minidump_privacy_win.h (thread stacks filtered to what a stack walk needs, module
+        // Reports: the private dump of minidump_privacy_win.h (thread stacks filtered by MiniDumpFilterTriage, module
         // paths filtered, PEB, process parameters and environment removed). It is prepared here, at the crash, so
         // an environment the game changed after the start is the one excluded; it reads memory with no heap use.
         // When the private dump cannot be written there is no dump: never an unfiltered fallback.

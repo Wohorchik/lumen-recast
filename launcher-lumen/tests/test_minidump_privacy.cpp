@@ -238,7 +238,7 @@ static DWORD run_child(const wchar_t *mode, const std::wstring &dump, const std:
 static int stub_calls, stub_bad;
 static BOOL WINAPI stub_write(HANDLE, DWORD, HANDLE, int type, void *, void *, void *cb) {
     stub_calls++;
-    if ((type & 0x488) != 0x488 || (type & (0x1 | 0x2 | 0x4 | 0x10 | 0x20 | 0x40 | 0x100 | 0x200 | 0x800 | 0x4000 | 0x10000 | 0x40000)) || !cb ||
+    if ((type & 0x100488) != 0x100488 || (type & (0x1 | 0x2 | 0x4 | 0x10 | 0x20 | 0x40 | 0x100 | 0x200 | 0x800 | 0x4000 | 0x10000 | 0x40000)) || !cb ||
         !static_cast<MINIDUMP_CALLBACK_INFORMATION *>(cb)->CallbackRoutine)
         stub_bad++;
     return FALSE;
@@ -316,7 +316,7 @@ int wmain(int argc, wchar_t **argv) {
     report_markers("legacy", ld, m, false);
 
     // 3b. which dump types filter the stack string (reported only)
-    for (const wchar_t *t : {L"0x8", L"0x1008", L"0x18", L"0x408", L"0x21488", L"0x100008", L"0x48"}) {
+    for (const wchar_t *t : {L"0x21000", L"0x21488", L"0x121488", L"0x100000"}) {
         std::wstring x = work + L"\\type-" + t + L".dmp";
         DeleteFileW(x.c_str());
         code = run_child(t, x, L"-", m);
