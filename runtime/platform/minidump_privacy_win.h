@@ -4,7 +4,10 @@
 //
 // A report dump is written with
 //   MiniDumpWithThreadInfo | MiniDumpFilterMemory | MiniDumpFilterModulePaths | MiniDumpWithoutOptionalData |
-//   MiniDumpIgnoreInaccessibleMemory  (0x21488)
+//   MiniDumpIgnoreInaccessibleMemory | MiniDumpFilterTriage  (0x121488)
+// Measured on windows-2025 (launcher-lumen/tests/test_minidump_privacy.cpp): MiniDumpFilterMemory alone leaves a
+// string on the crashing thread's stack in the dump; MiniDumpFilterTriage removes it. MiniDumpFilterModulePaths turns
+// the module's full path into its file name.
 // and a RemoveMemoryCallback that takes out the PEB, the RTL_USER_PROCESS_PARAMETERS block, the strings it points to
 // (current directory, DLL path, image path, command line, window title, desktop, shell info, runtime data) and the
 // environment block. The ranges are read before MiniDumpWriteDump runs: the callback only hands them out.
@@ -28,7 +31,7 @@ extern "C" {
 #endif
 
 // MINIDUMP_TYPE of a report dump (see above); MDP_REPORT_TYPE_NO_THREADINFO is the last private attempt.
-#define MDP_REPORT_TYPE 0x21488u
+#define MDP_REPORT_TYPE 0x121488u
 #define MDP_REPORT_TYPE_NO_THREADINFO (MDP_REPORT_TYPE & ~0x1000u)
 
 #define MDP_MAX_RANGES 16

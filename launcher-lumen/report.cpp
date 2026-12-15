@@ -128,7 +128,7 @@ bool dump_process(void *process_handle, void *job, const std::wstring &path, std
                                   FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) {
             DWORD pid = GetProcessId(proc);
-            // The private report dump: thread stacks filtered to what a stack walk needs, module paths filtered, no
+            // The private report dump: thread stacks filtered (MiniDumpFilterTriage), module paths filtered, no
             // data segments, no full memory, PEB, process parameters and environment removed.
             ok = mdp_write_report_dump(dbg, write_dump, proc, pid, file, nullptr, 0, &ctx) != 0;
             if (!ok) why = ctx.error ? ctx.error : "MiniDumpWriteDump failed";
