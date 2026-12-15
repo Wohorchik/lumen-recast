@@ -56,11 +56,12 @@ const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void) {
 }
 
 // TOTK_VK_BLOCK_MIB (32..256): the size of VMA's blocks on large heaps. Every block costs its whole size in private
-// commit, used or not, so smaller blocks save memory at the price of more block allocations. Unset: VMA's default.
+// commit, used or not, so smaller blocks save memory (about 1 GiB measured) at the price of more block allocations.
+// Default 64; 256 is VMA's own default.
 VkDeviceSize vk_block_bytes(void) {
     const char *e = cfg_get("TOTK_VK_BLOCK_MIB");
-    int v = e && *e ? atoi(e) : 0;
-    return (VkDeviceSize)(v >= 32 && v <= 256 ? v : 256) << 20;
+    int v = e && *e ? atoi(e) : 64;
+    return (VkDeviceSize)(v >= 32 && v <= 256 ? v : 64) << 20;
 }
 
 static VkDeviceSize block_size(const VkCtx *c, uint32_t type) {

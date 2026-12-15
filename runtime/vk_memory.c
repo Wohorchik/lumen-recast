@@ -2279,7 +2279,7 @@ void *vk_staging(VkDeviceSize size, VkBuffer *buf, VmaAllocation *alloc) {
         if (!stg_pool_tried) {
             uint32_t type;
             VmaPoolCreateInfo pi = {.blockSize = STG_BLOCK,
-                                    .minBlockCount = kept_blocks("TOTK_VK_STAGING_MIN_BLOCKS", STG_MIN_BLOCKS)};
+                                    .minBlockCount = kept_blocks("TOTK_VK_STAGING_MIN_BLOCKS", 1)};
             if (vmaFindMemoryTypeIndexForBufferInfo(c->vma, &bi, &aci, &type) == VK_SUCCESS) {
                 pi.memoryTypeIndex = type;
                 if (vmaCreatePool(c->vma, &pi, &stg_pool) != VK_SUCCESS) stg_pool = NULL;
@@ -2332,7 +2332,7 @@ VkResult vk_scratch_buffer(VkDeviceSize size, VkBuffer *buf, VmaAllocation *allo
                     vram = c->mem_props.memoryHeaps[h].size;
             uint32_t type;
             VmaPoolCreateInfo pi = {.blockSize = SCR_BLOCK,
-                                    .minBlockCount = kept_blocks("TOTK_VK_SCRATCH_MIN_BLOCKS", vram >= (8ull << 30) ? 2 : 1)};
+                                    .minBlockCount = kept_blocks("TOTK_VK_SCRATCH_MIN_BLOCKS", 1)};
             if (vmaFindMemoryTypeIndexForBufferInfo(c->vma, &bi, &aci, &type) == VK_SUCCESS) {
                 pi.memoryTypeIndex = type;
                 if (vmaCreatePool(c->vma, &pi, &scr_pool) != VK_SUCCESS) scr_pool = NULL;
