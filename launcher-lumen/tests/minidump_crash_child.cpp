@@ -5,6 +5,7 @@
 // mode full:    the same crash, but the filter writes MiniDumpWithFullMemory with no filter: the positive control that
 //               shows the markers are in the process and the scanner finds them. Test only.
 // mode legacy:  the same crash with the report type before this change (0x21000, no callback), for comparison.
+// mode 0x<hex>: the same crash with this dump type and no callback (experiments, reported only).
 // mode hang:    sets the event and waits, for the launcher's dump from outside (report::dump_process).
 // The parent puts ENV_PRIVATE_MARKER_<id> in the environment and the executable in a PATH_PRIVATE_MARKER_<id> folder;
 // the crashing (or waiting) frame holds STACK_PRIVATE_MARKER_<id> in ASCII and UTF-16 on its stack, as the game's
@@ -37,6 +38,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
         struct { DWORD tid; EXCEPTION_POINTERS *ep; BOOL client; } ei = {GetCurrentThreadId(), ep, FALSE};
 #pragma pack(pop)
         int type = !wcscmp(g_mode, L"full") ? 0x2 /* MiniDumpWithFullMemory */ | 0x1000 : 0x21000;
+        if (!wcsncmp(g_mode, L"0x", 2)) type = (int)wcstoul(g_mode, nullptr, 16);   // experiment: this type, no callback
         ok = g_write(GetCurrentProcess(), GetCurrentProcessId(), f, type, &ei, nullptr, nullptr);
     }
     CloseHandle(f);
