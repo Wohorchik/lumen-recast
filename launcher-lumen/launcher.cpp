@@ -163,7 +163,7 @@ static Item g_items[] = {
      CH(kPresent), 0, 0, "mailbox"},
     {"dlaa", "display", P_GFX, K_BOOL, "DLAA (сглаживание NVIDIA)",
      "Видеокарты RTX и nvngx_dlss.dll рядом с игрой.", nullptr, 0, 0, 0, "0"},
-    {"dlss", "display", P_GFX, K_CHOICE, "Режим DLSS", "Разрешение 3D от режима пока не меняется. Нужен включённый DLAA.",
+    {"dlss", "display", P_GFX, K_CHOICE, "Режим DLSS", "Кроме DLAA режимы рисуют 3D меньше (новое, проверено мало). Нужен включённый DLAA.",
      CH(kDlss), 0, 0, "dlaa"},
     {"scene_upscaler", "display", P_GFX, K_CHOICE, "Масштабирование FSR", "Выкл — без FSR. FSR 3 — апскейлер сцены.",
      CH(kScene), 0, 0, "off"},

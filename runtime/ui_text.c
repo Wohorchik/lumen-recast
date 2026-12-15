@@ -155,9 +155,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_OFF] = "Off", [UI_MENU_DLSS_CHARS_LIGHT] = "Light", [UI_MENU_DLSS_CHARS_MEDIUM] = "Medium",
     [UI_MENU_DLSS_CHARS_FULL] = "Full",
     [UI_MENU_DLSS] = "DLSS mode",
-    [UI_MENU_DLSS_DESC] = "In this game the 3D resolution does not follow the mode yet: Quality and the modes after it "
-                          "only sharpen the textures, which can add shimmer. DLAA is recommended. Takes effect at the "
-                          "next start.",
+    [UI_MENU_DLSS_DESC] = "Quality, Balanced and Performance draw the 3D scene smaller and DLSS scales it up: faster on a busy GPU, but softer, with more shimmer on outlines and leaves. New and lightly tested; Ultra Performance not at all. DLAA is recommended.",
     [UI_MENU_DLSS_DLAA] = "DLAA (native)", [UI_MENU_DLSS_QUALITY] = "Quality", [UI_MENU_DLSS_BALANCED] = "Balanced",
     [UI_MENU_DLSS_PERFORMANCE] = "Performance", [UI_MENU_DLSS_ULTRA] = "Ultra Performance",
     [UI_MENU_FXAA] = "Game anti-aliasing (FXAA)",
@@ -565,9 +563,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_OFF] = "Выкл.", [UI_MENU_DLSS_CHARS_LIGHT] = "Слабо", [UI_MENU_DLSS_CHARS_MEDIUM] = "Средне",
     [UI_MENU_DLSS_CHARS_FULL] = "Полностью",
     [UI_MENU_DLSS] = "Режим DLSS",
-    [UI_MENU_DLSS_DESC] = "В этой игре разрешение 3D пока не меняется от режима: «Качество» и режимы после него только "
-                          "делают текстуры резче, от чего может появиться рябь. Советуем DLAA. Действует со следующего "
-                          "запуска.",
+    [UI_MENU_DLSS_DESC] = "«Качество», «Баланс» и «Производительность» рисуют 3D-сцену меньше, а DLSS растягивает её: легче для видеокарты, но картинка мягче и контуры с листвой рябят сильнее. Это новое и проверено мало, «Ультра» не проверялась. Советуем DLAA.",
     [UI_MENU_DLSS_DLAA] = "DLAA (родное)", [UI_MENU_DLSS_QUALITY] = "Качество", [UI_MENU_DLSS_BALANCED] = "Баланс",
     [UI_MENU_DLSS_PERFORMANCE] = "Производительность", [UI_MENU_DLSS_ULTRA] = "Макс. производительность",
     [UI_MENU_FXAA] = "Сглаживание игры (FXAA)",
@@ -1261,9 +1257,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                           "mais suaves e menos cintilação. O HUD não é afetado. "
                           "Vale após reiniciar.",
     [UI_MENU_DLSS] = "Modo do DLSS",
-    [UI_MENU_DLSS_DESC] = "Neste jogo a resolução 3D ainda não muda com o modo: Qualidade e os modos seguintes só "
-                          "deixam as texturas mais nítidas, o que pode causar cintilação. Recomendamos DLAA. Vale na "
-                          "próxima inicialização.",
+    [UI_MENU_DLSS_DESC] = "Qualidade, Equilibrado e Desempenho desenham a cena 3D menor e o DLSS a amplia: mais leve para a GPU, porém a imagem fica mais suave, com mais cintilação em contornos e folhas. É novo e pouco testado; Ultra Desempenho não foi testado. Recomendamos DLAA.",
     [UI_MENU_DLSS_DLAA] = "DLAA (nativo)",
     [UI_MENU_DLSS_QUALITY] = "Qualidade",
     [UI_MENU_DLSS_BALANCED] = "Equilibrado",
@@ -1801,7 +1795,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DLAA_DESC] = "用于 3D 场景的 NVIDIA DLSS（NVIDIA RTX 显卡；nvngx_dlss.dll 放在 lumen.exe 旁）：边缘更平滑，闪烁更少。HUD "
                           "不受影响。重启后生效。",
     [UI_MENU_DLSS] = "DLSS 模式",
-    [UI_MENU_DLSS_DESC] = "本游戏的 3D 分辨率暂不随模式改变：“质量”及之后的模式只会让纹理更锐利，可能出现闪烁。建议使用 DLAA。下次启动时生效。",
+    [UI_MENU_DLSS_DESC] = "“质量”“平衡”和“性能”会以较低分辨率绘制 3D 场景，再由 DLSS 放大：显卡负担更小，但画面更柔和，轮廓和树叶的闪烁更明显。这是新功能，测试较少；“超级性能”未经测试。建议使用 DLAA。",
     [UI_MENU_DLSS_DLAA] = "DLAA（原生）",
     [UI_MENU_DLSS_QUALITY] = "质量",
     [UI_MENU_DLSS_BALANCED] = "平衡",

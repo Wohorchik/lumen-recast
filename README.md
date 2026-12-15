@@ -18,7 +18,7 @@ playthrough, the DLC.
 **Known limits:**
 
 - 60 frames per second at most (30 or 60).
-- The render resolution cannot be changed yet; of the DLSS modes only DLAA works.
+- DLSS Quality, Balanced and Performance (a smaller 3D scene) are new and lightly tested; DLAA is recommended.
 - Mods that patch the game's code do not work.
 - Windows only.
 
@@ -94,7 +94,7 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 **Известные ограничения:**
 
 - Не больше 60 кадров в секунду (30 или 60).
-- Разрешение отрисовки пока не меняется, из DLSS работает только DLAA.
+- DLSS «Качество», «Баланс» и «Производительность» (3D-сцена меньше) новые и проверены мало; советуем DLAA.
 - Моды, меняющие код игры, не работают.
 - Только Windows.
 
