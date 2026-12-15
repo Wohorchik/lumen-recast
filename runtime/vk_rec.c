@@ -13,6 +13,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "gfx.h"
 #include "host.h"
 #include "vk.h"
 #include "platform/platform.h"
@@ -82,8 +83,14 @@ static inline void publish_tail(uint64_t t) {
     __atomic_store_n(&Q.tail, t, __ATOMIC_RELEASE);
 }
 
+static uint64_t rec_slow_ns;   // TOTK_PERF_SUBMIT_SLOW_MS / 2 with TOTK_TRACE=perf, else 0
+
 static void rec_main(void *arg) {
     (void)arg;
+    if (rt_trace & RT_TRACE_PERF) {
+        const char *e = cfg_get("TOTK_PERF_SUBMIT_SLOW_MS");
+        rec_slow_ns = (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 8) * 500000ull;
+    }
     plat_thread_priority(rec_prio);
     uint64_t t = 0;
     for (;;) {
@@ -104,7 +111,18 @@ static void rec_main(void *arg) {
         for (int k = 0; t != h; k++) {
             uint64_t w = ring[t % RING_WORDS];
             uint32_t op = (uint32_t)(w & 0xffff), n = (uint32_t)(w >> 32);
-            if (op != R_PAD) exec_packet(op, &ring[t % RING_WORDS + 1]);
+            if (op != R_PAD) {
+                if (rec_slow_ns) {   // TOTK_TRACE=perf: a packet the recorder spent long on (the driver in a vkCmd*)
+                    uint64_t p0 = now_ns();
+                    exec_packet(op, &ring[t % RING_WORDS + 1]);
+                    uint64_t pd = now_ns() - p0;
+                    if (pd >= rec_slow_ns)
+                        rt_log("perf: recorder packet op %u took %.1f ms (game frame %llu)", op, pd / 1e6,
+                               (unsigned long long)gfx_stats().frames);
+                } else {
+                    exec_packet(op, &ring[t % RING_WORDS + 1]);
+                }
+            }
             t += n;
             if ((k & 63) == 63) publish_tail(t);
         }
@@ -126,10 +144,12 @@ static void wait_space(uint64_t need) {
     Q.tail_seen = __atomic_load_n(&Q.tail, __ATOMIC_ACQUIRE);
     if (Q.put_h + need - Q.tail_seen <= RING_WORDS) return;
     RS_.full_waits++;
+    uint64_t ps0 = perf_sub_t0();
     Q.pub_h = Q.put_h;
     __atomic_store_n(&Q.head, Q.put_h, __ATOMIC_RELEASE);
     wake();
     while (Q.put_h + need - (Q.tail_seen = __atomic_load_n(&Q.tail, __ATOMIC_ACQUIRE)) > RING_WORDS) _mm_pause();
+    perf_sub_add(PSUB_REC_RING, ps0);
 }
 
 // Room for a packet of bytes of arguments; the caller fills it and calls pub().
@@ -317,7 +337,9 @@ VkResult rec_submit(const VkSubmitInfo2 *si) {
     pub();
     // Waited for here, so the queue holds every earlier submission when the caller goes on, as with the recorder off:
     // the present, uploads, readbacks and device waits on other threads rely on that order.
+    uint64_t ps0 = perf_sub_t0();
     rec_drain();
+    perf_sub_add(PSUB_REC_DRAIN, ps0);
     RS_.submits++;
     return r_sub_res;
 }

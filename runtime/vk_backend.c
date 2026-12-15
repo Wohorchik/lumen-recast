@@ -193,8 +193,13 @@ uint64_t gfx_replayed_submits(void) {
 
 static uint64_t submit_sync(const uint64_t *handles, int n) {
     vk_sync_start();
+    perf_sub_begin();   // TOTK_TRACE=perf: phases of this submit; vk_sync_submit reports them
+    uint64_t t0 = perf_sub_t0();
     vk_present_drain();
+    perf_sub_add(PSUB_PRESENT_DRAIN, t0);
+    t0 = perf_sub_t0();
     vk_texture_new_submit();
+    perf_sub_add(PSUB_TEX_NEW, t0);
     return vk_sync_submit(handles, n);
 }
 

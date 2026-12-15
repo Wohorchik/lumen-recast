@@ -408,6 +408,7 @@ static VkCommandBuffer prologue(VkCtx *c, uint64_t fence) {
 VkCommandBuffer vk_sync_split(void) {
     VkCtx *c = vk_ctx();
     VkCommandBuffer cb = slots[cur_slot].cb;
+    uint64_t ps0 = perf_sub_t0();
     ts_end(cb, cur_fence);
     if (!rec_end_cb(cb, 0, 0)) vkEndCommandBuffer(cb);   // every command of the part is in cb, ended by its recorder
     vk_upload_flush(0);   // the uploads this part asked for precede it in queue order
@@ -425,6 +426,7 @@ VkCommandBuffer vk_sync_split(void) {
     CmdSlot *s = take_slot(c, cur_fence);   // the submitted part keeps its slot until the value is reached
     rec_begin(s->cb, cur_fence, VK_CRUMB_SUBMIT, cur_fence);
     ts_begin(s->cb);
+    perf_sub_add(PSUB_SPLIT, ps0);
     return s->cb;
 }
 
@@ -453,7 +455,9 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
     uint64_t t0 = perf_begin();
     rec_begin(s->cb, fence, VK_CRUMB_SUBMIT, fence);   // begun by the recorder when it records the part
     ts_begin(s->cb);
+    uint64_t ps0 = perf_sub_t0();
     int recorded = vk_exec_record(s->cb, handles, n, fence);
+    perf_sub_add(PSUB_RECORD, ps0);
     s = &slots[cur_slot];   // the last part (vk_sync_split)
     if (recorded) ts_end(s->cb, fence);
     else ts_drop();
@@ -461,8 +465,12 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
     if (!rec_end_cb(s->cb, VK_CRUMB_SUBMIT_END, fence)) vkEndCommandBuffer(s->cb);
     perf_replay(t0);
     // After the recording: the uploads it asked for (and every earlier one) precede it in queue order.
+    ps0 = perf_sub_t0();
     vk_upload_flush(0);
+    perf_sub_add(PSUB_UPLOAD_FLUSH, ps0);
+    ps0 = perf_sub_t0();
     VkCommandBuffer pro = prologue(c, fence);
+    perf_sub_add(PSUB_PROLOGUE, ps0);
     s = &slots[cur_slot];
     VkCommandBufferSubmitInfo cbi[2] = {{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = pro},
                                         {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = s->cb}};
@@ -485,6 +493,7 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
     plat_mutex_unlock(&st_lock);
     static unsigned subs;
     if (++subs % 4096 == 0) rec_stats_log();
+    perf_sub_end(fence);
     plat_mutex_unlock(&sub_lock);
     return fence;
 }
