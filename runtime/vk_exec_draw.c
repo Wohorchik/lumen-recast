@@ -990,9 +990,10 @@ static VkDescriptorBufferInfo mo_ovr[2][32];   // [vertex, fragment][slot]; buff
 
 // TOTK_DLSS_HDR_INPUT: the game's tonemap draws the whole output-sized target from DLSS's full-size picture, so for that
 // one draw the viewport and scissor are the target's and the fragment block's scene-rectangle scale (c3[1].xy) is 1.
-static struct { int on; int has_vp, has_sc; float vp[6]; p_scissor sc; } hdr_ovr;
+static struct { int on; int has_vp, has_sc; float vp[6]; p_scissor sc; VkBuffer buf; VkDeviceSize off, n; } hdr_ovr;
 
-static void hdr_restore(VkExec *ex) {
+// Also called where the game sets a viewport or scissor, and at the end of a pass: the override lasts for one draw.
+void vk_exec_hdr_restore(VkExec *ex) {
     if (!hdr_ovr.on) return;
     hdr_ovr.on = 0;
     ex->has_vp = hdr_ovr.has_vp, ex->has_scissor = hdr_ovr.has_sc;
@@ -1001,8 +1002,19 @@ static void hdr_restore(VkExec *ex) {
     ex->dirty |= VK_EXEC_DIRTY_VIEWPORT | VK_EXEC_DIRTY_SCISSOR;
 }
 
-static void hdr_override(VkExec *ex, uint32_t w, uint32_t h) {
-    if (ex->pass_scale > 1) return;
+static int hdr_override(VkExec *ex, uint32_t w, uint32_t h) {
+    if (ex->pass_scale > 1 || ex->ubo[NVN_STAGE_FS][0].size < 32) return 0;
+    // the fragment block with c3[1].xy = 1 (the scene rectangle / target): the snapshot's bytes, else guest memory
+    const p_bind_buf *b = &ex->ubo[NVN_STAGE_FS][0];
+    uint64_t n = b->size < 65536 ? b->size : 65536;
+    const uint8_t *base = vk_usnap_bytes(b->addr, n);
+    VkMemSpan sp;
+    if (!base && !vk_mem_resolve(b->addr, n, &sp)) return 0;
+    uint8_t *dst = scratch(ex, n, &hdr_ovr.buf, &hdr_ovr.off);
+    memcpy(dst, base ? base : (const void *)(uintptr_t)b->addr, n);
+    float one = 1.0f;
+    memcpy(dst + 16, &one, 4), memcpy(dst + 20, &one, 4);
+    hdr_ovr.n = n;
     hdr_ovr.on = 1, hdr_ovr.has_vp = ex->has_vp, hdr_ovr.has_sc = ex->has_scissor;
     memcpy(hdr_ovr.vp, ex->vp[0], sizeof hdr_ovr.vp);
     hdr_ovr.sc = ex->scissor;
@@ -1010,24 +1022,13 @@ static void hdr_override(VkExec *ex, uint32_t w, uint32_t h) {
     ex->vp[0][0] = 0, ex->vp[0][1] = 0, ex->vp[0][2] = (float)w, ex->vp[0][3] = (float)h;
     ex->scissor = (p_scissor){0, 0, (int32_t)w, (int32_t)h};
     ex->dirty |= VK_EXEC_DIRTY_VIEWPORT | VK_EXEC_DIRTY_SCISSOR;
+    return 1;
 }
 
 static VkDescriptorBufferInfo ubo_info(VkExec *ex, int st, int slot) {
-    if (hdr_ovr.on && st == NVN_STAGE_FS && slot == 3 && ex->ubo[st][0].size >= 32) {
-        const p_bind_buf *b = &ex->ubo[st][0];
-        uint64_t n = b->size < 65536 ? b->size : 65536;
-        const uint8_t *base = vk_usnap_bytes(b->addr, n);
-        VkMemSpan sp;
-        if (base || vk_mem_resolve(b->addr, n, &sp)) {
-            VkBuffer buf;
-            VkDeviceSize off;
-            uint8_t *dst = scratch(ex, n, &buf, &off);
-            memcpy(dst, base ? base : (const void *)(uintptr_t)b->addr, n);
-            float one = 1.0f;
-            memcpy(dst + 16, &one, 4), memcpy(dst + 20, &one, 4);   // c3[1].xy: the scene rectangle / target
-            RS.volatile_ = 1;
-            return (VkDescriptorBufferInfo){buf, off, n};
-        }
+    if (hdr_ovr.on && st == NVN_STAGE_FS && slot == 3) {
+        RS.volatile_ = 1;
+        return (VkDescriptorBufferInfo){hdr_ovr.buf, hdr_ovr.off, hdr_ovr.n};
     }
     if (mo_ovr_on && (st == NVN_STAGE_VS || st == NVN_STAGE_FS) && slot >= 0 && slot < 32 && mo_ovr[st][slot].buffer)
         return mo_ovr[st][slot];
@@ -1578,7 +1579,7 @@ static void tex_info(VkExec *ex, const GfxShaderRes *r, uint64_t h, int storage,
                    (unsigned)ex->pass_ncolor, (int)ex->pass_color[0], (unsigned long long)(h & 0xfffff));
         }
     }
-    if (h && !storage && vk_dlaa_hdr_img && ex->in_pass &&
+    if (h && !storage && vk_dlaa_hdr_img && hdr_ovr.on && ex->in_pass &&
         vk_texture_by_id_locked((int)(h & 0xfffff), NULL, NULL) == vk_dlaa_hdr_img)   // TOTK_DLSS_HDR_INPUT: DLSS's full-size output
         out->imageView = vk_dlaa_hdr_view, out->imageLayout = VK_IMAGE_LAYOUT_GENERAL;
     if (h && !storage && vk_dlaa_swap_img && ex->in_pass && ex->pass_w > vk_dlaa_swap_img->width + 1 &&
@@ -2313,7 +2314,7 @@ static int draw_program_present(VkExec *ex) {
 
 // Pass, shaders, pipeline, fixed state and resources for a draw. 0: the draw is skipped.
 static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
-    hdr_restore(ex);
+    vk_exec_hdr_restore(ex);
     if (ex->render_disabled || !draw_program_present(ex)) return 0;
     vk_exec_xfb_stop(ex);   // no pipeline bind while a capture is active
     cb_res(ex);
@@ -2367,7 +2368,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     if (vk_dlaa_skip_draw(ex, fs)) return 0;   // the game's FXAA off, or its scaling replaced by DLSS (vk_dlaa.c)
     {
         uint32_t hw, hh;
-        if (vk_dlaa_hdr_img && vk_dlaa_hdr_tonemap(fs, &hw, &hh)) hdr_override(ex, hw, hh);   // TOTK_DLSS_HDR_INPUT
+        if (vk_dlaa_hdr_img && vk_dlaa_hdr_tonemap(fs, &hw, &hh) && hdr_override(ex, hw, hh)) vk_dlaa_hdr_applied();   // TOTK_DLSS_HDR_INPUT
     }
     uint32_t fbl = feedback_prepare(ex, fs);
     VkPipeState s = ex->pipe;

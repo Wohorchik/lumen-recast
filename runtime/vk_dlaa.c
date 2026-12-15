@@ -246,7 +246,7 @@ static struct {
     int ended, up;               // this frame: the scene is drawn (jitter over), DLSS wrote the scaled output
     int zasub, zaup, nsubseen;   // Z-A's subrect path: waiting for the game's upscale pass / DLSS ran there (its draw is skipped) / rgba8 pass targets seen
     VkImage subseen[4];
-    int hdr_in, hdr_have, hdr_ready, hdrup;   // TOTK_DLSS_HDR_INPUT (read each frame) / the bloom composite's pass was seen / DLSS ran on it / its draws replace the game's AA and upscale
+    int hdr_in, hdr_have, hdr_ready, hdrup, hdr_tm;   // TOTK_DLSS_HDR_INPUT (read each frame) / the bloom composite's pass was seen / DLSS ran on it / its draws replace the game's AA and upscale
     uint32_t hdr_ow, hdr_oh;     // the output size of that run (the tonemap then draws this much)
     VkExecTarget hdr_tgt;        // the bloom composite's target
     struct Size {                // a DLSS feature and its work images per scene size (dynamic resolution flips it)
@@ -1422,6 +1422,7 @@ void vk_dlaa_pass(VkExec *ex) {
         // TOTK_DLSS_HDR_INPUT: DLSS runs on the bloom composite's image (R11G11B10F at the light target's size, the one pass with
         // no depth that draws a new image of that format after the scene ended), at the start of the next pass, and the game's
         // tonemap then reads its full-size output (vk_dlaa_hdr_tonemap, vk_exec_draw.c). Not found: the tonemapped path below.
+        if (D.hdr_have && c->image == D.hdr_tgt.image) return;   // the composite's own pass again: not drawn yet
         if (D.hdr_have) {
             D.hdr_have = 0, D.done = D.hdrup = 1, D.zasub = 0;
             evaluate_c(ex, NULL, &D.hdr_tgt, 2);
@@ -1511,7 +1512,7 @@ static void dlss_flip_test(void) {
 void vk_dlaa_frame(void) {
     vk_dlaa_swap_img = NULL, vk_dlaa_swap_view = VK_NULL_HANDLE;
     vk_dlaa_hdr_img = NULL, vk_dlaa_hdr_view = VK_NULL_HANDLE;
-    D.hdr_have = D.hdr_ready = D.hdrup = 0;
+    D.hdr_have = D.hdr_ready = D.hdrup = D.hdr_tm = 0;
     D.hdr_in = rt_knob("DLSS_HDR_INPUT", "0");   // read again each frame: a restart is not needed
     dlss_flip_test();
     D.zaup = D.zasub = D.nsubseen = 0;
@@ -1569,6 +1570,8 @@ static uint64_t spirv_hash(const GfxShader *s) {
     return 0;   // table full: no skip
 }
 
+void vk_dlaa_hdr_applied(void) { D.hdr_tm = 1; }
+
 int vk_dlaa_hdr_tonemap(const GfxShader *fs, uint32_t *w, uint32_t *h) {
     if (!D.hdr_ready || !fs || spirv_hash(fs) != ZA_TONEMAP_FS) return 0;
     *w = D.hdr_ow, *h = D.hdr_oh;
@@ -1591,7 +1594,7 @@ int vk_dlaa_skip_draw(VkExec *ex, const GfxShader *fs) {
                    "FXAA_FS): the FXAA stays on", (unsigned long long)fx_off_frames);
         }
     }
-    if (D.hdrup && D.hdr_ready && fs) {   // HDR input: DLSS's picture went through the tonemap into the target; the game's AA and upscale would overwrite it
+    if (D.hdrup && D.hdr_ready && D.hdr_tm && fs) {   // HDR input: DLSS's picture went through the tonemap into the target; the game's AA and upscale would overwrite it
         uint64_t hh = spirv_hash(fs);
         if (hh == ZA_UPSCALE_FS || hh == ZA_AA_FS) {
             static int said;

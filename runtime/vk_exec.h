@@ -232,6 +232,8 @@ extern VkImageView vk_dlaa_swap_view;
 extern const VkTexImage *vk_dlaa_hdr_img;
 extern VkImageView vk_dlaa_hdr_view;
 int vk_dlaa_hdr_tonemap(const GfxShader *fs, uint32_t *w, uint32_t *h);
+void vk_dlaa_hdr_applied(void);   // the tonemap draw runs with the override: the game's AA and upscale draws are then skipped
+void vk_exec_hdr_restore(VkExec *ex);
 // vk_exec_xfer.c, samples-passed counting: a draw about to be recorded in the open pass (begins an occlusion query
 // when counting and none is active), and the open pass about to end (ends the active query).
 void vk_exec_oq_draw(VkExec *ex);
