@@ -290,6 +290,7 @@ void vk_mem_census(uint64_t frame);               // at each present: pool censu
 int vk_mem_vram(uint64_t *used, uint64_t *budget, int *exact);
 // VRAM headroom (vk_headroom.c): the VMA callbacks that see new device memory, and the thread that allocates the next
 // block of each memory type in use ahead of the render thread.
+VkDeviceSize vk_block_bytes(void);   // vk_headroom.c: VMA block size on large heaps (TOTK_VK_BLOCK_MIB)
 const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void);
 void vk_headroom_start(void);
 void memdiag_start(void);   // memdiag.c: TOTK_MEMDIAG=1 heaps by block size, TOTK_MEMORY_SNAPSHOT_MS=n snapshots
