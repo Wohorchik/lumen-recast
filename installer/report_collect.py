@@ -23,6 +23,7 @@ import os
 import re
 import shutil
 import sys
+import struct
 import zipfile
 from pathlib import Path
 
@@ -195,6 +196,29 @@ def collect_files(session: Path, root: Path, level: str, cfg_c: Path | None,
     return files
 
 
+# Event types of runtime/report.h (RPT_EV_*).
+EVENT_NAMES = {1: 'hang_start', 2: 'hang_end', 3: 'crash', 4: 'device_lost', 5: 'restart', 6: 'fatal'}
+TRACE_RECORD = struct.Struct('<IHHQIIQ')   # seq, type, tid, ts_ns, code, a0, a1 (runtime/report_ring.h, 32 bytes)
+
+
+def decode_trace(data: bytes) -> str:
+    """trace.bin (the runtime's ring, 512 records) as text in sequence order; unwritten records are skipped."""
+    records = []
+    for off in range(0, len(data) - TRACE_RECORD.size + 1, TRACE_RECORD.size):
+        seq, typ, tid, ts, code, a0, a1 = TRACE_RECORD.unpack_from(data, off)
+        if seq:
+            records.append((seq, typ, tid, ts, code, a0, a1))
+    records.sort()
+    if not records:
+        return 'no events\n'
+    t0 = records[0][3]
+    lines = []
+    for seq, typ, tid, ts, code, a0, a1 in records:
+        name = EVENT_NAMES.get(typ, f'type{typ}')
+        lines.append(f'{seq:6d} {(ts - t0) / 1e6:12.3f} ms tid {tid:5d} {name:<12} code {code:#010x} a0 {a0} a1 {a1}')
+    return '\n'.join(lines) + '\n'
+
+
 def make_report_txt(status: dict) -> str:
     keys = ('version', 'build_id', 'game', 'state', 'category', 'code', 'module', 'rva',
             'uptime_ms', 'last_present_ms_ago', 'frames', 'session', 'pid')
@@ -248,6 +272,8 @@ def build(session: Path, root: Path, level: str, out: Path, cfg_c: Path | None,
     raw = collect_files(session, root, level, cfg_c, status)
     files: dict[str, bytes] = {}
     dropped: list[str] = []
+    if 'trace.bin' in raw:
+        raw['trace.txt'] = decode_trace(raw.pop('trace.bin')).encode('utf-8')
     for name, data in raw.items():
         if name.endswith(('.dmp', '.bin')):
             files[name] = data          # binary: checked and dropped, never edited

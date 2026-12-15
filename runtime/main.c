@@ -19,6 +19,7 @@
 
 #include "cfg.h"
 #include "host.h"
+#include "report.h"
 #include "platform/platform.h"
 #include "sha256.h"
 
@@ -243,6 +244,9 @@ static void crash_handler(const PlatCrash *x) {
     if (plat_xchg32(&busy, 1)) plat_exit(71);
     char d[160];
     uintptr_t rip = x->rip;
+    report_crash(x->what, x->code, x->module ? x->module : "", x->offset);
+    // A stack overflow leaves no room to take a dump here: the launcher takes it from outside, so wait for it.
+    if (x->code == 0xc00000fdu) plat_sleep_ms(5000);
     rt_logf("FATAL: %s (%#x) at host %p (", x->what, x->code, (void *)rip);
     if (x->module && !*x->module) rt_logf("outside every module)");
     else rt_logf("%s+%#llx)", x->module ? x->module : "totk", (unsigned long long)x->offset);
@@ -544,6 +548,7 @@ int main(int argc, char **argv) {
     // The build that wrote the log, at its top: an attached log from another install or version shows at a glance.
     rt_log("version: Lumen Recast %s, game %d.%d.%d", rt_port_version, rt_game_version / 100, rt_game_version / 10 % 10,
            rt_game_version % 10);
+    report_init();   // LUMEN_SESSION_DIR set by the launcher: status.json for this run (report.h)
     // A restart from the settings menu (gfx_present.c gfx_window_closed) starts this process while the one it replaces
     // is still exiting: its log, RomFS and saves are free once it is gone.
     if (plat_restart_wait(30000) < 0) rt_log("restart: the previous process still runs after 30 s; starting anyway");

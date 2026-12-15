@@ -75,7 +75,7 @@ def test_allowlist_and_scrub(base: Path):
     names = zip_names(out)
     for forbidden in ('profile', 'keys', 'exefs', 'mods', 'shader', 'lumen.exe', 'save', 'prod'):
         assert not any(forbidden in n for n in names), (forbidden, names)
-    for needed in ('status.json', 'report.txt', 'system.txt', 'trace.bin', 'config_summary.json',
+    for needed in ('status.json', 'report.txt', 'system.txt', 'trace.txt', 'config_summary.json',
                    'logs/totk.log', 'logs/launcher.log', 'logs/play-1.log', 'crash.dmp', 'manifest.json'):
         assert needed in names, (needed, names)
     text = zip_text(out)
@@ -114,6 +114,28 @@ def test_binary_with_user_is_dropped(base: Path):
     assert 'crash.dmp' in res['dropped'], res
     assert 'crash.dmp' not in zip_names(out)
     print('binary with user name dropped ok')
+
+
+def test_trace_decoding(base: Path):
+    import struct
+    rec = struct.Struct('<IHHQIIQ')
+    data = bytearray(512 * 32)
+    # seq 2 is stored before seq 1 (slot order), and one slot is never written (seq 0)
+    data[0:32] = rec.pack(2, 2, 3, 5_000_000, 0, 7, 9)
+    data[32:64] = rec.pack(1, 1, 3, 1_000_000, 0, 0, 0)
+    text = rc.decode_trace(bytes(data))
+    lines = text.strip().splitlines()
+    assert len(lines) == 2, lines
+    assert lines[0].split()[0] == '1' and 'hang_start' in lines[0]
+    assert 'hang_end' in lines[1] and '4.000 ms' in lines[1]
+    assert rc.decode_trace(bytes(512 * 32)) == 'no events\n'
+    root, session = make_install(base)
+    write(session / 'trace.bin', bytes(data))
+    out = base / 'out' / 'r6.zip'
+    rc.build(session, root, 'standard', out, None, [], False)
+    names = zip_names(out)
+    assert 'trace.txt' in names and 'trace.bin' not in names, names
+    print('trace decoding ok')
 
 
 def test_utf16_log_scrub(base: Path):
@@ -184,6 +206,7 @@ if __name__ == '__main__':
         test_config_summary(base / 'b')
         test_binary_with_user_is_dropped(base / 'c')
         test_utf16_log_scrub(base / 'd')
+        test_trace_decoding(base / 'h')
         test_refusals(base / 'e')
         test_missing_status_and_list_only(base / 'f')
         test_prune(base / 'g')

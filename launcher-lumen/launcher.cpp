@@ -38,6 +38,7 @@
 #include "ini.h"
 #include "slots/slots.hpp"
 #include "slots/auto_res.hpp"
+#include "report.hpp"
 
 #include <filesystem>
 
@@ -356,14 +357,50 @@ struct Run {
     bool running = false, finished = false;
     DWORD code = 0;
     std::wstring log;
+    std::wstring session;  // reports\sessions\<id> of this start (report.hpp); the game writes status.json here
+    bool dumped = false;   // a hang.dmp was taken for the current stall
 };
 static Run g_run;
 static HWND g_hwnd;
 
 // Waits for lumen.exe and, when it is in the job, for every process it started: a restart from the F1 menu starts a
 // new lumen.exe from the old one (gfx_present.c gfx_window_closed). Without the job only the first process is waited for.
+static std::string read_text(const std::wstring &path) {
+    std::string out;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return out;
+    char buf[4096];
+    DWORD got = 0;
+    while (ReadFile(f, buf, sizeof buf, &got, nullptr) && got) out.append(buf, got);
+    CloseHandle(f);
+    return out;
+}
+
+// Once a second while the game runs: a stall the runtime reports for report::kHangDumpMs gets a minidump from outside
+// (the game may not be able to write its own). One dump per stall; the next stall gets its own.
+static void maybe_hang_dump() {
+    if (g_run.session.empty()) return;
+    report::Status st = report::parse_status(read_text(g_run.session + L"\\status.json"));
+    bool consent = report::dump_consent(g_game.dir);
+    bool hang = report::take_hang_dump(st, consent), stack = report::take_stack_dump(st, consent);
+    if (!hang && !stack) {
+        if (st.state != "hang" && st.state != "crash") g_run.dumped = false;
+        return;
+    }
+    if (g_run.dumped) return;
+    g_run.dumped = true;
+    DWORD pid = st.pid > 0 ? (DWORD)st.pid : GetProcessId(g_run.process);
+    HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    bool ok = report::dump_process(proc, g_run.in_job ? g_run.job : nullptr,
+                                   g_run.session + (hang ? L"\\hang.dmp" : L"\\crash.dmp"));
+    if (proc) CloseHandle(proc);
+    report::log_line(g_game.dir, std::string(hang ? "hang" : "stack-overflow") + " dump " + (ok ? "written" : "not written") + " for pid " +
+                                     std::to_string(pid) + " after " + std::to_string(st.hang_ms) + " ms");
+}
+
 static void wait_all() {
-    WaitForSingleObject(g_run.process, INFINITE);
+    while (WaitForSingleObject(g_run.process, 1000) == WAIT_TIMEOUT) maybe_hang_dump();
     GetExitCodeProcess(g_run.process, &g_run.code);
     while (g_run.in_job) {
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info = {};
@@ -543,6 +580,17 @@ static bool launch_game(std::string *err) {
         std::wstring py_var = L"LUMEN_PYTHON=" + py;
         env.insert(env.end(), py_var.begin(), py_var.end());
         env.push_back(0);
+    }
+    // Crash and hang reports (report.hpp): the session folder of this start, and whether a minidump may be taken.
+    g_run.session = report::new_session_dir(g.dir, GetCurrentProcessId());
+    if (!g_run.session.empty()) {
+        std::wstring sess = L"LUMEN_SESSION_DIR=" + g_run.session;
+        env.insert(env.end(), sess.begin(), sess.end());
+        env.push_back(0);
+        if (report::dump_consent(g.dir)) {
+            static const wchar_t kDump[] = L"LUMEN_REPORT_DUMP=1";
+            env.insert(env.end(), kDump, kDump + wcslen(kDump) + 1);
+        }
     }
     env.push_back(0);
     if (env.size() == 1) env.push_back(0);
@@ -1807,6 +1855,123 @@ static void frame(ImVec2 size, float s) {
     ImGui::End();
 }
 
+// ---------------------------------------------------------------------------------------------------- reports
+
+// Builds the report of one session with installer\report_collect.py (the bundled Python, no network). Returns the ZIP
+// path, or "" with the reason in *why. Dumps are included only when the player chose the extended level.
+static std::wstring build_report(const std::wstring &session, std::wstring *why) {
+    const std::wstring &dir = g_game.dir;
+    std::wstring py = exe_dir() + L"\\python\\python.exe";
+    std::wstring script = exe_dir() + L"\\installer\\report_collect.py";
+    if (!file_exists(py) || !file_exists(script)) {
+        *why = L"Не найден python\\python.exe или installer\\report_collect.py.";
+        return L"";
+    }
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    wchar_t stamp[32];
+    swprintf(stamp, 32, L"%04u%02u%02u-%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
+    std::wstring out = dir + L"\\reports\\report-" + stamp + L".zip";
+    std::wstring level = report::dump_consent(dir) ? L"extended" : L"standard";
+    std::wstring cmd = L"\"" + py + L"\" -X utf8 -I \"" + script + L"\" --session \"" + session + L"\" --root \"" +
+                       dir + L"\" --level " + level + L" --out \"" + out + L"\" --prune \"" + dir + L"\\reports\"";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    SECURITY_ATTRIBUTES inherit = {sizeof inherit, nullptr, TRUE};
+    HANDLE log = CreateFileW((session + L"\\collect.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = log;
+    PROCESS_INFORMATION pi{};
+    BOOL started = CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr,
+                                  dir.c_str(), &si, &pi);
+    if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+    if (!started) {
+        *why = L"Не удалось запустить сборщик отчёта.";
+        return L"";
+    }
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, 120000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    if (code != 0) {
+        *why = L"Сборщик остановился с кодом " + std::to_wstring(code) + L". Подробности: " + session + L"\\collect.log";
+        return L"";
+    }
+    return out;
+}
+
+static void mark_offered(const std::wstring &session) {
+    HANDLE f = CreateFileW((session + L"\\offered").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+}
+
+// Asks the player and, on yes, builds the report and offers to open its folder.
+static void ask_and_build(HWND owner, const std::wstring &session, const std::wstring &question) {
+    if (MessageBoxW(owner, question.c_str(), L"Lumen Recast", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    std::wstring why;
+    std::wstring zip = build_report(session, &why);
+    if (zip.empty()) {
+        MessageBoxW(owner, why.c_str(), L"Lumen Recast: отчёт не собран", MB_OK | MB_ICONWARNING);
+        return;
+    }
+    std::wstring text = L"Отчёт сохранён:\n" + zip + L"\n\nОткрыть папку с отчётами?";
+    if (MessageBoxW(owner, text.c_str(), L"Lumen Recast", MB_YESNO | MB_ICONINFORMATION) == IDYES)
+        ShellExecuteW(nullptr, L"open", (g_game.dir + L"\\reports").c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+// After the game ended: a state other than exited means a crash, a hang the runtime saw, or (running) a game that
+// was cut off without writing its end.
+static void offer_after_game(HWND h) {
+    if (g_run.session.empty()) return;
+    report::Status st = report::parse_status(read_text(g_run.session + L"\\status.json"));
+    report::log_line(g_game.dir, "game ended, session " + narrow(g_run.session) + ", state " +
+                                     (st.ok ? st.state : std::string("none")));
+    if (!report::offer_after_exit(st) || file_exists(g_run.session + L"\\offered")) return;
+    mark_offered(g_run.session);
+    std::wstring q = st.state == "running"
+        ? L"Прошлый запуск завершился неожиданно (игра не записала конец). Собрать отчёт?"
+        : L"Игра завершилась с ошибкой (" + widen(st.category.empty() ? st.state : st.category) +
+              L"). Собрать отчёт?";
+    ask_and_build(h, g_run.session, q);
+}
+
+// At start: a session whose status still says running while no such process is alive was cut off (power, a killed
+// process). Asked once per session, for the sessions that are not yet marked offered.
+static void offer_stale_sessions(const std::wstring &dir) {
+    std::wstring base = dir + L"\\reports\\sessions\\*";
+    WIN32_FIND_DATAW fd;
+    HANDLE find = FindFirstFileW(base.c_str(), &fd);
+    if (find == INVALID_HANDLE_VALUE) return;
+    std::wstring newest;
+    FILETIME best = {};
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue;
+        std::wstring sd = dir + L"\\reports\\sessions\\" + fd.cFileName;
+        if (file_exists(sd + L"\\offered")) continue;
+        report::Status st = report::parse_status(read_text(sd + L"\\status.json"));
+        if (!st.ok || st.state != "running") continue;
+        if (st.pid > 0) {
+            if (HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)st.pid)) {
+                CloseHandle(p);   // that game still runs (a launcher that is not this one)
+                continue;
+            }
+        }
+        if (newest.empty() || CompareFileTime(&fd.ftLastWriteTime, &best) > 0) {
+            newest = sd;
+            best = fd.ftLastWriteTime;
+        }
+    } while (FindNextFileW(find, &fd));
+    FindClose(find);
+    if (newest.empty()) return;
+    ask_and_build(nullptr, newest, L"Прошлый запуск Lumen Recast завершился неожиданно. Собрать отчёт?");
+    mark_offered(newest);
+}
+
 // ---------------------------------------------------------------------------------------------------- window
 
 static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -1829,6 +1994,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         load_model();   // the F1 menu and F11 may have changed lumen.ini during play
         ShowWindow(h, SW_SHOW);
         SetForegroundWindow(h);
+        offer_after_game(h);
         return 0;
     case WM_SYSCOMMAND:
         if ((w & 0xfff0) == SC_KEYMENU) return 0;
@@ -2033,6 +2199,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (demo == L"failed") g_su = SU_FAILED, g_su_error = "В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли (прошивка не старее той, что нужна обновлению 2.0.2).";
     if (demo == L"done") g_su = SU_DONE;
     if (!shot.empty()) return screenshot(shot, sw, sh, page, section, shot_scale);
+    void *instance = report::single_instance_lock();
+    if (!instance) {
+        MessageBoxW(nullptr, L"Lumen Recast уже запущен.", L"Lumen Recast", MB_OK | MB_ICONINFORMATION);
+        return 0;
+    }
+    report::log_line(g_game.dir, "launcher started");
+    offer_stale_sessions(g_game.dir);
 
     typedef BOOL(WINAPI * SetCtx)(HANDLE);
     if (SetCtx f = (SetCtx)(void *)GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"))

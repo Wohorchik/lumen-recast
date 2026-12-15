@@ -16,6 +16,7 @@
 #include "host.h"
 #include "kernel.h"
 #include "platform/platform.h"
+#include "report.h"
 
 #define R_OK 0u
 #define R_TIMEOUT KERN_R_TIMEOUT
@@ -974,8 +975,11 @@ static void hang_watch(void *arg) {
         plat_sleep_ms(500);
         uint64_t last = __atomic_load_n(&g_last_present_ns, __ATOMIC_RELAXED), now = kern_now_ns();
         cv_trace_publish(last, now);
-        if (last && now - last > HANG_NS && dumped_for != last) {
-            if (hang_dump(now - last)) dumped_for = last;
+        if (last && now - last > HANG_NS) {
+            report_hang((now - last) / 1000000u);   // status.json and trace.bin for the launcher (report.h)
+            if (dumped_for != last && hang_dump(now - last)) dumped_for = last;
+        } else {
+            report_resume();
         }
     }
 }
