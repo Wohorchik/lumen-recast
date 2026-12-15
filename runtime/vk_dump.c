@@ -797,6 +797,11 @@ void vk_dump_draw(VkExec *ex, const VkPipeState *s, VkPipeline p, const VkPipeIn
     // The depth state is dynamic, so draws of one pipeline can differ in it: it is part of the entry's key.
     uint64_t dsw = (uint64_t)s->ds.dt | (uint64_t)s->ds.dw << 1 | (uint64_t)s->ds.df << 2 | (uint64_t)s->depth_clamp << 6;
     uint64_t th = (bindings_hash(ex, info) ^ dsw) * 1099511628211ull;
+    // viewport 0 and scissor 0 of the draw (diagnostic: they are part of the entry's key and its text)
+    if (ex->has_vp) for (int k = 0; k < 4; k++) th = (th ^ (uint32_t)(int32_t)ex->vp[0][k]) * 1099511628211ull;
+    if (ex->has_scissor)
+        th = (th ^ (uint32_t)ex->scissor.x ^ ((uint64_t)(uint32_t)ex->scissor.y << 16) ^ ((uint64_t)(uint32_t)ex->scissor.w << 32) ^
+              ((uint64_t)(uint32_t)ex->scissor.h << 48)) * 1099511628211ull;
     for (int i = 0; i < nents; i++)
         if (ents[i].p == p && ents[i].th == th) {
             ents[i].draws++;
@@ -811,6 +816,9 @@ void vk_dump_draw(VkExec *ex, const VkPipeState *s, VkPipeline p, const VkPipeIn
        (unsigned long long)shader_hash(s->vs), (unsigned long long)shader_hash(s->fs),
        (unsigned long long)(ex->prog ? ex->prog->serial : 0), s->prim, (unsigned)s->ds.dt, (unsigned)s->ds.dw,
        (unsigned)s->ds.df, (unsigned)s->depth_clamp, ex->depth_range[0], ex->depth_range[1], (unsigned)s->depth_minus_w);
+    sp(&b, "  viewport %s %g %g %g %g (near %g far %g), scissor %s %d %d %d %d\n", ex->has_vp ? "set" : "none", ex->has_vp ? ex->vp[0][0] : 0.f,
+       ex->has_vp ? ex->vp[0][1] : 0.f, ex->has_vp ? ex->vp[0][2] : 0.f, ex->has_vp ? ex->vp[0][3] : 0.f, ex->has_vp ? ex->vp[0][4] : 0.f,
+       ex->has_vp ? ex->vp[0][5] : 0.f, ex->has_scissor ? "set" : "none", ex->scissor.x, ex->scissor.y, ex->scissor.w, ex->scissor.h);
     describe_bindings(&b, ex, info);
     ents[nents++] = (Ent){p, th, 1, b.s};
 out:
