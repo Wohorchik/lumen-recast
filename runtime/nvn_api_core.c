@@ -45,6 +45,10 @@ uint64_t nvn_new_serial(void) {
 
 static uint64_t last_fence;
 uint64_t nvn_fence_last(void) { return __atomic_load_n(&last_fence, __ATOMIC_ACQUIRE); }
+static void last_fence_raise(uint64_t f) {
+    uint64_t prev = __atomic_load_n(&last_fence, __ATOMIC_RELAXED);
+    while (f > prev && !__atomic_compare_exchange_n(&last_fence, &prev, f, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
+}
 
 static int depth_minus_w;
 int nvn_depth_minus_w(void) { return __atomic_load_n(&depth_minus_w, __ATOMIC_RELAXED); }
@@ -487,7 +491,10 @@ NVN_API(nvnBufferFlushMappedRange) {
 // A sync is a fence value: fenced = 1 after QueueFenceSync (the newest submit), 3 after WindowAcquireTexture (fence 0).
 // NVNboolean nvnSyncInitialize(NVNsync *s, NVNdevice *d)
 NVN_API(nvnSyncInitialize) {
-    *(sync_t *)arg_p(c, 0) = (sync_t){SYNC_MAGIC, 0, 0};
+    sync_t *s = arg_p(c, 0);
+    __atomic_store_n(&s->fence, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->fenced, 0, __ATOMIC_RELAXED);
+    __atomic_store_n(&s->magic, SYNC_MAGIC, __ATOMIC_RELEASE);
     ret_x(c, 1);
 }
 // void nvnSyncFinalize(NVNsync *s)
@@ -496,23 +503,24 @@ NVN_API(nvnSyncFinalize) { ((sync_t *)arg_p(c, 0))->magic = 0; }
 // the queue so far has completed"
 NVN_API(nvnQueueFenceSync) {
     sync_t *s = arg_p(c, 1);
-    s->fenced = 1;
-    s->fence = nvn_fence_last();
+    __atomic_store_n(&s->fence, nvn_fence_last(), __ATOMIC_RELAXED);
+    __atomic_store_n(&s->fenced, 1, __ATOMIC_RELEASE);
 }
 // NVNsyncWaitResult nvnSyncWait(const NVNsync *s, uint64_t timeout_ns): a sync never fenced reports a timeout at once;
 // a fenced one is released only after the back end completed that fence value
 NVN_API(nvnSyncWait) {
     const sync_t *s = arg_p(c, 0);
     uint64_t timeout = arg_x(c, 1);
-    if (!s->fenced) { ret_x(c, NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED); return; }
+    if (!__atomic_load_n(&s->fenced, __ATOMIC_ACQUIRE)) { ret_x(c, NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED); return; }
+    const uint64_t fence = __atomic_load_n(&s->fence, __ATOMIC_RELAXED);
     const GfxBackend *b = gfx_backend();
-    if (b->fence_done() >= s->fence) { b->cpu_synced(s->fence); ret_x(c, NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED); return; }
+    if (b->fence_done() >= fence) { b->cpu_synced(fence); ret_x(c, NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED); return; }
     int ok;
     {
         NVN_BLOCKING();
-        ok = b->fence_wait(s->fence, timeout);
+        ok = b->fence_wait(fence, timeout);
     }
-    if (ok) b->cpu_synced(s->fence);
+    if (ok) b->cpu_synced(fence);
     ret_x(c, ok ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED);
 }
 // void nvnEventBuilderSetDefaults(NVNeventBuilder *b)
@@ -657,15 +665,18 @@ NVN_API(nvnQueueSubmitCommands) {
         plat_mutex_lock(&submit_lock);
         nvn_submit_prepare_async(h, hs, n);
         f = gfx_backend()->submit(hs, n);
+        // still under the lock: a sync fenced here and last_fence follow queue order (a later submit's QueueFenceSync
+        // must not see a smaller last_fence than a sync already fenced with this value)
+        nvn_submit_fence_syncs(h, n, f);
+        last_fence_raise(f);
         plat_mutex_unlock(&submit_lock);
         if (hs != local) free(hs);
     } else {
         nvn_submit_prepare(h, n);
         f = gfx_backend()->submit(h, n);
+        nvn_submit_fence_syncs(h, n, f);
+        last_fence_raise(f);
     }
-    nvn_submit_fence_syncs(h, n, f);
-    uint64_t prev = __atomic_load_n(&last_fence, __ATOMIC_RELAXED);
-    while (f > prev && !__atomic_compare_exchange_n(&last_fence, &prev, f, 1, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
     __atomic_store_n(&lod_fence[no % LOD_RING], f, __ATOMIC_RELAXED);
     __atomic_store_n(&lod_issued, no, __ATOMIC_SEQ_CST);
 }

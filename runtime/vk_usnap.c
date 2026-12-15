@@ -50,15 +50,38 @@ static struct {
     int on;                     // this submission has a snapshot
     uint64_t fence, gen;
     Arena *arena;
-    Rng *col;                   // collected ranges
-    int ncol, ccol;
-    Reg *reg;                   // merged, sorted by lo, disjoint
-    int nreg, creg;
+    Reg *reg;                   // the installed snapshot's regions: merged, sorted by lo, disjoint (owned by snap)
+    int nreg;
+    struct Snap *snap;
     Wrote *wr;                  // GPU writes of submissions not known to be complete
     int nwr, cwr;
     // since the last summary
     uint64_t subs, regions, bytes, copy_ns, hits, drops, inflight, refused, off_subs;
+    uint64_t early, v_regions, v_bytes, v_subs;   // TOTK_USNAP_VERIFY: installed early copies, regions and bytes the game rewrote after the submit
 } U;
+
+// Capture (vk_usnap_capture) and install (vk_usnap_begin) are split so that TOTK_REPLAY_ASYNC can take the copy where the
+// game submits and bind it on the replay thread. Capture touches K (under cap_lock) and, for counters, U.
+static struct {
+    Rng *col;   // collected ranges
+    int ncol, ccol;
+    Reg *reg;   // merged scratch
+    int nreg, creg;
+} K;
+typedef struct Snap {
+    Arena *arena;
+    Reg *reg;
+    uint8_t *host;        // TOTK_USNAP_VERIFY: a second read of the copied ranges, in host memory (the arena may be device memory)
+    int nreg, early, filtered;   // filtered: capture already left out the ranges a GPU write in flight touches
+    uint64_t total, copy_ns, refused, inflight, done0;   // done0: the newest completed fence when the copy began
+} Snap;
+static int verify_on(void) {
+    static int v = -1;
+    if (v < 0) v = rt_knob("USNAP_VERIFY", "0") == 1;
+    return v;
+}
+static Snap *preset;      // the replay thread: the snapshot taken at submit time for the next vk_usnap_begin
+static int preset_set;
 
 static Arena *free_arenas;
 static PlatMutex free_lock = PLAT_MUTEX_INIT;
@@ -150,8 +173,8 @@ static void collect(const op_hdr *h, int depth) {
                             continue;
                         ok |= 1 << (k + 1);
                     }
-                    if (U.ncol == U.ccol) U.col = grow(U.col, &U.ccol, sizeof *U.col);
-                    U.col[U.ncol++] = (Rng){at & ~(uint64_t)(ALIGN - 1), at + n};
+                    if (K.ncol == K.ccol) K.col = grow(K.col, &K.ccol, sizeof *K.col);
+                    K.col[K.ncol++] = (Rng){at & ~(uint64_t)(ALIGN - 1), at + n};
                 }
                 if (step && !known) nc[ci].addr = b->addr, nc[ci].size = n, nc[ci].gen = gen, nc[ci].ok = ok;
             }
@@ -176,23 +199,23 @@ static int wr_by_lo(const void *a, const void *b) {
 static void sort_col(void) {
     static Rng *tmp;
     static int ctmp;
-    int n = U.ncol;
+    int n = K.ncol;
     if (n < 2) return;
     uint64_t lo = UINT64_MAX, hi = 0;
     for (int i = 0; i < n; i++) {
-        if (U.col[i].lo < lo) lo = U.col[i].lo;
-        if (U.col[i].lo > hi) hi = U.col[i].lo;
+        if (K.col[i].lo < lo) lo = K.col[i].lo;
+        if (K.col[i].lo > hi) hi = K.col[i].lo;
     }
     if ((hi - lo) / ALIGN >> (3 * RADIX_BITS)) {
-        qsort(U.col, (size_t)n, sizeof *U.col, by_lo);
+        qsort(K.col, (size_t)n, sizeof *K.col, by_lo);
         return;
     }
     if (ctmp < n) {
         free(tmp);
-        ctmp = U.ccol;
+        ctmp = K.ccol;
         if (!(tmp = malloc((size_t)ctmp * sizeof *tmp))) rt_fatal("vk_usnap: out of memory");
     }
-    Rng *src = U.col, *dst = tmp;
+    Rng *src = K.col, *dst = tmp;
     for (int pass = 0; pass < 3; pass++) {
         int shift = pass * RADIX_BITS, count[1 << RADIX_BITS] = {0};
         for (int i = 0; i < n; i++) count[(src[i].lo - lo) / ALIGN >> shift & ((1 << RADIX_BITS) - 1)]++;
@@ -204,13 +227,12 @@ static void sort_col(void) {
         Rng *t = src;
         src = dst, dst = t;
     }
-    if (src != U.col) memcpy(U.col, src, (size_t)n * sizeof *src);   // three passes end in tmp
+    if (src != K.col) memcpy(K.col, src, (size_t)n * sizeof *src);   // three passes end in tmp
 }
 
 // Keeps the GPU writes of submissions that are not done, merged into disjoint ranges sorted by lo (the terrain rewrites
 // one block before every draw: hundreds of equal entries), each with the newest fence among its parts.
-static void wr_prune(void) {
-    uint64_t done = vk_sync_fence_done();
+static void wr_prune(uint64_t done) {
     int n = 0;
     for (int i = 0; i < U.nwr; i++)
         if (U.wr[i].fence > done) U.wr[n++] = U.wr[i];
@@ -244,61 +266,151 @@ static void summary(void) {
            "flight), %.1f refused (not an imported pool)",
            (unsigned long long)U.subs, (unsigned long long)U.off_subs, U.regions / s, U.bytes / s / 1024.0,
            U.copy_ns / s / 1e6, U.hits / s, U.drops / s, U.inflight / s, U.refused / s);
+    if (U.early)
+        rt_log("vk_usnap: %llu of them copied at the submit call%s", (unsigned long long)U.early,
+               U.v_subs ? "" : "");
+    if (U.v_subs)
+        rt_log("vk_usnap: verify: %.2f regions (%.1f KiB) per submission rewritten after the submit call",
+               (double)U.v_regions / (double)U.v_subs, (double)U.v_bytes / (double)U.v_subs / 1024.0);
+    U.early = U.v_regions = U.v_bytes = U.v_subs = 0;
     U.subs = U.off_subs = U.regions = U.bytes = U.copy_ns = U.hits = U.drops = U.inflight = U.refused = 0;
 }
 
-void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence) {
+static int usnap_mode(void) {
     if (!U.mode) U.mode = rt_knob("UBO_SNAPSHOT", "1") + 1;   // stored +1: 0 is "not read yet"
-    U.on = 0, U.fence = fence, U.gen++;
-    summary();
-    if (!RT_KNOB_ON(U.mode - 1)) {
-        U.off_subs++;
-        return;
-    }
-    uint64_t t0 = kern_now_ns();
-    U.ncol = 0;
+    return RT_KNOB_ON(U.mode - 1);
+}
+
+// Copies the uniform ranges the handles bind into an arena of their own. filter: leave out the ranges a GPU write in
+// flight touches (needs U.wr, so the recording thread only); without it install marks them dropped.
+static Snap *capture_locked(const uint64_t *handles, int n, int filter);
+Snap *vk_usnap_capture(const uint64_t *handles, int n, int filter) {
+    if (!usnap_mode()) return NULL;
+    static PlatMutex cap_lock = PLAT_MUTEX_INIT;   // the game thread (early) and the replay thread (late, USNAP_EARLY=ab) share K
+    plat_mutex_lock(&cap_lock);
+    Snap *r = capture_locked(handles, n, filter);
+    plat_mutex_unlock(&cap_lock);
+    return r;
+}
+
+static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
+    uint64_t t0 = kern_now_ns(), done0 = vk_sync_fence_done();
+    K.ncol = 0;
     for (int i = 0; i < n; i++)
         if (handles[i]) collect(nvn_op_first(handles[i]), 0);
     sort_col();
-    wr_prune();
-    // merge, keeping only what lies wholly in one imported pool and no GPU write in flight touches
-    U.nreg = 0;
-    uint64_t total = 0;
-    for (int i = 0; i < U.ncol;) {
-        uint64_t lo = U.col[i].lo, hi = U.col[i].hi;
-        for (i++; i < U.ncol && U.col[i].lo <= hi; i++)
-            if (U.col[i].hi > hi) hi = U.col[i].hi;
+    if (filter) wr_prune(vk_sync_fence_done());
+    // merge, keeping only what lies wholly in one imported pool (and, filtered, no GPU write in flight touches)
+    K.nreg = 0;
+    uint64_t total = 0, refused = 0, inflight = 0;
+    for (int i = 0; i < K.ncol;) {
+        uint64_t lo = K.col[i].lo, hi = K.col[i].hi;
+        for (i++; i < K.ncol && K.col[i].lo <= hi; i++)
+            if (K.col[i].hi > hi) hi = K.col[i].hi;
         VkMemSpan sp;
         if (!vk_mem_resolve(lo, hi - lo, &sp) || sp.alloc || !sp.pool || sp.avail < hi - lo ||
             (sp.cls != VK_MCLS_HOST_CACHED && sp.cls != VK_MCLS_HOST_UNC)) {
-            U.refused++;
+            refused++;
             continue;
         }
-        if (wr_hits(lo, hi)) {
-            U.inflight++;
+        if (filter && wr_hits(lo, hi)) {
+            inflight++;
             continue;
         }
-        if (U.nreg == U.creg) U.reg = grow(U.reg, &U.creg, sizeof *U.reg);
-        U.reg[U.nreg++] = (Reg){lo, hi, total, 0};
+        if (K.nreg == K.creg) K.reg = grow(K.reg, &K.creg, sizeof *K.reg);
+        K.reg[K.nreg++] = (Reg){lo, hi, total, 0};
         total += (hi - lo + ALIGN - 1) & ~(uint64_t)(ALIGN - 1);
     }
-    if (!U.nreg) return;
-    if (!(U.arena = arena_get(total))) return;
-    uint8_t *dst = U.arena->map;
-    if (vk_dlaa_available()) {
-        if (!U.arena->cpu && !(U.arena->cpu = malloc(U.arena->size))) rt_fatal("vk_usnap: out of memory");
-        dst = U.arena->cpu;
+    if (!K.nreg) {
+        U.refused += refused, U.inflight += inflight;   // counters only: a racy tally is fine
+        return NULL;
     }
-    for (int i = 0; i < U.nreg; i++)
-        memcpy(dst + U.reg[i].off, (const void *)(uintptr_t)U.reg[i].lo, U.reg[i].hi - U.reg[i].lo);
-    if (dst != U.arena->map) memcpy(U.arena->map, dst, total);   // one sequential write into the device copy
-    vmaFlushAllocation(vk_ctx()->vma, U.arena->alloc, 0, total);   // a no-op on coherent memory
+    Arena *arena = arena_get(total);
+    if (!arena) return NULL;
+    uint8_t *dst = arena->map;
+    if (vk_dlaa_available()) {
+        if (!arena->cpu && !(arena->cpu = malloc(arena->size))) rt_fatal("vk_usnap: out of memory");
+        dst = arena->cpu;
+    }
+    for (int i = 0; i < K.nreg; i++)
+        memcpy(dst + K.reg[i].off, (const void *)(uintptr_t)K.reg[i].lo, K.reg[i].hi - K.reg[i].lo);
+    uint8_t *host = NULL;
+    if (!filter && verify_on() && (host = malloc(total)))   // from guest memory again: the arena may be device memory, slow to read
+        for (int i = 0; i < K.nreg; i++)
+            memcpy(host + K.reg[i].off, (const void *)(uintptr_t)K.reg[i].lo, K.reg[i].hi - K.reg[i].lo);
+    if (dst != arena->map) memcpy(arena->map, dst, total);   // one sequential write into the device copy
+    vmaFlushAllocation(vk_ctx()->vma, arena->alloc, 0, total);   // a no-op on coherent memory
+    Snap *sn = malloc(sizeof *sn);
+    if (!sn) rt_fatal("vk_usnap: out of memory");
+    sn->reg = malloc(sizeof *sn->reg * (size_t)K.nreg);
+    if (!sn->reg) rt_fatal("vk_usnap: out of memory");
+    memcpy(sn->reg, K.reg, sizeof *sn->reg * (size_t)K.nreg);
+    sn->host = host, sn->arena = arena, sn->nreg = K.nreg, sn->filtered = filter, sn->total = total, sn->early = !filter;
+    sn->refused = refused, sn->inflight = inflight, sn->done0 = done0;
+    sn->copy_ns = kern_now_ns() - t0;
+    return sn;
+}
+
+// A snapshot nobody installed (shutdown with the queue not empty): the arena goes back at once, the GPU never read it.
+void vk_usnap_discard(Snap *sn) {
+    if (!sn) return;
+    arena_done(sn->arena);
+    free(sn->host), free(sn->reg), free(sn);
+}
+
+// TOTK_USNAP_EARLY (with TOTK_REPLAY_ASYNC): 1 (default) copies at the submit call, 0 at the replay as before, ab alternates.
+int vk_usnap_early(void) {
+    static int m = -1;
+    if (m < 0) m = rt_knob("USNAP_EARLY", "1");
+    return RT_KNOB_ON(m);
+}
+
+// The replay thread: the next vk_usnap_begin installs sn (NULL: none) instead of taking a copy now.
+void vk_usnap_preset(Snap *sn) { preset = sn, preset_set = 1; }
+
+// The replay thread, after the submission: a preset no vk_usnap_begin took (nothing recorded) is let go.
+void vk_usnap_preset_clear(void) {
+    if (preset_set) vk_usnap_discard(preset);
+    preset = NULL, preset_set = 0;
+}
+
+void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence) {
+    U.on = 0, U.fence = fence, U.gen++;
+    U.arena = NULL, U.reg = NULL, U.nreg = 0;
+    summary();
+    Snap *sn;
+    if (preset_set) sn = preset, preset = NULL, preset_set = 0;
+    else sn = usnap_mode() ? vk_usnap_capture(handles, n, 1) : NULL;
+    if (!sn) {
+        if (!usnap_mode()) U.off_subs++;
+        return;
+    }
+    if (!sn->filtered) {   // captured at submit time: the writes of the submissions before it are known only now
+        // judged as of the copy: a write that finished since is in guest memory only after the copy was taken
+        wr_prune(sn->done0);
+        for (int i = 0; i < sn->nreg; i++)
+            if (wr_hits(sn->reg[i].lo, sn->reg[i].hi)) sn->reg[i].dropped = 1, U.inflight++;
+    }
+    if (sn->host) {   // what changed in guest memory since the submit call
+        const uint8_t *cp = sn->host;
+        uint64_t rw = 0, by = 0;
+        for (int i = 0; i < sn->nreg; i++) {
+            uint64_t len = sn->reg[i].hi - sn->reg[i].lo;
+            if (memcmp(cp + sn->reg[i].off, (const void *)(uintptr_t)sn->reg[i].lo, len)) rw++, by += len;
+        }
+        U.v_subs++, U.v_regions += rw, U.v_bytes += by;
+    }
+    if (sn->early) U.early++;
+    U.snap = sn, U.reg = sn->reg, U.nreg = sn->nreg, U.arena = sn->arena;
     U.on = 1;
-    U.subs++, U.regions += (uint64_t)U.nreg, U.bytes += total, U.copy_ns += kern_now_ns() - t0;
+    U.refused += sn->refused, U.inflight += sn->inflight;
+    U.subs++, U.regions += (uint64_t)sn->nreg, U.bytes += sn->total, U.copy_ns += sn->copy_ns;
 }
 
 void vk_usnap_end(uint64_t fence) {
     if (U.arena) vk_completion_add(fence, arena_done, U.arena), U.arena = NULL;
+    if (U.snap) free(U.snap->host), free(U.snap->reg), free(U.snap), U.snap = NULL;
+    U.reg = NULL, U.nreg = 0;
     U.on = 0, U.gen++;
 }
 

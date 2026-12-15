@@ -829,8 +829,8 @@ void nvn_submit_fence_syncs(const uint64_t *handles, int n, uint64_t f) {
         if (!pf || !pf->syncs) continue;
         for (uint32_t k = 0; k < pf->syncs->n; k++) {
             sync_t *s = pf->syncs->v[k].s;
-            s->fence = f;
-            s->fenced = 1;
+            __atomic_store_n(&s->fence, f, __ATOMIC_RELAXED);   // the value first: SyncWait reads it once fenced is seen
+            __atomic_store_n(&s->fenced, 1, __ATOMIC_RELEASE);
         }
     }
     plat_mutex_unlock(&copy_lock);

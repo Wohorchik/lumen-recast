@@ -256,6 +256,14 @@ void vk_mem_gpu_wrote_shader(const VkMemSpan *sp, uint64_t size);
 // it records, ubo bindings take the copy (0: not copied, bind memory), GPU writes of the replay drop the copies they touch.
 void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence);
 void vk_usnap_end(uint64_t fence);
+// TOTK_REPLAY_ASYNC: the copy is taken where the game submits (capture, under the submit lock) and installed by the replay
+// thread (preset before the submission, preset_clear after it). filter 0: the writes in flight are applied at install.
+struct Snap;
+struct Snap *vk_usnap_capture(const uint64_t *handles, int n, int filter);
+void vk_usnap_preset(struct Snap *sn);
+int vk_usnap_early(void);
+void vk_usnap_preset_clear(void);
+void vk_usnap_discard(struct Snap *sn);
 int vk_usnap_find(uint64_t addr, uint64_t n, uint64_t align, VkDescriptorBufferInfo *out);
 const uint8_t *vk_usnap_map(void);   // a host copy of the current arena, at the offsets vk_usnap_find gives
 const uint8_t *vk_usnap_bytes(uint64_t addr, uint64_t n);   // the copy of [addr, addr+n) as of the submit, NULL: none

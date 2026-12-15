@@ -41,6 +41,14 @@ void prof_write(void);                          // idempotent; boot.c calls it b
 uint64_t perf_begin(void);                      // start time of a wait; pair with perf_end
 void perf_end(int kind, uint64_t t0);           // counts render-thread time only
 void perf_replay(uint64_t t0);                  // replay (NVN -> Vulkan recording) time on any thread, waits inside it included
+// Submit phases (TOTK_TRACE=perf, TOTK_PERF_SUBMIT_SLOW_MS): where one nvnQueueSubmitCommands replay spends its time.
+// Only the thread that runs the submit (under sub_lock) adds; a submit at least the threshold long gets a line.
+enum { PSUB_PRESENT_DRAIN, PSUB_TEX_NEW, PSUB_RECORD, PSUB_SPLIT, PSUB_UPLOAD_FLUSH, PSUB_PROLOGUE, PSUB_REC_DRAIN,
+       PSUB_REC_RING, PSUB_N };
+void perf_sub_begin(void);                      // start of a submit on this thread (sub_lock held)
+uint64_t perf_sub_t0(void);                     // 0 unless the profile is on
+void perf_sub_add(int phase, uint64_t t0);
+void perf_sub_end(uint64_t fence);
 void perf_replay_thread(void);                  // the calling thread replays for the render thread: perf_end counts its waits
 void perf_main_thread(void);                    // the calling thread is the guest main thread (TOTK_PROFILE_MAIN)
 // Events per 60-frame window: graphics pipelines finished by the background workers, draws skipped while pending,
