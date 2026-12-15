@@ -26,7 +26,7 @@ static void *writer(void *arg) {
 
 static void *reader(void *arg) {
     (void)arg;
-    static ReportEvent snap[REPORT_RING_N];
+    static RptEvent snap[REPORT_RING_N];
     for (int k = 0; k < 2000; k++) {
         ring_copy(snap);
         for (int i = 0; i < REPORT_RING_N; i++) {
@@ -42,11 +42,11 @@ static void *reader(void *arg) {
 }
 
 int main(void) {
-    CHECK(sizeof(ReportEvent) == 32, "records are 32 bytes");
+    CHECK(sizeof(RptEvent) == 32, "records are 32 bytes");
 
     ring_reset();
     for (uint32_t i = 0; i < 10; i++) ring_record(7, 1, 100 + i, i, i, 5);
-    static ReportEvent out[REPORT_RING_N];
+    static RptEvent out[REPORT_RING_N];
     ring_copy(out);
     uint32_t last = 0;
     int ordered = 1, count = 0;

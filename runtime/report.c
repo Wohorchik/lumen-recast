@@ -77,7 +77,7 @@ static void category_name(const char *what, char *out, size_t n) {
 
 static void trace_write(void) {
     if (!g_on) return;
-    static ReportEvent snap[REPORT_RING_N];   // static: a crash does not need the stack for 16 KiB
+    static RptEvent snap[REPORT_RING_N];   // static: a crash does not need the stack for 16 KiB
     ring_copy(snap);
     char path[600];
     snprintf(path, sizeof path, "%s/trace.bin", g_dir);

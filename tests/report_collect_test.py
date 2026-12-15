@@ -155,13 +155,18 @@ def test_refusals(base: Path):
     write(target, 'x')
     link = session / 'trace.bin'
     link.unlink()
-    os.symlink(target, link)
     try:
-        rc.build(session, root, 'standard', base / 'out' / 'r4.zip', None, [], False)
-    except rc.ReportError as e:
-        assert 'symlink' in str(e) or 'trace' in str(e) or 'refused' in str(e), e
-    else:
-        raise AssertionError('symlink accepted')
+        os.symlink(target, link)
+    except OSError:
+        link = None   # Windows without the symlink privilege: this refusal cannot be set up here
+        print('symlink refusal skipped (no privilege)')
+    if link is not None:
+        try:
+            rc.build(session, root, 'standard', base / 'out' / 'r4.zip', None, [], False)
+        except rc.ReportError as e:
+            assert 'symlink' in str(e) or 'trace' in str(e) or 'refused' in str(e), e
+        else:
+            raise AssertionError('symlink accepted')
     print('refusals ok')
 
 
@@ -210,4 +215,5 @@ if __name__ == '__main__':
         test_refusals(base / 'e')
         test_missing_status_and_list_only(base / 'f')
         test_prune(base / 'g')
+        os.chdir(ROOT)   # Windows cannot remove the folder it is standing in
     print('report_collect tests ok')

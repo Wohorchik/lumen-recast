@@ -17,13 +17,13 @@ typedef struct {
     uint32_t code;
     uint32_t a0;
     uint64_t a1;
-} ReportEvent;
+} RptEvent;
 
-_Static_assert(sizeof(ReportEvent) == 32, "trace.bin records are 32 bytes");
+_Static_assert(sizeof(RptEvent) == 32, "trace.bin records are 32 bytes");
 
 void ring_record(uint16_t type, uint16_t tid, uint64_t ts_ns, uint32_t code, uint32_t a0, uint64_t a1);
 // Copies the ring into out (REPORT_RING_N entries) in slot order; the reader sorts by seq.
-void ring_copy(ReportEvent *out);
+void ring_copy(RptEvent *out);
 // Test support: forget everything.
 void ring_reset(void);
 
