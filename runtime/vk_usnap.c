@@ -61,7 +61,7 @@ static struct {
 } U;
 
 // Capture (vk_usnap_capture) and install (vk_usnap_begin) are split so that TOTK_REPLAY_ASYNC can take the copy where the
-// game submits and bind it on the replay thread. Capture only touches K, never U.
+// game submits and bind it on the replay thread. Capture touches K (under cap_lock) and, for counters, U.
 static struct {
     Rng *col;   // collected ranges
     int ncol, ccol;
@@ -71,9 +71,9 @@ static struct {
 typedef struct Snap {
     Arena *arena;
     Reg *reg;
-    uint8_t *host;        // TOTK_USNAP_VERIFY: the bytes as copied, in host memory (the arena may be device memory)
+    uint8_t *host;        // TOTK_USNAP_VERIFY: a second read of the copied ranges, in host memory (the arena may be device memory)
     int nreg, early, filtered;   // filtered: capture already left out the ranges a GPU write in flight touches
-    uint64_t total, copy_ns, refused, inflight;
+    uint64_t total, copy_ns, refused, inflight, done0;   // done0: the newest completed fence when the copy began
 } Snap;
 static int verify_on(void) {
     static int v = -1;
@@ -232,8 +232,7 @@ static void sort_col(void) {
 
 // Keeps the GPU writes of submissions that are not done, merged into disjoint ranges sorted by lo (the terrain rewrites
 // one block before every draw: hundreds of equal entries), each with the newest fence among its parts.
-static void wr_prune(void) {
-    uint64_t done = vk_sync_fence_done();
+static void wr_prune(uint64_t done) {
     int n = 0;
     for (int i = 0; i < U.nwr; i++)
         if (U.wr[i].fence > done) U.wr[n++] = U.wr[i];
@@ -284,14 +283,23 @@ static int usnap_mode(void) {
 
 // Copies the uniform ranges the handles bind into an arena of their own. filter: leave out the ranges a GPU write in
 // flight touches (needs U.wr, so the recording thread only); without it install marks them dropped.
+static Snap *capture_locked(const uint64_t *handles, int n, int filter);
 Snap *vk_usnap_capture(const uint64_t *handles, int n, int filter) {
     if (!usnap_mode()) return NULL;
-    uint64_t t0 = kern_now_ns();
+    static PlatMutex cap_lock = PLAT_MUTEX_INIT;   // the game thread (early) and the replay thread (late, USNAP_EARLY=ab) share K
+    plat_mutex_lock(&cap_lock);
+    Snap *r = capture_locked(handles, n, filter);
+    plat_mutex_unlock(&cap_lock);
+    return r;
+}
+
+static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
+    uint64_t t0 = kern_now_ns(), done0 = vk_sync_fence_done();
     K.ncol = 0;
     for (int i = 0; i < n; i++)
         if (handles[i]) collect(nvn_op_first(handles[i]), 0);
     sort_col();
-    if (filter) wr_prune();
+    if (filter) wr_prune(vk_sync_fence_done());
     // merge, keeping only what lies wholly in one imported pool (and, filtered, no GPU write in flight touches)
     K.nreg = 0;
     uint64_t total = 0, refused = 0, inflight = 0;
@@ -338,7 +346,7 @@ Snap *vk_usnap_capture(const uint64_t *handles, int n, int filter) {
     if (!sn->reg) rt_fatal("vk_usnap: out of memory");
     memcpy(sn->reg, K.reg, sizeof *sn->reg * (size_t)K.nreg);
     sn->host = host, sn->arena = arena, sn->nreg = K.nreg, sn->filtered = filter, sn->total = total, sn->early = !filter;
-    sn->refused = refused, sn->inflight = inflight;
+    sn->refused = refused, sn->inflight = inflight, sn->done0 = done0;
     sn->copy_ns = kern_now_ns() - t0;
     return sn;
 }
@@ -378,7 +386,8 @@ void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence) {
         return;
     }
     if (!sn->filtered) {   // captured at submit time: the writes of the submissions before it are known only now
-        wr_prune();
+        // judged as of the copy: a write that finished since is in guest memory only after the copy was taken
+        wr_prune(sn->done0);
         for (int i = 0; i < sn->nreg; i++)
             if (wr_hits(sn->reg[i].lo, sn->reg[i].hi)) sn->reg[i].dropped = 1, U.inflight++;
     }
