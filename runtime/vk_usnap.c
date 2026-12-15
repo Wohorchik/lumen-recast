@@ -71,9 +71,15 @@ static struct {
 typedef struct Snap {
     Arena *arena;
     Reg *reg;
+    uint8_t *host;        // TOTK_USNAP_VERIFY: the bytes as copied, in host memory (the arena may be device memory)
     int nreg, early, filtered;   // filtered: capture already left out the ranges a GPU write in flight touches
     uint64_t total, copy_ns, refused, inflight;
 } Snap;
+static int verify_on(void) {
+    static int v = -1;
+    if (v < 0) v = rt_knob("USNAP_VERIFY", "0") == 1;
+    return v;
+}
 static Snap *preset;      // the replay thread: the snapshot taken at submit time for the next vk_usnap_begin
 static int preset_set;
 
@@ -320,6 +326,10 @@ Snap *vk_usnap_capture(const uint64_t *handles, int n, int filter) {
     }
     for (int i = 0; i < K.nreg; i++)
         memcpy(dst + K.reg[i].off, (const void *)(uintptr_t)K.reg[i].lo, K.reg[i].hi - K.reg[i].lo);
+    uint8_t *host = NULL;
+    if (!filter && verify_on() && (host = malloc(total)))   // from guest memory again: the arena may be device memory, slow to read
+        for (int i = 0; i < K.nreg; i++)
+            memcpy(host + K.reg[i].off, (const void *)(uintptr_t)K.reg[i].lo, K.reg[i].hi - K.reg[i].lo);
     if (dst != arena->map) memcpy(arena->map, dst, total);   // one sequential write into the device copy
     vmaFlushAllocation(vk_ctx()->vma, arena->alloc, 0, total);   // a no-op on coherent memory
     Snap *sn = malloc(sizeof *sn);
@@ -327,7 +337,7 @@ Snap *vk_usnap_capture(const uint64_t *handles, int n, int filter) {
     sn->reg = malloc(sizeof *sn->reg * (size_t)K.nreg);
     if (!sn->reg) rt_fatal("vk_usnap: out of memory");
     memcpy(sn->reg, K.reg, sizeof *sn->reg * (size_t)K.nreg);
-    sn->arena = arena, sn->nreg = K.nreg, sn->filtered = filter, sn->total = total, sn->early = !filter;
+    sn->host = host, sn->arena = arena, sn->nreg = K.nreg, sn->filtered = filter, sn->total = total, sn->early = !filter;
     sn->refused = refused, sn->inflight = inflight;
     sn->copy_ns = kern_now_ns() - t0;
     return sn;
@@ -337,8 +347,7 @@ Snap *vk_usnap_capture(const uint64_t *handles, int n, int filter) {
 void vk_usnap_discard(Snap *sn) {
     if (!sn) return;
     arena_done(sn->arena);
-    free(sn->reg);
-    free(sn);
+    free(sn->host), free(sn->reg), free(sn);
 }
 
 // TOTK_USNAP_EARLY (with TOTK_REPLAY_ASYNC): 1 (default) copies at the submit call, 0 at the replay as before, ab alternates.
@@ -373,8 +382,8 @@ void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence) {
         for (int i = 0; i < sn->nreg; i++)
             if (wr_hits(sn->reg[i].lo, sn->reg[i].hi)) sn->reg[i].dropped = 1, U.inflight++;
     }
-    if (sn->early && rt_knob("USNAP_VERIFY", "0") == 1) {   // what changed in guest memory since the submit call
-        const uint8_t *cp = sn->arena->cpu ? sn->arena->cpu : sn->arena->map;
+    if (sn->host) {   // what changed in guest memory since the submit call
+        const uint8_t *cp = sn->host;
         uint64_t rw = 0, by = 0;
         for (int i = 0; i < sn->nreg; i++) {
             uint64_t len = sn->reg[i].hi - sn->reg[i].lo;
@@ -391,7 +400,7 @@ void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence) {
 
 void vk_usnap_end(uint64_t fence) {
     if (U.arena) vk_completion_add(fence, arena_done, U.arena), U.arena = NULL;
-    if (U.snap) free(U.snap->reg), free(U.snap), U.snap = NULL;
+    if (U.snap) free(U.snap->host), free(U.snap->reg), free(U.snap), U.snap = NULL;
     U.reg = NULL, U.nreg = 0;
     U.on = 0, U.gen++;
 }
