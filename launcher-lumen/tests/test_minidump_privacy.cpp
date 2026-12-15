@@ -140,12 +140,54 @@ struct Markers {
     std::string env, cmd, path, stack;
 };
 
+// Where a marker sits: the file offset, and the thread stack or memory list range that holds it (with its address).
+static void locate(const std::vector<unsigned char> &d, const std::string &m) {
+    for (const std::string &needle : {m, utf16(m)}) {
+        for (size_t i = 0; i + needle.size() <= d.size(); i++) {
+            if (memcmp(d.data() + i, needle.data(), needle.size())) continue;
+            const char *where = "outside memory";
+            unsigned long long va = 0, lo = 0, hi = 0;
+            PMINIDUMP_DIRECTORY de;
+            PVOID p;
+            ULONG size;
+            auto *base = const_cast<unsigned char *>(d.data());
+            if (read_stream(base, ThreadListStream, &de, &p, &size)) {
+                auto *tl = static_cast<MINIDUMP_THREAD_LIST *>(p);
+                for (ULONG t = 0; t < tl->NumberOfThreads; t++) {
+                    const auto &st = tl->Threads[t].Stack;
+                    if (i >= st.Memory.Rva && i < (size_t)st.Memory.Rva + st.Memory.DataSize) {
+                        where = "thread stack";
+                        lo = st.StartOfMemoryRange;
+                        hi = lo + st.Memory.DataSize;
+                        va = lo + (i - st.Memory.Rva);
+                    }
+                }
+            }
+            if (read_stream(base, MemoryListStream, &de, &p, &size)) {
+                auto *ml = static_cast<MINIDUMP_MEMORY_LIST *>(p);
+                for (ULONG r = 0; r < ml->NumberOfMemoryRanges; r++) {
+                    const auto &md = ml->MemoryRanges[r];
+                    if (i >= md.Memory.Rva && i < (size_t)md.Memory.Rva + md.Memory.DataSize && !va) {
+                        where = "memory list";
+                        lo = md.StartOfMemoryRange;
+                        hi = lo + md.Memory.DataSize;
+                        va = lo + (i - md.Memory.Rva);
+                    }
+                }
+            }
+            printf("        %s at file 0x%zx: %s, va %016llx in [%016llx, %016llx)\n",
+                   needle.size() == m.size() ? "ascii" : "utf16", i, where, va, lo, hi);
+        }
+    }
+}
+
 static void report_markers(const char *label, const std::vector<unsigned char> &d, const Markers &m, bool expect_none) {
     struct { const char *what; const std::string *m; } all[] = {
         {"environment", &m.env}, {"command line", &m.cmd}, {"executable folder", &m.path}, {"stack", &m.stack}};
     for (auto &a : all) {
         bool found = has_marker(d, *a.m);
         printf("      %-14s %-18s %s\n", label, a.what, found ? "FOUND" : "absent");
+        if (found) locate(d, *a.m);
         if (expect_none) {
             std::string what = std::string(label) + ": no " + a.what + " marker";
             CHECK(!found, what.c_str());
