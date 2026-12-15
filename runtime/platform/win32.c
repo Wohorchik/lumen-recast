@@ -19,6 +19,7 @@
 
 #include "platform.h"
 #include "../report.h"
+#include "minidump_privacy_win.h"
 
 _Static_assert(sizeof(PlatMutex) == sizeof(SRWLOCK), "PlatMutex holds an SRWLOCK");
 _Static_assert(sizeof(PlatCond) == sizeof(CONDITION_VARIABLE), "PlatCond holds a CONDITION_VARIABLE");
@@ -740,24 +741,36 @@ static void crash_self_dump(EXCEPTION_POINTERS *ep) {
     if (!wr) return;
     HANDLE f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
+    BOOL ok;
+    if (report_dump_wanted()) {
+        // Reports: the private dump of minidump_privacy_win.h (thread stacks filtered to what a stack walk needs, module
+        // paths filtered, PEB, process parameters and environment removed). It is prepared here, at the crash, so
+        // an environment the game changed after the start is the one excluded; it reads memory with no heap use.
+        // When the private dump cannot be written there is no dump: never an unfiltered fallback.
+        static MdpContext ctx;
+        ok = mdp_write_report_dump(dh, (MdpWriteDumpFn)wr, GetCurrentProcess(), GetCurrentProcessId(), f, ep,
+                                   GetCurrentThreadId(), &ctx);
+        if (!ok) fprintf(stderr, "  crash dump: private dump not possible (%s)\n", ctx.error ? ctx.error : "?");
+    } else {
 #pragma pack(push, 4)   // MINIDUMP_EXCEPTION_INFORMATION is packed to 4 bytes (dbghelp.h): with natural alignment dbghelp reads garbage
-    struct { DWORD tid; EXCEPTION_POINTERS *ep; BOOL client; } ei = {GetCurrentThreadId(), ep, FALSE};
+        struct { DWORD tid; EXCEPTION_POINTERS *ep; BOOL client; } ei = {GetCurrentThreadId(), ep, FALSE};
 #pragma pack(pop)
-    // MiniDumpNormal | MiniDumpWithDataSegs (0x1) | MiniDumpWithThreadInfo (0x1000)
-    // Reports (report.h): thread stacks and contexts, no data segments (they hold the game's data). The development
-    // dump keeps its data segments, as before.
-    int type = report_dump_wanted() ? 0x21000 : 0x1001;   // + MiniDumpIgnoreInaccessibleMemory: guest fiber stacks and reserved ranges
-    BOOL ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, &ei, NULL, NULL);
-    if (!ok) {   // without the exception record, then the smallest type: a dump of the stacks still helps
-        SetFilePointer(f, 0, NULL, FILE_BEGIN); SetEndOfFile(f);
-        ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, NULL, NULL, NULL);
-    }
-    if (!ok) {
-        SetFilePointer(f, 0, NULL, FILE_BEGIN); SetEndOfFile(f);
-        ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, 0, NULL, NULL, NULL);
+        // Development dump (TOTK_CRASH_SELF_DUMP): MiniDumpNormal | MiniDumpWithDataSegs (0x1) | MiniDumpWithThreadInfo
+        // (0x1000), as before.
+        int type = 0x1001;
+        ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, &ei, NULL, NULL);
+        if (!ok) {   // without the exception record, then the smallest type: a dump of the stacks still helps
+            SetFilePointer(f, 0, NULL, FILE_BEGIN); SetEndOfFile(f);
+            ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, NULL, NULL, NULL);
+        }
+        if (!ok) {
+            SetFilePointer(f, 0, NULL, FILE_BEGIN); SetEndOfFile(f);
+            ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, 0, NULL, NULL, NULL);
+        }
     }
     fprintf(stderr, "  crash dump %s\n", ok ? "written" : "failed");
     CloseHandle(f);
+    if (!ok && report_dump_wanted()) DeleteFileA(path);   // no empty or partial crash.dmp in the report
 }
 
 // TOTK_FIRST_FAULT_FILE=<file>: every exception that reaches crash_veh/crash_filter (an AV the write-watch hook declined,
@@ -1020,7 +1033,10 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
         const char *ff = getenv("TOTK_FIRST_FAULT_FILE");
         if (ff && *ff) ff_handle = CreateFileA(ff, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     }
-    if (report_dump_wanted()) dbghelp_preloaded = LoadLibraryA("dbghelp.dll");   // before any crash (loader lock)
+    if (report_dump_wanted()) {   // before any crash (loader lock)
+        dbghelp_preloaded = LoadLibraryA("dbghelp.dll");
+        mdp_init();
+    }
     AddVectoredExceptionHandler(0, crash_veh);
     SetUnhandledExceptionFilter(crash_filter);   // replaces the C runtime's filter; crash_fn never returns
     signal(SIGABRT, abort_signal);

@@ -40,10 +40,12 @@ bool dump_consent(const std::wstring &root);
 // Creates reports\sessions\<stamp>-<pid> under root and returns its path ("" on failure). Stamp is local time.
 std::wstring new_session_dir(const std::wstring &root, unsigned long pid);
 
-// Writes a minidump of another process of this launcher's job into path. Refuses a process that is not in job
-// (job may be null when the game was not put into one). Loads dbghelp.dll at call time, so a missing DLL only skips
-// the dump (returns false) and the game is unaffected.
-bool dump_process(void *process_handle, void *job, const std::wstring &path);
+// Writes a private report minidump (runtime/platform/minidump_privacy_win.h) of another process of this launcher's
+// job into path. Refuses a process that is not in job (job may be null when the game was not put into one). The
+// process handle needs PROCESS_QUERY_INFORMATION and PROCESS_VM_READ. Loads dbghelp.dll at call time, so a missing DLL
+// only skips the dump and the game is unaffected. Fails closed: when the private dump cannot be written there is no
+// file (never an unfiltered fallback); error, when given, says why.
+bool dump_process(void *process_handle, void *job, const std::wstring &path, std::string *error = nullptr);
 
 // logs\launcher.log, rotated at 1 MiB into launcher.1.log and launcher.2.log (three files at most).
 void log_line(const std::wstring &root, const std::string &line);
