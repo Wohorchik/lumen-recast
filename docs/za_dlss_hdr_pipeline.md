@@ -30,8 +30,8 @@ from this dump.
 
 Key passes of the end of the frame:
 
-* 0065 bloom composite: reads the scene HDR (0x92640e400, written by 0006/0026/0027/0030/0033/0034/0041) and two 480x270 bloom
-  images (0x9200c5c00, end of the bloom chain 0062/0064; 0x9204eb400, written by 0036..0040), writes R11G11B10F 1920x1080
+* 0065 bloom composite: reads the scene HDR (0x92640e400, written by 0006/0026/0027/0030/0033/0034/0041, the last one 0041) and two 480x270 bloom
+  images (0x9200c5c00, end of the bloom chain 0062/0064; 0x9204eb400, written by 0036, 0038, 0040), writes R11G11B10F 1920x1080
   (0x928e4e400). Viewport 1920x1080, scissor 1112x624.
 * 0066 exposure: 1x1 RGBA32F (0.0046 in this frame), reads a 7x4 luminance image and its own previous value (slot 1 is the same address,
   0x920024200). Nothing else in the frame samples that 1x1 (grep of `passes.txt`): the tonemap does not, so the exposure is a
@@ -43,7 +43,7 @@ Key passes of the end of the frame:
 * 0070 the game's upscale draw: reads T2, writes T1 over the whole 1920x1080. Skipped; DLSS reads T1 (the tonemap's picture, before
   AA) as input and writes the full-size picture into T1.
 * 0071 (`b677a4f5dfe2048c`, reads T1, writes the HUD target 0x92a187000): texel fetches with weights 0.25 / -0.1875, which looks like a
-  sharpen. It reads `c16[4].y` (0.00142) and `c16[5].zw` (the integers 1920 and 1080), `c1[0].xy`, nothing from `c3`. The 0x60-byte
+  sharpen. It reads `c16[4].y` (0.00142) and `c16[5].zw` (as integers 1919 and 1079: the size minus one), `c1[0].xy`, nothing from `c3`. The 0x60-byte
   block `c16` (0x93a0ac900) also holds, in `c16[0..3]`, (0.579167, 0.577778, -0.2104, -0.2111) / (1/1920, 1/1080, ...) /
   ..., which has the layout of the FSR 1 EASU constants (scale, 0.5 * scale - 0.5, 1/size, 2/size, 4/size); this shader does not read
   them, so they belong to the skipped 0070 draw (inferred, that draw is not in the dump). Only a smaller scene has this pass: the DLAA
@@ -137,7 +137,7 @@ DLAA, for comparison (run 3): 0062 bloom composite (1920x1080 viewport and sciss
 `images.txt` reports channel minimum and maximum of every target decoded to float. Pass 0065's output (R11G11B10F): maximum 2.81 /
 1.80 / 3.88 (R / G / B) over the whole image; the part outside the 1112x624 rectangle is exactly 0, so all of it is scene. The `_tm.png`
 (x / (1 + x)) decoded back: in the rectangle 3.6 % of pixels have a channel above 1.0 and 0.044 % above 2.0. The scene light target
-before bloom (0033) is the same up to the bloom: maximum 2.81 / 1.77 / 3.88, 0.75 % above 1.0. The tonemap's output (0068) fills the
+before bloom (last written by 0041) has maximum 2.78 / 1.77 / 3.88 and 0.75 % above 1.0; the bloom raises R to 2.81. The tonemap's output (0068) fills the
 whole 0..1 range, so the curve maps 0..~4 into LDR and a feed of the LDR picture to DLSS loses everything above about 1.0 before it can
 filter it.
 
@@ -169,7 +169,7 @@ One user block, `c3` at 0x93a13a600, size 0x11b8 (283.5 vec4), the same block fo
 | 50, 51 | x..w | 1e-6 1e-6 1e-6 1 / 0 0 0 0.239 | curve constants |
 | 52 | x | 1.2 | curve constant |
 | 114 | w | 0 | |
-| 283 | x | (the block is 8 bytes short of this vec4) | texture bias |
+| 283 | x | (inside the block, but the dumper prints whole vec4 only, so the value was not captured) | texture bias |
 
 Plus `c1` (the shader's own compile-time constants, stored after the code, not game data) and `support_buffer[5]` (the runtime's own
 block). None of these is a size. The AA reads `c3[0]` and `c3[1].xy` only. The bloom composite reads `c3[49].w` = 1, `c3[251]` = (1, 1, 1, 1).
