@@ -8,6 +8,7 @@
 #include "cfg.h"
 #include "flight.h"
 #include "gfx.h"
+#include "nvn_api.h"
 #include "host.h"
 #include "perfmon.h"
 #include "prof.h"
@@ -94,6 +95,45 @@ void perf_replay(uint64_t t0) {
     int64_t d = (int64_t)(kern_now_ns() - t0);
     plat_add64(&frame_replay_ns, d);
     if (__atomic_load_n(&perf_on, __ATOMIC_RELAXED)) plat_add64(&replay_ns, d);
+}
+
+// ---- Submit phases (host.h PSUB_*): reset at perf_sub_begin, one line per submit at least TOTK_PERF_SUBMIT_SLOW_MS long.
+static uint64_t sub_ns[PSUB_N], sub_n[PSUB_N], sub_start, sub_tid, sub_total_ns[PSUB_N], sub_total_n[PSUB_N], sub_count;
+static uint64_t sub_slow_cnt, sub_slow_ns;
+static const char *const sub_name[PSUB_N] = {"present_drain", "tex_new", "record", "split", "upload_flush", "prologue",
+                                             "rec_drain", "rec_ring"};
+uint64_t perf_sub_t0(void) { return (rt_trace & RT_TRACE_PERF) && plat_thread_id() == sub_tid ? kern_now_ns() : 0; }
+void perf_sub_begin(void) {
+    if (!(rt_trace & RT_TRACE_PERF)) return;
+    sub_tid = plat_thread_id();
+    memset(sub_ns, 0, sizeof sub_ns);
+    memset(sub_n, 0, sizeof sub_n);
+    sub_start = kern_now_ns();
+}
+void perf_sub_add(int phase, uint64_t t0) {
+    if (!t0 || plat_thread_id() != sub_tid) return;
+    sub_ns[phase] += kern_now_ns() - t0;
+    sub_n[phase]++;
+}
+void perf_sub_end(uint64_t fence) {
+    if (!(rt_trace & RT_TRACE_PERF) || plat_thread_id() != sub_tid) return;
+    static uint64_t thr;
+    if (!thr) {
+        const char *e = cfg_get("TOTK_PERF_SUBMIT_SLOW_MS");
+        thr = (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 8) * 1000000ull;
+    }
+    uint64_t total = kern_now_ns() - sub_start;
+    sub_count++;
+    for (int i = 0; i < PSUB_N; i++) sub_total_ns[i] += sub_ns[i], sub_total_n[i] += sub_n[i];
+    if (total < thr) return;
+    sub_slow_cnt++;
+    sub_slow_ns += total;
+    rt_log("perf: submit slow: fence %llu, game frame %llu, %.1f ms; present_drain %.1f tex_new %.1f record %.1f (rec_drain "
+           "%.1f ring %.1f inside) split %.1f x%llu upload_flush %.1f prologue %.1f",
+           (unsigned long long)fence, (unsigned long long)__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED),
+           total / 1e6, sub_ns[PSUB_PRESENT_DRAIN] / 1e6, sub_ns[PSUB_TEX_NEW] / 1e6, sub_ns[PSUB_RECORD] / 1e6,
+           sub_ns[PSUB_REC_DRAIN] / 1e6, sub_ns[PSUB_REC_RING] / 1e6, sub_ns[PSUB_SPLIT] / 1e6,
+           (unsigned long long)sub_n[PSUB_SPLIT], sub_ns[PSUB_UPLOAD_FLUSH] / 1e6, sub_ns[PSUB_PROLOGUE] / 1e6);
 }
 
 static volatile int64_t counts[PERF_CNT_N];   // running totals: the perf log and the flight recorder take differences
@@ -266,6 +306,9 @@ void perf_present(uint64_t frame) {
     uint64_t now = kern_now_ns(), d = last ? now - last : 0;
     prof_sampler_frame(frame, now, last ? d : 0);
     uint64_t rep = ft_frame(frame, now, d);   // d is 0 on the first present: it only starts the period
+    static int ft_log = -1;   // TOTK_FT_LOG=1: one line per present without TOTK_TRACE=perf (tools/perf_compare.py)
+    if (ft_log < 0) ft_log = rt_knob("FT_LOG", "0") != 0;
+    if (ft_log && last) rt_log("ft: %llu %llu", (unsigned long long)frame, (unsigned long long)(d / 1000));
     ab_b += rt_ab();
     cpu_placement();
     if (__atomic_load_n(&overlay, __ATOMIC_RELAXED))   // the overlay's only cost while it is off: this branch
@@ -320,6 +363,19 @@ void perf_present(uint64_t frame) {
                (span > wait_ns[PERF_PACE] ? span - wait_ns[PERF_PACE] : 0) / 1e6 / n,
                plat_xchg64(&replay_ns, 0) / 1e6 / n, (unsigned long long)ab_b, (unsigned long long)n, frame_step_world_us() / 1e6);
     if (n && span) perf_gpu_line(frame, sum / 1e6 / n, (double)wait_ns[PERF_PACE] / span, n);
+    if (sub_count) {   // submit phases over this window (perf_sub_*)
+        rt_log("perf: submit phases at frame %llu: %llu submits, %llu slow (%.1f ms in all); per submit ms: present_drain %.2f "
+               "tex_new %.2f record %.2f (rec_drain %.2f ring %.2f) split %.2f (%.2f per frame) upload_flush %.2f prologue %.2f",
+               (unsigned long long)frame, (unsigned long long)sub_count, (unsigned long long)sub_slow_cnt, sub_slow_ns / 1e6,
+               sub_total_ns[PSUB_PRESENT_DRAIN] / 1e6 / sub_count, sub_total_ns[PSUB_TEX_NEW] / 1e6 / sub_count,
+               sub_total_ns[PSUB_RECORD] / 1e6 / sub_count, sub_total_ns[PSUB_REC_DRAIN] / 1e6 / sub_count,
+               sub_total_ns[PSUB_REC_RING] / 1e6 / sub_count, sub_total_ns[PSUB_SPLIT] / 1e6 / sub_count,
+               (double)sub_total_n[PSUB_SPLIT] / (double)sub_count, sub_total_ns[PSUB_UPLOAD_FLUSH] / 1e6 / sub_count,
+               sub_total_ns[PSUB_PROLOGUE] / 1e6 / sub_count);
+        memset(sub_total_ns, 0, sizeof sub_total_ns);
+        memset(sub_total_n, 0, sizeof sub_total_n);
+        sub_count = sub_slow_cnt = sub_slow_ns = 0;
+    }
     sum = max = n = ab_b = 0;
     memset(wait_ns, 0, sizeof wait_ns);
     win_start = now;

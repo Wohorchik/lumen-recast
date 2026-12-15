@@ -1049,6 +1049,9 @@ static void shadow_log(uint64_t frame) {
 
 void vk_mem_dirty_submit(void) {
     if (!(rt_trace & RT_TRACE_PERF) || vk_mirror_on) return;   // the mirror's own line replaces the census
+    static int census = -1;   // TOTK_DIRTY_CENSUS=0: no census, so TOTK_TRACE=perf phase timings do not include it
+    if (census < 0) census = rt_knob("DIRTY_CENSUS", "1") != 0;
+    if (!census) return;
     uint64_t t0 = kern_now_ns();
     uint32_t prev = dirty_sub;   // the submit whose replay noted the bindings
     dirty_sub = prev + 1 ? prev + 1 : 1;
