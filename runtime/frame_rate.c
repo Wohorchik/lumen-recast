@@ -51,6 +51,7 @@
 
 #include "cfg.h"
 #include "fnhook.h"
+#include "za_timing.h"
 #include "gfx.h"
 #include "host.h"
 #include "layout.h"
@@ -344,31 +345,19 @@ static void world_clock(double dt, double step) {
 
 static uint8_t za_flag_now;
 static _Atomic uint64_t za_last_period = ZA_NS60;   // the step written last (the timeline hook's nominal)
-static uint64_t za_rs_ahead, za_rs_behind;   // real_step: the world's time ahead of / behind the real time
+static _Atomic uint64_t za_step_sum_ns;   // sum of the steps the host wrote (flag clear), for the world clock and the trace
+static ZaRealStep za_rs = {0, 0, -1};
 static double za_rs_hz;
 
-// Ported from LZA-Recomp runtime/hle/fps60.c real_step (MIT, see THIRD_PARTY_NOTICES.md): a step from the real time
-// since the last present, at least half the period (two presents close together), the time a short step took for
-// granted taken off the next ones, at most 33.3 ms; a longer frame's rest is made up over the next frames, up to
-// TOTK_ZA_CATCHUP_MS (default 1000): more is a load and is not made up.
+// TOTK_ZA_CATCHUP_MS (default 1000): the debt of a long frame made up over the next ones; more is a load.
 static uint64_t za_real_step(uint64_t real, uint64_t nominal) {
-    static int64_t max_behind = -1;
-    if (max_behind < 0) {
+    if (za_rs.max_behind < 0) {
         const char *e = cfg_get("TOTK_ZA_CATCHUP_MS");
-        max_behind = (e && *e ? atoll(e) : 1000) * 1000000ll;
+        za_rs.max_behind = (e && *e ? atoll(e) : 1000) * 1000000ll;
     }
-    uint64_t lo = nominal / 2, hi = ZA_NS30, dt = real > za_rs_ahead ? real - za_rs_ahead : 0;
-    za_rs_ahead = dt < lo ? lo - dt : 0;
-    if (dt < lo) dt = lo;
-    dt += za_rs_behind;
-    za_rs_behind = dt > hi ? dt - hi : 0;
-    if (za_rs_behind > (uint64_t)max_behind) za_rs_behind = (uint64_t)max_behind;
-    return dt > hi ? hi : dt;
+    return za_real_step_calc(&za_rs, real, nominal);
 }
-   // the loading/pause flag as read at this present
-static _Atomic uint64_t za_step_sum_ns;   // sum of the steps the host wrote (flag clear), for the world clock and the trace
 
-// Returns the step the game takes this present (what was written to ZA_STEP60), 0 when the Z-A step is not active.
 static uint64_t za_world_step(uint64_t display_ns) {
     static int ok = -1, set = -2, band = -1, lastflag = -1;
     static uint64_t last_ns;
@@ -418,12 +407,12 @@ static uint64_t za_world_step(uint64_t display_ns) {
             static int nrs;
             if (nrs++ < 30) rt_log("frame rate: Z-A real-time step at %.1f fps", hz);
             za_rs_hz = hz;
-            za_rs_ahead = za_rs_behind = 0;
+            za_rs.ahead = za_rs.behind = 0;
         }
         uint64_t nominal = (uint64_t)(1e9 / hz + 0.5);
         if (flag || dns <= 0 || dns > 100000000ll) {
             period = nominal;
-            za_rs_ahead = za_rs_behind = 0;
+            za_rs.ahead = za_rs.behind = 0;
             if (dns > 100000000ll) last_ns = 0;
         } else period = za_real_step((uint64_t)dns, nominal);
         atomic_store_explicit(step, period, memory_order_release);
@@ -433,7 +422,7 @@ static uint64_t za_world_step(uint64_t display_ns) {
     }
     if (za_rs_hz > 60.5) {
         za_rs_hz = 0;
-        za_rs_ahead = za_rs_behind = 0;
+        za_rs.ahead = za_rs.behind = 0;
         if (nlog++ < 30) rt_log("frame rate: Z-A real-time step off, back at 60");
     }
     if (dyn && dns > 0 && dns <= 100000000ll && !flag) {   // above 0.1 s: a load, not the frame rate
@@ -503,12 +492,9 @@ static int za_gate_b(Cpu *c, uint64_t a) {
     float acc, dt;
     memcpy(&acc, (const void *)(uintptr_t)accp, 4);
     memcpy(&dt, (const void *)(uintptr_t)c->x[1], 4);
-    float t = acc + dt, zero = 0.0f;
+    float zero = 0.0f;
     memcpy((void *)(uintptr_t)accp, &zero, 4);
-    if (t > 1.0f) t = 1.0f;
-    uint32_t b;
-    memcpy(&b, &t, 4);
-    c->x[0] = (uint64_t)b | 0x100000000ull;
+    c->x[0] = za_gate_b_result(acc, dt);
     return 1;
 }
 
@@ -555,8 +541,6 @@ static int za_timeline_hook(Cpu *c, uint64_t a) {
     memcpy(&s2, &w2, 4);
     if (!plat_mem_readable(c->x[19] + 0x90, 4)) return 0;
     memcpy(&old, (const void *)(uintptr_t)(c->x[19] + 0x90), 4);
-    float by_time = s1 * 60.0f * s2;
-    if (by_time > 0 && fabsf((t - old) - by_time) <= 0.1f * by_time) return 0;
     static struct { uint64_t player, at; } last[32];
     uint64_t now = kern_now_ns(), dt = atomic_load_explicit(&za_last_period, memory_order_relaxed);
     int k = 0;
@@ -567,7 +551,8 @@ static int za_timeline_hook(Cpu *c, uint64_t a) {
     }
     last[k].player = c->x[19];
     last[k].at = now;
-    float scale = (float)((double)dt / (double)ZA_NS60), nt = old + (t - old) * scale;
+    float nt;
+    if (!za_timeline_scale(old, t, s1, s2, dt, ZA_NS60, &nt)) return 0;
     static int seen;
     if (seen < 6) { seen++; rt_log("[za] timeline %g -> %g (was %g, step %.2f ms)", old, nt, t, (double)dt * 1e-6); }
     memcpy(&w, &nt, 4);
