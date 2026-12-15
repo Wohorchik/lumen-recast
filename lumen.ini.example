@@ -196,9 +196,9 @@
 # NVIDIA driver's libnvidia-ngx.so.1 installed); elsewhere the setting does nothing. The HUD is drawn after it and is not touched.
 # Read at start.
 # dlaa = 1
-# The DLSS mode: dlaa, quality, balanced, performance or ultra_performance. In this game the 3D resolution does not
-# follow the mode yet: the modes other than dlaa only sharpen texture filtering, which can add shimmer. They apply only
-# with dlaa = 1 and the DLSS model next to the executable. A change takes effect at the next start.
+# The DLSS mode: dlaa, quality, balanced, performance or ultra_performance. The modes other than dlaa draw the 3D
+# scene smaller and DLSS scales it up: faster, but softer. New and lightly tested; ultra_performance not at all. They
+# apply only with dlaa = 1 and the DLSS model next to the executable.
 # dlss = dlaa
 # The DLSS model: default (NVIDIA's advice per mode: K for dlaa, quality and balanced, M for performance, L for
 # ultra_performance), k (K in every mode) or j (the other transformer model: slightly less ghosting behind moving
