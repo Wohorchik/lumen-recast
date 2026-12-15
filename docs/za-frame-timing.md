@@ -49,10 +49,14 @@ the world, so a run with no load gap at all starts the clock by the fallback tim
 - Not measured: the cutscene durations (needs a save at the opening), Hotel Z room 202, the start of a battle ("You are
   challenged..." taking A at once), physics at 240. The unit test covers the arithmetic only
   (`tests/za_timing_check.py`: the steps add up to the real time at 60/120/144, a 40/80 ms hitch is made up, a 3 s stall
-  is a load and only a second of it is made up, no step above 33.3 ms, timeline scaling 0.5 at 120 and 0.4167 at 144,
+  is a load and only 250 ms of it is made up (default `TOTK_ZA_CATCHUP_MS`), no step above 33.3 ms, timeline scaling 0.5 at 120 and 0.4167 at 144,
   players the game steps by time are left alone).
 
 ## Menu
 
 The menu's frame limit offers 90/120/144 for Z-A. Without `TOTK_ZA_HIGHFPS=1` the game stays at 60. This file is the
 only place that says so; the menu text is not marked "experimental" yet.
+
+## Behaviour change at 60 (intended)
+
+On Z-A the world clock now runs by default (before, `world_us` stayed -1 without `TOTK_WORLD_CLOCK_NOPLAYER=1`), so `@ms` input scripts, `--seconds` and `TOTK_SHOTS=w` work. Old replays that relied on the clock never starting can play differently.

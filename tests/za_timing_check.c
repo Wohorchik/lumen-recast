@@ -9,7 +9,7 @@ static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
 static void steady(unsigned hz) {   // frames exactly on time: the steps add up to the real time
-    ZaRealStep s = {0, 0, 1000000000ll};
+    ZaRealStep s = {0, 0, 250000000ll};
     uint64_t period = (uint64_t)(1e9 / hz + 0.5), real = 0, world = 0;
     for (int i = 0; i < hz * 20; i++) {
         uint64_t st = za_real_step_calc(&s, period, period);
@@ -21,7 +21,7 @@ static void steady(unsigned hz) {   // frames exactly on time: the steps add up 
 }
 
 static void jitter(unsigned hz) {   // uneven frames (a third early, a third late): the world follows within one period
-    ZaRealStep s = {0, 0, 1000000000ll};
+    ZaRealStep s = {0, 0, 250000000ll};
     uint64_t period = (uint64_t)(1e9 / hz + 0.5), real = 0, world = 0;
     uint64_t pat[3] = {period / 3, period / 3 * 2, period * 3};   // averages one period
     for (int i = 0; i < 3000; i++) {
@@ -33,7 +33,7 @@ static void jitter(unsigned hz) {   // uneven frames (a third early, a third lat
 }
 
 static void stall(unsigned hz, uint64_t stall_ns, int expect_all_made_up) {
-    ZaRealStep s = {0, 0, 1000000000ll};
+    ZaRealStep s = {0, 0, 250000000ll};
     uint64_t period = (uint64_t)(1e9 / hz + 0.5), real = 0, world = 0;
     for (int i = 0; i < hz * 2; i++) {   // warm
         world += za_real_step_calc(&s, period, period);
@@ -52,7 +52,7 @@ static void stall(unsigned hz, uint64_t stall_ns, int expect_all_made_up) {
     }
     long long lag = (long long)(real - r0) - (long long)(world - w0);   // real time the world did not make up
     if (expect_all_made_up) CHECK(llabs(lag) < (long long)ZA_T_NS30, "%u Hz %llu ns stall: %lld ns not made up", hz, (unsigned long long)stall_ns, lag);
-    else CHECK(lag > 500000000ll, "%u Hz %llu ns stall: a load must not be made up, lag %lld", hz, (unsigned long long)stall_ns, lag);
+    else CHECK(lag > 2000000000ll, "%u Hz %llu ns stall: a load must not be made up, lag %lld", hz, (unsigned long long)stall_ns, lag);
 }
 
 int main(void) {
@@ -60,7 +60,7 @@ int main(void) {
     jitter(120); jitter(144);
     stall(120, 40000000ull, 1);    // 40 ms hitch: made up
     stall(144, 80000000ull, 1);    // 80 ms: made up
-    stall(120, 3000000000ull, 0);  // 3 s: a load, only 1 s of it is made up (by 33.3 ms steps over the next frames)
+    stall(120, 3000000000ull, 0);  // 3 s: a load, only 250 ms of it is made up (by 33.3 ms steps over the next frames)
     // timeline: one update advances 1.0 (s1 = frame time, s2 = 0.5: by time 0.5*... not matching), at 120 Hz it must advance half
     float nt;
     CHECK(za_timeline_scale(10.0f, 11.0f, 0.0166667f, 0.5f, 8333333ull, ZA_T_NS60, &nt) && fabsf(nt - 10.5f) < 1e-4f, "timeline 120 Hz: %g", nt);

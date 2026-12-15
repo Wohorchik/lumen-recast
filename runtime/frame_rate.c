@@ -349,11 +349,12 @@ static _Atomic uint64_t za_step_sum_ns;   // sum of the steps the host wrote (fl
 static ZaRealStep za_rs = {0, 0, -1};
 static double za_rs_hz;
 
-// TOTK_ZA_CATCHUP_MS (default 1000): the debt of a long frame made up over the next ones; more is a load.
+// TOTK_ZA_CATCHUP_MS (default 250: a longer debt shows as the world running fast for a moment): the debt of a long frame made up over the next ones; more is a load.
 static uint64_t za_real_step(uint64_t real, uint64_t nominal) {
     if (za_rs.max_behind < 0) {
         const char *e = cfg_get("TOTK_ZA_CATCHUP_MS");
-        za_rs.max_behind = (e && *e ? atoll(e) : 1000) * 1000000ll;
+        long long ms = e && *e ? atoll(e) : 250;
+        za_rs.max_behind = (ms < 0 ? 250 : ms) * 1000000ll;
     }
     return za_real_step_calc(&za_rs, real, nominal);
 }
@@ -546,8 +547,7 @@ static int za_timeline_hook(Cpu *c, uint64_t a) {
     int k = 0;
     while (k < 31 && last[k].player && last[k].player != c->x[19]) k++;
     if (last[k].player == c->x[19]) {
-        if (now - last[k].at < 100000000ull) dt = now - last[k].at;
-        else dt = 100000000ull;
+        if (now - last[k].at < 100000000ull) dt = now - last[k].at;   // after a pause: the step as is, no jump
     }
     last[k].player = c->x[19];
     last[k].at = now;
@@ -580,9 +580,11 @@ void za_fps_init(void) {
     {
         const char *m = cfg_get("TOTK_ZA_NPC_ANIM");
         atomic_store_explicit(&za_npc_full, m && !strcmp(m, "full"), memory_order_relaxed);
-        rt_register_fnhook_at(ZA_ANIM_GATE_A, za_gate_a);
-        rt_register_fnhook_at(ZA_ANIM_GATE_A2, za_gate_a);
-        rt_register_fnhook_at(ZA_ANIM_GATE_B, za_gate_b);
+        if (m && !strcmp(m, "full")) {
+            rt_register_fnhook_at(ZA_ANIM_GATE_A, za_gate_a);
+            rt_register_fnhook_at(ZA_ANIM_GATE_A2, za_gate_a);
+            rt_register_fnhook_at(ZA_ANIM_GATE_B, za_gate_b);
+        }
         if (m && !strcmp(m, "full")) rt_log("[za] NPC animation every frame (TOTK_ZA_NPC_ANIM=full)");
     }
     const char *e = cfg_get("TOTK_ZA_TRACE_JSONL");
@@ -734,7 +736,7 @@ void frame_step_present(uint64_t display_ns, int interval) {
     last_ns = display_ns;
     // The game clock of untimed script lines: what the game stepped this frame, the patch page's step with the
     // real-time step (kept through a reset), whole vsyncs without it.
-    double game = step_word ? step_now : (interval > 0 ? interval : 1) / 60.0;
+    double game = step_word ? step_now : za_period && za_highfps ? (double)za_period * 1e-9 : (interval > 0 ? interval : 1) / 60.0;
     atomic_store_explicit(&game_us, atomic_load_explicit(&game_us, memory_order_relaxed) + (uint64_t)(game * 1e6 + 0.5),
                           memory_order_relaxed);
     int noplayer_za = 0;
@@ -747,4 +749,3 @@ void frame_step_present(uint64_t display_ns, int interval) {
     if (rt_trace & RT_TRACE_PERF) speed_report(display_ns, step, interval);
 }
 
-// Diagnostic hook called from generated code at guest 0x7001B29778 (see recomp/gen.py). Release: no-op.
