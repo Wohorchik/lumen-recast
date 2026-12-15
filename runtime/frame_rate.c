@@ -50,6 +50,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "fnhook.h"
 #include "gfx.h"
 #include "host.h"
 #include "layout.h"
@@ -80,6 +81,8 @@ static void step_store(float seconds) {
 }
 
 static void frame_limit_live(void);
+static int za_highfps;   // TOTK_ZA_HIGHFPS=1 on Z-A 2.0.2 (experimental): the frame limit may go above 60
+static double za_effective_hz(double requested);
 
 void frame_step_init(void) {
     int fps60 = rt_patch_set("fps60"), realtime = rt_patch_set("realtime"), cloth = rt_patch_set("cloth");
@@ -143,7 +146,7 @@ static void frame_limit_live(void) {
     limit_hz = hz;
     if (fps60_set == -2) fps60_set = rt_patch_set("fps60");
     if (fps60_set >= 0) rt_patch_switch(fps60_set, hz != 30);
-    if ((hz > 60 || hz == 0) && !step_word)
+    if ((hz > 60 || hz == 0) && !step_word && !za_highfps)
         rt_log("frame rate: limits above 60 need the real-time step (TOTK_REALTIME=1); 60 fps");
     else if (hz) rt_log("frame rate: limit %d fps", hz);
     else if (gfx_window_refresh_hz() > 0) rt_log("frame rate: limit at the monitor's refresh rate (%.3f Hz now)", gfx_window_refresh_hz());
@@ -178,6 +181,27 @@ uint64_t frame_step_cap_ns(void) {
     return (uint64_t)(1e9 / hz + 0.5);
 }
 
+// The pacer's period for a present. TotK's real-time step: the cap. Z-A with TOTK_ZA_HIGHFPS=1 and a limit above 60 (and
+// no scripted scene holding it at 60, za_effective_hz): the cap too. Otherwise the game's interval in 60 Hz ticks.
+static double za_present_hz(void) {   // the rate Z-A paces at with TOTK_ZA_HIGHFPS: the limit, 60 inside a scripted scene; 60 when off
+    if (!za_highfps) return 60;
+    frame_limit_live();
+    if (limit_hz == 30) return 60;
+    double hz = limit_hz ? monitor_locked_hz(limit_hz) : gfx_window_refresh_hz();
+    if (hz < LIMIT_MIN_HZ * 0.995) hz = 60;
+    if (hz > LIMIT_MAX_HZ) hz = LIMIT_MAX_HZ;
+    return za_effective_hz(hz);
+}
+
+uint64_t frame_step_present_period_ns(int interval) {
+    if (frame_step_realtime()) return frame_step_cap_ns();
+    if (za_highfps) {
+        double hz = za_present_hz();
+        if (hz > 60.5) return (uint64_t)(1e9 / hz + 0.5);
+    }
+    return (interval > 0 ? (uint64_t)interval : 1ull) * 1000000000ull / 60ull;
+}
+
 // The frame rate the limit gives, for the performance overlay: the setting, the monitor's rate for "display", 60 at
 // most without the real-time step; 0 before the first frame read the setting.
 double frame_step_limit_hz(void) {
@@ -185,7 +209,9 @@ double frame_step_limit_hz(void) {
     if (hz < 0) return 0;
     double r = hz ? hz : gfx_window_refresh_hz();
     if (r < LIMIT_MIN_HZ) r = 60;
-    return !step_word && r > 60 ? 60 : r > LIMIT_MAX_HZ ? LIMIT_MAX_HZ : r;
+    if (!step_word && !za_highfps && r > 60) return 60;
+    r = r > LIMIT_MAX_HZ ? LIMIT_MAX_HZ : r;
+    return za_highfps ? za_effective_hz(r) : r;
 }
 
 // ---- TOTK_TRACE=perf speed lines
@@ -316,7 +342,30 @@ static void world_clock(double dt, double step) {
 #define ZA_NS60 16666667ull
 #define ZA_NS30 33333334ull
 
-static uint8_t za_flag_now;   // the loading/pause flag as read at this present
+static uint8_t za_flag_now;
+static _Atomic uint64_t za_last_period = ZA_NS60;   // the step written last (the timeline hook's nominal)
+static uint64_t za_rs_ahead, za_rs_behind;   // real_step: the world's time ahead of / behind the real time
+static double za_rs_hz;
+
+// Ported from LZA-Recomp runtime/hle/fps60.c real_step (MIT, see THIRD_PARTY_NOTICES.md): a step from the real time
+// since the last present, at least half the period (two presents close together), the time a short step took for
+// granted taken off the next ones, at most 33.3 ms; a longer frame's rest is made up over the next frames, up to
+// TOTK_ZA_CATCHUP_MS (default 1000): more is a load and is not made up.
+static uint64_t za_real_step(uint64_t real, uint64_t nominal) {
+    static int64_t max_behind = -1;
+    if (max_behind < 0) {
+        const char *e = cfg_get("TOTK_ZA_CATCHUP_MS");
+        max_behind = (e && *e ? atoll(e) : 1000) * 1000000ll;
+    }
+    uint64_t lo = nominal / 2, hi = ZA_NS30, dt = real > za_rs_ahead ? real - za_rs_ahead : 0;
+    za_rs_ahead = dt < lo ? lo - dt : 0;
+    if (dt < lo) dt = lo;
+    dt += za_rs_behind;
+    za_rs_behind = dt > hi ? dt - hi : 0;
+    if (za_rs_behind > (uint64_t)max_behind) za_rs_behind = (uint64_t)max_behind;
+    return dt > hi ? hi : dt;
+}
+   // the loading/pause flag as read at this present
 static _Atomic uint64_t za_step_sum_ns;   // sum of the steps the host wrote (flag clear), for the world clock and the trace
 
 // Returns the step the game takes this present (what was written to ZA_STEP60), 0 when the Z-A step is not active.
@@ -363,6 +412,30 @@ static uint64_t za_world_step(uint64_t display_ns) {
     last_ns = display_ns;
     uint64_t period = ZA_NS60;
     int fps = 60;
+    double hz = za_present_hz();
+    if (hz > 60.5) {   // TOTK_ZA_HIGHFPS above 60: the step follows the real time, the debt is made up (up to a second)
+        if (hz != za_rs_hz) {
+            static int nrs;
+            if (nrs++ < 30) rt_log("frame rate: Z-A real-time step at %.1f fps", hz);
+            za_rs_hz = hz;
+            za_rs_ahead = za_rs_behind = 0;
+        }
+        uint64_t nominal = (uint64_t)(1e9 / hz + 0.5);
+        if (flag || dns <= 0 || dns > 100000000ll) {
+            period = nominal;
+            za_rs_ahead = za_rs_behind = 0;
+            if (dns > 100000000ll) last_ns = 0;
+        } else period = za_real_step((uint64_t)dns, nominal);
+        atomic_store_explicit(step, period, memory_order_release);
+        atomic_store_explicit(&za_last_period, period, memory_order_relaxed);
+        if (!flag) atomic_fetch_add_explicit(&za_step_sum_ns, period, memory_order_relaxed);
+        return period;
+    }
+    if (za_rs_hz > 60.5) {
+        za_rs_hz = 0;
+        za_rs_ahead = za_rs_behind = 0;
+        if (nlog++ < 30) rt_log("frame rate: Z-A real-time step off, back at 60");
+    }
     if (dyn && dns > 0 && dns <= 100000000ll && !flag) {   // above 0.1 s: a load, not the frame rate
         double dt = (double)dns * 1e-9;
         smooth = smooth > 0 ? dt * 0.05 + smooth * 0.95 : dt;
@@ -379,6 +452,7 @@ static uint64_t za_world_step(uint64_t display_ns) {
         if (dyn && dns > 100000000ll) last_ns = 0;   // a loading spike: start the measure again
     }
     atomic_store_explicit(step, period, memory_order_release);
+    atomic_store_explicit(&za_last_period, period, memory_order_relaxed);
     if (!flag) atomic_fetch_add_explicit(&za_step_sum_ns, period, memory_order_relaxed);
     int b = period == ZA_NS60 ? 0 : period == ZA_NS30 ? 2 : 1;
     if ((b != band || flag != lastflag) && nlog++ < 30)
@@ -404,9 +478,128 @@ static _Atomic uint64_t za_ch_bad;
 static FILE *za_jsonl;
 static int za_world_frames = 30;
 
+// ---- Z-A NPC animation gates (TOTK_ZA_NPC_ANIM=full | game, default game)
+// Adapted from LZA-Recomp runtime/hle/za_fixes.c (github.com/MrWifi1143/LZA-Recomp, MIT, Copyright (c) 2026
+// raulzito12345rrs, Peiikai, MrWifi1143). The animation component evaluates its pose only once its counter has reached
+// a threshold, with all the time since: ordinary NPCs get a new pose once in 60 frames. The hooks make the threshold
+// always met (gate A: w1 skip, w2 threshold, x3 accumulated, x4 counter) and give gate B's result directly.
+#define ZA_ANIM_GATE_A 0x7001e75b20ull
+#define ZA_ANIM_GATE_A2 0x7001e75b78ull
+#define ZA_ANIM_GATE_B 0x70029019f8ull
+static _Atomic int za_npc_full;
+
+static int za_gate_a(Cpu *c, uint64_t a) {
+    (void)a;
+    if (atomic_load_explicit(&za_npc_full, memory_order_relaxed) && !(c->x[1] & 1)) c->x[2] = 0x80000000u;
+    return 0;
+}
+static int za_gate_b(Cpu *c, uint64_t a) {
+    (void)a;
+    if (!atomic_load_explicit(&za_npc_full, memory_order_relaxed)) return 0;
+    if (!plat_mem_readable(c->x[4], 8) || !plat_mem_readable(c->x[1], 4)) return 0;
+    uint64_t accp = 0;
+    memcpy(&accp, (const void *)(uintptr_t)c->x[4], 8);
+    if (!plat_mem_readable(accp, 4)) return 0;
+    float acc, dt;
+    memcpy(&acc, (const void *)(uintptr_t)accp, 4);
+    memcpy(&dt, (const void *)(uintptr_t)c->x[1], 4);
+    float t = acc + dt, zero = 0.0f;
+    memcpy((void *)(uintptr_t)accp, &zero, 4);
+    if (t > 1.0f) t = 1.0f;
+    uint32_t b;
+    memcpy(&b, &t, 4);
+    c->x[0] = (uint64_t)b | 0x100000000ull;
+    return 1;
+}
+
+
+// ---- Scripted scenes at 60 (TOTK_ZA_SCENE60=1 default, TOTK_ZA_SCENE60_SECONDS=4)
+// Adapted from LZA-Recomp za_fixes.c scene60_hook: at 120/144 a scene the game scripts (Hotel Z room 202, the event
+// waits for a FObj_Move_To walk) can lock up; from the first object lookup or scripted walk to 4 s after the last the
+// pacer and the step run at 60.
+#define ZA_SCRIPT_OBJ 0x7001517e30ull
+#define ZA_MOVE_TO 0x7000ae3cb0ull
+static _Atomic uint64_t za_scene60_until;
+static uint64_t za_scene60_ns = 4000000000ull;
+static int za_scene60_prev;
+static int za_scene60_hook(Cpu *c, uint64_t a) {
+    (void)c; (void)a;
+    if (za_highfps) atomic_store_explicit(&za_scene60_until, kern_now_ns() + za_scene60_ns, memory_order_release);
+    return 0;
+}
+static double za_effective_hz(double requested) {
+    uint64_t u = atomic_load_explicit(&za_scene60_until, memory_order_acquire);
+    int held = u && kern_now_ns() < u && requested > 60;
+    if (held != za_scene60_prev) {
+        static int n;
+        za_scene60_prev = held;
+        if (n++ < 30) rt_log("[za] scripted scene: %s", held ? "60 fps for now" : "back to the frame limit");
+    }
+    return held ? 60 : requested;
+}
+
+// ---- Cutscene timelines at the real time (TOTK_ZA_CUTSCENE_SPEED=0 off), with TOTK_ZA_HIGHFPS only
+// Adapted from LZA-Recomp za_fixes.c timeline_step. The timeline player's update advances its time by one game frame
+// (at the 60 mode: 1/60 s) per update whatever the step: above 60 the opening ran too fast. The new time (s0, at the call
+// 0x700102d380 from the player's update, return 0x70010275ec, x19 = the player) is scaled by the real time since the
+// player's last update over the nominal 1/60 s. Players that already step by time (s1 * 60 * s2: battles) are left.
+#define ZA_TIMELINE_SET_TIME 0x700102d380ull
+#define ZA_TIMELINE_SET_RET 0x70010275ecull
+static int za_timeline_hook(Cpu *c, uint64_t a) {
+    (void)a;
+    if (c->x[30] != ZA_TIMELINE_SET_RET || za_present_hz() <= 60.5) return 0;
+    float t, old, s1, s2;
+    uint32_t w = (uint32_t)c->v[0], w1 = (uint32_t)c->v[1], w2 = (uint32_t)c->v[2];
+    memcpy(&t, &w, 4);
+    memcpy(&s1, &w1, 4);
+    memcpy(&s2, &w2, 4);
+    if (!plat_mem_readable(c->x[19] + 0x90, 4)) return 0;
+    memcpy(&old, (const void *)(uintptr_t)(c->x[19] + 0x90), 4);
+    float by_time = s1 * 60.0f * s2;
+    if (by_time > 0 && fabsf((t - old) - by_time) <= 0.1f * by_time) return 0;
+    static struct { uint64_t player, at; } last[32];
+    uint64_t now = kern_now_ns(), dt = atomic_load_explicit(&za_last_period, memory_order_relaxed);
+    int k = 0;
+    while (k < 31 && last[k].player && last[k].player != c->x[19]) k++;
+    if (last[k].player == c->x[19]) {
+        if (now - last[k].at < 100000000ull) dt = now - last[k].at;
+        else dt = 100000000ull;
+    }
+    last[k].player = c->x[19];
+    last[k].at = now;
+    float scale = (float)((double)dt / (double)ZA_NS60), nt = old + (t - old) * scale;
+    static int seen;
+    if (seen < 6) { seen++; rt_log("[za] timeline %g -> %g (was %g, step %.2f ms)", old, nt, t, (double)dt * 1e-6); }
+    memcpy(&w, &nt, 4);
+    c->v[0] = (c->v[0] & ~(__uint128_t)0xffffffffu) | w;
+    return 0;
+}
+
 void za_fps_init(void) {
     za_on = !RT_TOTK && rt_game_version == 202;
     if (!za_on) return;
+    {
+        const char *h = cfg_get("TOTK_ZA_HIGHFPS");
+        za_highfps = h && !strcmp(h, "1");
+        const char *sc = cfg_get("TOTK_ZA_SCENE60"), *ss = cfg_get("TOTK_ZA_SCENE60_SECONDS"), *cs = cfg_get("TOTK_ZA_CUTSCENE_SPEED");
+        if (ss && atoi(ss) > 0) za_scene60_ns = (uint64_t)atoi(ss) * 1000000000ull;
+        if (za_highfps) {
+            rt_log("[za] TOTK_ZA_HIGHFPS=1 (experimental): frame limits above 60");
+            if (!(sc && !strcmp(sc, "0"))) {
+                rt_register_fnhook_at(ZA_SCRIPT_OBJ, za_scene60_hook);
+                rt_register_fnhook_at(ZA_MOVE_TO, za_scene60_hook);
+            }
+            if (!(cs && !strcmp(cs, "0"))) rt_register_fnhook_at(ZA_TIMELINE_SET_TIME, za_timeline_hook);
+        }
+    }
+    {
+        const char *m = cfg_get("TOTK_ZA_NPC_ANIM");
+        atomic_store_explicit(&za_npc_full, m && !strcmp(m, "full"), memory_order_relaxed);
+        rt_register_fnhook_at(ZA_ANIM_GATE_A, za_gate_a);
+        rt_register_fnhook_at(ZA_ANIM_GATE_A2, za_gate_a);
+        rt_register_fnhook_at(ZA_ANIM_GATE_B, za_gate_b);
+        if (m && !strcmp(m, "full")) rt_log("[za] NPC animation every frame (TOTK_ZA_NPC_ANIM=full)");
+    }
     const char *e = cfg_get("TOTK_ZA_TRACE_JSONL");
     za_trace_on = e && *e;
     const char *n = cfg_get("TOTK_ZA_WORLD_START_FRAMES");
@@ -490,24 +683,36 @@ static void za_event(const char *ev) {
     }
 }
 
-// The world clock for Z-A: the sum of the steps written while the flag is clear (game time, as in TotK). It starts
-// once the flag has been raised (a load) and then stayed clear for za_world_frames presents in a row.
-static void za_world_clock(uint64_t period) {
+// The world clock for Z-A: the sum of the steps written while the flag is clear (game time, as in TotK). A load shows
+// as the flag raised or as a gap of 250 ms or more between presents (the flag was never seen up in the first runs: the
+// game does not present while it loads). The clock starts za_world_frames presents in a row after the last load sign;
+// a run with no load sign at all starts it TOTK_ZA_WORLD_FALLBACK_S (default 60) seconds after the guest started.
+// The measured speed (ns_per_s of the time channels, world_us against wall) tells whether this was right.
+static void za_world_clock(uint64_t period, uint64_t display_ns) {
     static int raised, clear_run, paused;
+    static uint64_t prev_ns;
     uint8_t flag = za_flag_now;
+    int gap = prev_ns && display_ns - prev_ns >= 250000000ull;
+    prev_ns = display_ns;
     int64_t w = atomic_load_explicit(&world_us, memory_order_relaxed);
-    if (flag) {
+    if (flag || gap) {
         raised = 1;
         clear_run = 0;
-        if (w >= 0 && !paused) { paused = 1; za_event("pause"); }
-        return;
+        if (w >= 0 && !paused && flag) { paused = 1; za_event("pause"); }
+        if (w >= 0 && gap && !flag) za_event("gap");
+        if (flag) return;
     }
     if (w < 0) {
-        if (!raised) return;
-        if (++clear_run < za_world_frames) return;
+        static double fallback_s = -1;
+        if (fallback_s < 0) {
+            const char *e = cfg_get("TOTK_ZA_WORLD_FALLBACK_S");
+            fallback_s = e && atof(e) > 0 ? atof(e) : 60.0;
+        }
+        int late = !raised && rt_guest_start_ns && (kern_now_ns() - rt_guest_start_ns) / 1e9 >= fallback_s;
+        if (!late && (!raised || ++clear_run < za_world_frames)) return;
         atomic_store_explicit(&world_us, 0, memory_order_relaxed);
         world_t0_ns = kern_now_ns();
-        za_event("start");
+        za_event(late ? "start (no load seen, fallback)" : "start");
         return;
     }
     if (paused) { paused = 0; za_event("resume"); }
@@ -552,7 +757,7 @@ void frame_step_present(uint64_t display_ns, int interval) {
         const char *e = cfg_get("TOTK_WORLD_CLOCK_NOPLAYER");
         noplayer_za = e && !strcmp(e, "1");
     }
-    if (za_period && za_on && !noplayer_za) za_world_clock(za_period);
+    if (za_period && za_on && !noplayer_za) za_world_clock(za_period, display_ns);
     else world_clock(dt, step);
     if (rt_trace & RT_TRACE_PERF) speed_report(display_ns, step, interval);
 }
