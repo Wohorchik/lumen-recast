@@ -1,0 +1,44 @@
+// Pure arithmetic of the Z-A frame timing (frame_rate.c), kept free of the runtime so tests/za_timing_check.c can run it.
+// real_step, timeline_step's scaling and the NPC gate's result are adapted from LZA-Recomp (github.com/MrWifi1143/LZA-Recomp,
+// runtime/hle/fps60.c and za_fixes.c, MIT, Copyright (c) 2026 raulzito12345rrs, Peiikai, MrWifi1143).
+#pragma once
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+#define ZA_T_NS60 16666667ull
+#define ZA_T_NS30 33333334ull
+
+// A step from the real time since the last present: at least half the period (two presents close together), the time a
+// short step took for granted taken off the next ones, at most 33.3 ms; a longer frame's rest is made up over the next
+// frames, up to max_behind ns (more is a load).
+typedef struct { uint64_t ahead, behind; int64_t max_behind; } ZaRealStep;
+
+static inline uint64_t za_real_step_calc(ZaRealStep *s, uint64_t real, uint64_t nominal) {
+    uint64_t lo = nominal / 2, hi = ZA_T_NS30, dt = real > s->ahead ? real - s->ahead : 0;
+    s->ahead = dt < lo ? lo - dt : 0;
+    if (dt < lo) dt = lo;
+    dt += s->behind;
+    s->behind = dt > hi ? dt - hi : 0;
+    if (s->behind > (uint64_t)s->max_behind) s->behind = (uint64_t)s->max_behind;
+    return dt > hi ? hi : dt;
+}
+
+// The timeline player's new time: old + (t - old) * dt / nominal. Players the game already steps by time (|t - old -
+// s1 * 60 * s2| within 10%) are left: returns 0 and *out = t. Otherwise 1.
+static inline int za_timeline_scale(float old, float t, float s1, float s2, uint64_t dt, uint64_t nominal, float *out) {
+    float by_time = s1 * 60.0f * s2;
+    *out = t;
+    if (by_time > 0 && fabsf((t - old) - by_time) <= 0.1f * by_time) return 0;
+    *out = old + (t - old) * (float)((double)dt / (double)nominal);
+    return 1;
+}
+
+// The NPC animation gate B: the accumulated time + dt, clamped to 1 s; the returned bits have bit 32 set.
+static inline uint64_t za_gate_b_result(float acc, float dt) {
+    float t = acc + dt;
+    if (t > 1.0f) t = 1.0f;
+    uint32_t b;
+    memcpy(&b, &t, 4);
+    return (uint64_t)b | 0x100000000ull;
+}

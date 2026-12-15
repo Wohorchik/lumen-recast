@@ -6,6 +6,8 @@
 
 #include "host.h"
 #include "platform/platform.h"
+#include "cfg.h"
+#include "vk.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -44,7 +46,40 @@ static void memdiag_main(void *arg) {
     }
 }
 
+// One snapshot of this copy's memory: the whole process tree (the game and its translators), then where it sits.
+static void snapshot(void) {
+    PlatProcessMemory p[16];
+    uint32_t n = plat_process_tree_memory(p, 16);
+    uint64_t priv = 0, ws = 0;
+    for (uint32_t i = 0; i < n; i++) priv += p[i].private_bytes, ws += p[i].resident_bytes;
+    double self, used, limit;
+    plat_commit_info(&self, &used, &limit);
+    rt_log("MEMORY SNAPSHOT: tree %u processes, private %.1f MiB, working set %.1f MiB; system commit %.0f / %.0f MiB", n,
+           priv / 1048576.0, ws / 1048576.0, used, limit);
+    for (uint32_t i = 0; i < n; i++)
+        rt_log("memsnap: process %s pid %u parent %u: private %.1f MiB, working set %.1f MiB", p[i].image, p[i].pid,
+               p[i].parent_pid, p[i].private_bytes / 1048576.0, p[i].resident_bytes / 1048576.0);
+    mem_log_guest_usage();
+    vk_mem_log_usage();
+}
+
+static unsigned snapshot_ms;
+
+static void snapshot_main(void *arg) {
+    (void)arg;
+    for (;;) {
+        snapshot();
+        plat_sleep_ms(snapshot_ms);
+    }
+}
+
 void memdiag_start(void) {
+    const char *s = cfg_get("TOTK_MEMORY_SNAPSHOT_MS");
+    int ms = s ? atoi(s) : 0;
+    if (ms > 0) {
+        snapshot_ms = ms < 1000 ? 1000 : ms > 3600000 ? 3600000 : (unsigned)ms;
+        plat_thread_spawn(snapshot_main, NULL, "memsnap", 0);
+    }
     const char *v = getenv("TOTK_MEMDIAG");
     if (!v || !*v || *v == '0') return;
     plat_thread_spawn(memdiag_main, NULL, "memdiag", 0);

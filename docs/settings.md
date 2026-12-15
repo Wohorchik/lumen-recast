@@ -117,6 +117,16 @@ Many rows below are developer tools that only act together with another setting 
 | `xlate_keep` (default `0`) | `1` keeps the translation job of a last-frame variant as `<key>.job` with its code. | Writes extra files to the shader cache folder; meant for running the translator by hand. | Caution |
 | `xlate_procs` (default `2`) | Number of translator processes allowed during play. | More processes translate new shaders sooner and use more CPU and memory; values below 1 count as 1. | Caution |
 
+## Memory
+
+| Setting | What it does | Effect of changing it | Safety |
+| --- | --- | --- | --- |
+| `vk_staging_min_blocks` (default `1`) | Number of 64 MiB upload staging blocks kept from boot (1 to 8). | `2` was the earlier default and costs 64 MiB more; the pool grows when a burst needs more. | Safe |
+| `vk_scratch_min_blocks` (default `1`) | Number of 64 MiB texture upload scratch blocks kept (1 to 8). | `2` was the earlier default on 8 GiB cards and costs 64 MiB more; large loads add blocks during play. | Safe |
+| `memory_snapshot_ms` | Logs the memory of the game and its translators every this many milliseconds (Windows). | Diagnostic; a snapshot costs some milliseconds on a thread of its own. | Safe |
+| `vk_block_mib` (default `64`) | Size of the video memory blocks (32 to 256 MiB). | 64 saves about 1 GiB of memory per copy against 256 (the earlier default); more block allocations during play may add short stalls. | Caution |
+| `vk_commit_probe` (default `0`) | `1` allocates 128 MiB in each video memory type at start and logs the private memory each costs. | Diagnostic only; slows the start. | Caution |
+
 ## Graphics experiments
 
 With `TOTK_TRACE=gfx`, the runtime logs up to 32 draws into a 32³ color texture with the selected attachment layers and
@@ -126,6 +136,7 @@ The same trace logs up to eight stencil sampled-view bindings to identify draws 
 
 | Setting | What it does | Effect of changing it | Safety |
 | --- | --- | --- | --- |
+| `za_highfps` | `1` (Z-A 2.0.2, experimental) lets `fps_limit` go above 60: the pacer holds the limit, the world step follows the real time, scripted scenes run at 60. Default `0`: the game stays at 60. | Checked up to 144; the route is limited by the PC, not the pacer. See `docs/za-frame-timing.md`. | Experimental; Hotel Z room 202 and battle starts are not tested above 60. |
 | `block_views_3d` (default `0`) | `1` gives 3D block-compressed images block views too. | On some AMD cards a GPU write past the end of the image's memory loses the Vulkan device, and the game stops. | Risky |
 | `depth_only` (default `0`) | `1` allows combined graphics programs with a vertex shader and no fragment shader, as used by Z-A's depth and shadow passes. `0` skips these draws. | With `TOTK_TRACE=gfx`, `d11` counts these skips when a depth/stencil attachment is present and rasterizer discard is off. `d13` counts the rest. `d0` means no graphics program, `d3` means no vertex stage, and `d12` means no compute shader. | Caution |
 | `deswizzle` (default `auto`) | `auto` or `gpu` deswizzles block-linear texture uploads on the GPU when the pool can be imported and uses the CPU otherwise. `cpu` always uses the CPU. | `check` compares GPU results with the CPU implementation and waits for the GPU on each checked upload. | Caution |
@@ -209,3 +220,10 @@ These are read straight from the environment. `lumen.ini` has no key for them.
 - `TOTK_FIRST_FAULT_FILE=<file>`: appends the first exceptions of the process to that file, with registers and stack words.
 - `TOTK_WATCH_FN=0x<address>,...`: logs the first entry of each listed game function with its caller (up to 16).
 - `TOTK_PREP_SPLASH_MONITOR=secondary`: shows the first-start progress window on the second monitor (for test runs).
+- `TOTK_ZA_HIGHFPS=1` (Z-A 2.0.2, experimental, off): lets the frame limit (`fps_limit`) go above 60. The pacer holds frames to the limit, the world step follows the real time (a port of LZA-Recomp's `real_step` with catch-up), scripted scenes run at 60 and cutscene timelines are scaled to the real time. Checked up to 144; do not use it above that. See `docs/za-frame-timing.md`.
+- `TOTK_ZA_NPC_ANIM=full|game` (Z-A 2.0.2, default `game`): `full` gives every NPC a new pose each frame instead of once in 60 frames (a CPU cost, measured in `docs/za-frame-timing.md`); `game` keeps the game's own behaviour.
+- `TOTK_ZA_CATCHUP_MS=<ms>` (default 250): how much of a long frame's time the real-time step makes up over the next frames; a longer debt is dropped (made up faster it would show as the world running fast).
+- `TOTK_ZA_SCENE60=0`, `TOTK_ZA_SCENE60_SECONDS=<s>` (default 4): with `TOTK_ZA_HIGHFPS`, scripted scenes (Hotel Z room 202 locks up above 60) run at 60 from the first scripted call to this long after the last; `0` turns it off.
+- `TOTK_ZA_CUTSCENE_SPEED=0`: with `TOTK_ZA_HIGHFPS`, leaves the cutscene timelines at the game's own advance per update.
+- `TOTK_ZA_TRACE_JSONL=<file>` (Z-A 2.0.2): writes one JSON line a second: presents, the loading flag, the step table, the world clock, the sum of the steps written and the calls per time channel and index (`tools/za_timing_summary.py` reads it). A relative path is next to the executable. The calls come from the hook at `0x7001B29778`.
+- `TOTK_ZA_WORLD_START_FRAMES=<n>` (default 30): the Z-A world clock starts this many presents after the last load sign (the loading flag up, or 250 ms between presents). `TOTK_ZA_WORLD_FALLBACK_S=<s>` (default 60): with no load sign at all, it starts this long after the guest started. `TOTK_WORLD_CLOCK_NOPLAYER=1` still starts it at the first present.

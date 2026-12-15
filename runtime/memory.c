@@ -260,6 +260,19 @@ void mem_init(void) {
 
 const RtGuestLayout *mem_layout(void) { return &L; }
 
+// For the memory snapshot (memdiag.c): what the guest asked for and how much of it the CPU has really touched.
+void mem_log_guest_usage(void) {
+    uint64_t hs = __atomic_load_n(&heap_size, __ATOMIC_ACQUIRE), c, r;
+    plat_mem_usage(L.heap.base, hs, &c, &r);
+    rt_log("memsnap: guest heap %.1f MiB asked, %.1f committed, %.1f resident", hs / 1048576.0, c / 1048576.0,
+           r / 1048576.0);
+    plat_mem_usage(L.stack.base, L.stack.size, &c, &r);
+    rt_log("memsnap: guest stacks %.1f MiB committed, %.1f resident", c / 1048576.0, r / 1048576.0);
+    plat_mem_usage(L.alias.base, L.alias.size, &c, &r);
+    rt_log("memsnap: guest alias %.1f MiB mapped, %.1f committed, %.1f resident", alias_bytes / 1048576.0,
+           c / 1048576.0, r / 1048576.0);
+}
+
 // A range inside one watched reservation (stack and heap block, or alias region) only.
 static uint64_t written_pages(uint64_t addr, uint64_t size, uint64_t *pages, uint64_t max, int reset) {
     if (!max || !size) return 0;

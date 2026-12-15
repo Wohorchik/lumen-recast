@@ -15,6 +15,8 @@
 // is allocated.
 // TOTK_VRAM_HEADROOM=0 turns it off.
 
+#include <stdlib.h>
+
 #include "cfg.h"
 #include "host.h"
 #include "vk.h"
@@ -53,9 +55,18 @@ const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void) {
     return H.on ? &cb : NULL;
 }
 
+// TOTK_VK_BLOCK_MIB (32..256): the size of VMA's blocks on large heaps. Every block costs its whole size in private
+// commit, used or not, so smaller blocks save memory (about 1 GiB measured) at the price of more block allocations.
+// Default 64; 256 is VMA's own default.
+VkDeviceSize vk_block_bytes(void) {
+    const char *e = cfg_get("TOTK_VK_BLOCK_MIB");
+    int v = e && *e ? atoi(e) : 64;
+    return (VkDeviceSize)(v >= 32 && v <= 256 ? v : 64) << 20;
+}
+
 static VkDeviceSize block_size(const VkCtx *c, uint32_t type) {
     VkDeviceSize heap = c->mem_props.memoryHeaps[c->mem_props.memoryTypes[type].heapIndex].size;
-    return heap <= HR_SMALL_HEAP ? heap / 8 : 256ull << 20;   // VMA's default preferredLargeHeapBlockSize
+    return heap <= HR_SMALL_HEAP ? heap / 8 : vk_block_bytes();
 }
 
 static int room(const VkCtx *c, uint32_t type, VkDeviceSize block) {

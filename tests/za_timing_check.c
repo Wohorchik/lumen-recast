@@ -1,0 +1,82 @@
+// Z-A frame timing arithmetic (runtime/za_timing.h): the real-time step, the timeline scaling and the NPC gate result.
+// Built and run by tests/za_timing_check.py.
+#include <stdio.h>
+#include <stdlib.h>
+
+#include "za_timing.h"
+
+static int fails;
+#define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+static void steady(unsigned hz) {   // frames exactly on time: the steps add up to the real time
+    ZaRealStep s = {0, 0, 250000000ll};
+    uint64_t period = (uint64_t)(1e9 / hz + 0.5), real = 0, world = 0;
+    for (int i = 0; i < hz * 20; i++) {
+        uint64_t st = za_real_step_calc(&s, period, period);
+        CHECK(st >= period / 2 && st <= ZA_T_NS30, "%u Hz step %llu out of range", hz, (unsigned long long)st);
+        real += period;
+        world += st;
+    }
+    CHECK(llabs((long long)world - (long long)real) < (long long)period, "%u Hz steady: world %llu real %llu", hz, (unsigned long long)world, (unsigned long long)real);
+}
+
+static void jitter(unsigned hz) {   // uneven frames (a third early, a third late): the world follows within one period
+    ZaRealStep s = {0, 0, 250000000ll};
+    uint64_t period = (uint64_t)(1e9 / hz + 0.5), real = 0, world = 0;
+    uint64_t pat[3] = {period / 3, period / 3 * 2, period * 3};   // averages one period
+    for (int i = 0; i < 3000; i++) {
+        uint64_t r = pat[i % 3];
+        world += za_real_step_calc(&s, r, period);
+        real += r;
+    }
+    CHECK(llabs((long long)world - (long long)real) < (long long)(period * 2 + ZA_T_NS30), "%u Hz jitter: world %llu real %llu", hz, (unsigned long long)world, (unsigned long long)real);
+}
+
+static void stall(unsigned hz, uint64_t stall_ns, int expect_all_made_up) {
+    ZaRealStep s = {0, 0, 250000000ll};
+    uint64_t period = (uint64_t)(1e9 / hz + 0.5), real = 0, world = 0;
+    for (int i = 0; i < hz * 2; i++) {   // warm
+        world += za_real_step_calc(&s, period, period);
+        real += period;
+    }
+    uint64_t w0 = world, r0 = real;
+    uint64_t st = za_real_step_calc(&s, stall_ns, period);
+    CHECK(st <= ZA_T_NS30, "stall step %llu above 33.3 ms", (unsigned long long)st);
+    world += st;
+    real += stall_ns;
+    for (int i = 0; i < hz * 6; i++) {   // recover: no step above 33.3 ms, no speed-up beyond the debt
+        uint64_t x = za_real_step_calc(&s, period, period);
+        CHECK(x <= ZA_T_NS30, "recovery step %llu", (unsigned long long)x);
+        world += x;
+        real += period;
+    }
+    long long lag = (long long)(real - r0) - (long long)(world - w0);   // real time the world did not make up
+    if (expect_all_made_up) CHECK(llabs(lag) < (long long)ZA_T_NS30, "%u Hz %llu ns stall: %lld ns not made up", hz, (unsigned long long)stall_ns, lag);
+    else CHECK(lag > 2000000000ll, "%u Hz %llu ns stall: a load must not be made up, lag %lld", hz, (unsigned long long)stall_ns, lag);
+}
+
+int main(void) {
+    steady(60); steady(120); steady(144);
+    jitter(120); jitter(144);
+    stall(120, 40000000ull, 1);    // 40 ms hitch: made up
+    stall(144, 80000000ull, 1);    // 80 ms: made up
+    stall(120, 3000000000ull, 0);  // 3 s: a load, only 250 ms of it is made up (by 33.3 ms steps over the next frames)
+    // timeline: one update advances 1.0 (s1 = frame time, s2 = 0.5: by time 0.5*... not matching), at 120 Hz it must advance half
+    float nt;
+    CHECK(za_timeline_scale(10.0f, 11.0f, 0.0166667f, 0.5f, 8333333ull, ZA_T_NS60, &nt) && fabsf(nt - 10.5f) < 1e-4f, "timeline 120 Hz: %g", nt);
+    CHECK(za_timeline_scale(10.0f, 11.0f, 0.0166667f, 0.5f, ZA_T_NS60, ZA_T_NS60, &nt) && fabsf(nt - 11.0f) < 1e-4f, "timeline 60 Hz: %g", nt);
+    CHECK(za_timeline_scale(10.0f, 11.0f, 0.0069444f, 0.5f, 6944444ull, ZA_T_NS60, &nt) && fabsf(nt - 10.4166f) < 1e-3f, "timeline 144 Hz: %g", nt);
+    // a player the game steps by time (s1 * 60 * s2 = the advance) is left alone (battles: "You are challenged ...")
+    CHECK(!za_timeline_scale(5.0f, 5.0f + 0.0083333f * 60.0f * 1.0f, 0.0083333f, 1.0f, 8333333ull, ZA_T_NS60, &nt) && nt == 5.0f + 0.0083333f * 60.0f, "by-time player scaled");
+    // a 1 s delay of the same update scales up, bounded by the caller's 100 ms cap (here 100 ms = 6 frames)
+    CHECK(za_timeline_scale(0.0f, 1.0f, 0.0166667f, 0.5f, 100000000ull, ZA_T_NS60, &nt) && fabsf(nt - 6.0f) < 0.01f, "timeline late: %g", nt);
+    // NPC gate B
+    uint64_t r = za_gate_b_result(0.25f, 0.5f);
+    float f; uint32_t b = (uint32_t)r; memcpy(&f, &b, 4);
+    CHECK((r >> 32) == 1 && fabsf(f - 0.75f) < 1e-6f, "gate b: %g", f);
+    r = za_gate_b_result(0.9f, 0.5f); b = (uint32_t)r; memcpy(&f, &b, 4);
+    CHECK(f == 1.0f, "gate b clamp: %g", f);
+    if (fails) { printf("%d failures\n", fails); return 1; }
+    printf("za_timing_check: ok\n");
+    return 0;
+}
