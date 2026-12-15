@@ -26,6 +26,7 @@ void report_device_lost(uint32_t vk_result);               // vk_device.c
 void report_restart(void);                                 // gfx_present.c, before the process is replaced
 void report_clean_exit(void);                              // gfx_present.c, the window closed for good
 void report_event(uint16_t type, uint32_t code, uint64_t a0, uint64_t a1);
+void report_config_ready(void);                            // main.c, once rt_config() holds the paths: adds the build id
 int report_dump_wanted(void);                              // LUMEN_REPORT_DUMP=1
 // The session folder path joined with name, into out; 0 when there is no session or out is too small.
 int report_session_path(const char *name, char *out, size_t n);

@@ -21,6 +21,7 @@
 static char g_dir[512];            // the session folder, "" when reports are off
 static int g_on;
 static int g_dump;
+static int g_cfg_ready;           // rt_config() is set: only then may status.json ask for the build id (mods.c latches it)
 static char g_state[24] = "running";
 static char g_category[48];
 static uint32_t g_code;
@@ -51,7 +52,7 @@ static void status_write(void) {
     fprintf(f, "{\n  \"schema\": 1,\n  \"pid\": %u,\n  \"version\": ", (unsigned)plat_process_id());
     json_str(f, rt_port_version);
     fprintf(f, ",\n  \"game\": %d,\n  \"build_id\": ", 202);
-    json_str(f, mods_main_build_id());
+    json_str(f, g_cfg_ready ? mods_main_build_id() : "");   // mods_main_build_id keeps its first answer for the run
     fputs(",\n  \"state\": ", f);
     json_str(f, g_state);
     fputs(",\n  \"category\": ", f);
@@ -96,6 +97,11 @@ void report_init(void) {
     const char *dump = getenv("LUMEN_REPORT_DUMP");
     g_dump = dump && dump[0] == '1';
     g_started_ns = plat_now_ns();
+    status_write();
+}
+
+void report_config_ready(void) {
+    g_cfg_ready = 1;
     status_write();
 }
 
