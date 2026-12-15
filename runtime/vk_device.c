@@ -10,6 +10,7 @@
 #include "host.h"
 #include "vk.h"
 #include "platform/platform.h"
+#include "report.h"
 #include "vk_dlaa.h"
 
 static VkCtx g_vk;
@@ -524,6 +525,7 @@ void vk_device_fault_report(VkResult r) {
     plat_mutex_lock(&lock);
     if (done) { plat_mutex_unlock(&lock); return; }
     done = 1;
+    report_device_lost((uint32_t)r);
     vk_crumbs_report();
     vk_pass_marks_report();
     vk_mem_fault_log();

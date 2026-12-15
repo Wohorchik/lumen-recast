@@ -30,6 +30,10 @@ jobs:
         run: python tests/settings_doc_check.py
       - name: Russian translation structure
         run: python tools/ci/validate_translation.py
+      - name: Diagnostics event ring (runtime/report_ring.c) under threads
+        run: |
+          cc -O2 -Wall -pthread -I runtime tests/report_trace_check.c runtime/report_ring.c -o /tmp/report_trace_check
+          /tmp/report_trace_check
 
   python-312:
     name: Python 3.12 tests
@@ -52,6 +56,7 @@ jobs:
           python tests/trpfd_unlist_check.py
           python tests/extract_game_romfs_test.py
           python tests/pack_shader_cache_test.py
+          python tests/report_collect_test.py
 
   python-314:
     name: Python 3.14 tests
@@ -99,6 +104,10 @@ jobs:
           & "$env:RUNNER_TEMP/test_ini.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_backup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $clang -std=c++17 -static tests/test_report.cpp report.cpp -o "$env:RUNNER_TEMP/test_report.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/test_report.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload launcher
         uses: actions/upload-artifact@v4

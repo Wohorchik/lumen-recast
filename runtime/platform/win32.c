@@ -18,6 +18,7 @@
 #include <wctype.h>
 
 #include "platform.h"
+#include "../report.h"
 
 _Static_assert(sizeof(PlatMutex) == sizeof(SRWLOCK), "PlatMutex holds an SRWLOCK");
 _Static_assert(sizeof(PlatCond) == sizeof(CONDITION_VARIABLE), "PlatCond holds a CONDITION_VARIABLE");
@@ -672,17 +673,36 @@ static void crash_native_context(const CONTEXT *c) {
 // handler, so the registers at the fault survive (a later termination dump only shows the handler's state, and
 // buffered stderr text can be lost when the process ends right after). dbghelp is loaded at the moment of the crash.
 typedef BOOL(WINAPI *MiniDumpWriteDump_t)(HANDLE, DWORD, HANDLE, int, void *, void *, void *);
+static HMODULE dbghelp_preloaded;   // loaded in plat_crash_hook when reports want dumps: the crash itself does not load it
 static void crash_self_dump(EXCEPTION_POINTERS *ep) {
+    static volatile LONG taken;   // one dump per process: a second fault in the same crash keeps the first
+    char report_path[600];
     const char *path = getenv("TOTK_CRASH_SELF_DUMP");
+    if (report_dump_wanted() && report_session_path("crash.dmp", report_path, sizeof report_path)) path = report_path;
     if (!path || !*path) return;
-    HMODULE dh = LoadLibraryA("dbghelp.dll");
+    if (InterlockedExchange(&taken, 1)) return;
+    HMODULE dh = dbghelp_preloaded ? dbghelp_preloaded : LoadLibraryA("dbghelp.dll");
     MiniDumpWriteDump_t wr = dh ? (MiniDumpWriteDump_t)(void *)GetProcAddress(dh, "MiniDumpWriteDump") : NULL;
     if (!wr) return;
-    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
+#pragma pack(push, 4)   // MINIDUMP_EXCEPTION_INFORMATION is packed to 4 bytes (dbghelp.h): with natural alignment dbghelp reads garbage
     struct { DWORD tid; EXCEPTION_POINTERS *ep; BOOL client; } ei = {GetCurrentThreadId(), ep, FALSE};
+#pragma pack(pop)
     // MiniDumpNormal | MiniDumpWithDataSegs (0x1) | MiniDumpWithThreadInfo (0x1000)
-    wr(GetCurrentProcess(), GetCurrentProcessId(), f, 0x1001, &ei, NULL, NULL);
+    // Reports (report.h): thread stacks and contexts, no data segments (they hold the game's data). The development
+    // dump keeps its data segments, as before.
+    int type = report_dump_wanted() ? 0x21000 : 0x1001;   // + MiniDumpIgnoreInaccessibleMemory: guest fiber stacks and reserved ranges
+    BOOL ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, &ei, NULL, NULL);
+    if (!ok) {   // without the exception record, then the smallest type: a dump of the stacks still helps
+        SetFilePointer(f, 0, NULL, FILE_BEGIN); SetEndOfFile(f);
+        ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, NULL, NULL, NULL);
+    }
+    if (!ok) {
+        SetFilePointer(f, 0, NULL, FILE_BEGIN); SetEndOfFile(f);
+        ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, 0, NULL, NULL, NULL);
+    }
+    fprintf(stderr, "  crash dump %s\n", ok ? "written" : "failed");
     CloseHandle(f);
 }
 
@@ -918,6 +938,7 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
     else if ((uintptr_t)base != exe) c.module = image_name(base);
     crash_begin();
     if (code != EXCEPTION_STACK_OVERFLOW) {
+        crash_self_dump(ep);   // a fault in a driver or a DLL reaches only this filter (report.h)
         crash_native_context(ep->ContextRecord);
         frames_of(ep->ContextRecord, &c);
     }
@@ -940,6 +961,7 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
         const char *ff = getenv("TOTK_FIRST_FAULT_FILE");
         if (ff && *ff) ff_handle = CreateFileA(ff, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     }
+    if (report_dump_wanted()) dbghelp_preloaded = LoadLibraryA("dbghelp.dll");   // before any crash (loader lock)
     AddVectoredExceptionHandler(0, crash_veh);
     SetUnhandledExceptionFilter(crash_filter);   // replaces the C runtime's filter; crash_fn never returns
     signal(SIGABRT, abort_signal);

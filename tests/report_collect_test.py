@@ -1,0 +1,219 @@
+"""report_collect: a synthetic session folder becomes a ZIP that holds only allowlisted files, with the user
+name, profile, install and UNC paths and tokens scrubbed; binary files that contain the user name are dropped,
+unsafe names and symlinks are refused, the ZIP is written through a .part file, and old reports are pruned.
+No game files, no Windows needed. Run: python tests/report_collect_test.py"""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / 'installer'))
+import report_collect as rc  # noqa: E402
+
+USER = 'TestUser'
+rc.user_names = lambda: [USER]          # fixed for the test; the real collector reads the environment
+
+
+def write(path: Path, data, mode='w'):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(data, bytes):
+        path.write_bytes(data)
+    else:
+        path.write_text(data, encoding='utf-8')
+
+
+def make_install(base: Path) -> tuple[Path, Path]:
+    root = base / 'Lumen'
+    session = root / 'reports' / 'sessions' / 'sess1'
+    write(session / 'status.json', json.dumps({
+        'schema': 1, 'session': 'sess1', 'pid': 1234, 'version': 'v0.3.13+abc', 'game': 202,
+        'build_id': 'B1F12FD919EAE86A', 'state': 'crash', 'category': 'ACCESS_VIOLATION',
+        'code': '0xc0000005', 'module': 'lumen.exe', 'rva': '0x1234', 'uptime_ms': 5000,
+        'frames': 300}))
+    write(session / 'system.txt', 'OS C:\\Users\\TestUser\\AppData\\x\n\\\\srv\\share\\dir\nCPU ok\n')
+    write(session / 'trace.bin', b'\x00\x01 event data without user')
+    write(session / 'crash.dmp', b'MDMP' + b'\x00' * 100)
+    write(root / 'lumen.ini', '[display]\nfps_limit = 60\nsecret_thing = 5\n'
+          'mod_dir = C:\\Games\\mods\nwindow_size = 1280x720\n')
+    write(root / 'logs' / 'totk.log',
+          'start C:\\Users\\TestUser\\Lumen\nkey ghp_abcdefghijklmnopqrstuvwxyz123456\n'
+          'token=ABCDEFGHIJKLMNOPQRSTUV123456\n')
+    write(root / 'logs' / 'totk.1.log', 'C:/Users/TestUser/x\n')
+    write(root / 'logs' / 'play-1.log', 'play ok\n')
+    write(root / 'logs' / 'launcher.log', 'launch\n')
+    # never allowed
+    write(root / 'profile' / 'save.bin', b'SAVE')
+    write(root / 'keys' / 'prod.keys', 'key')
+    write(root / 'exefs' / 'main', b'EXE')
+    write(root / 'mods' / 'x.arc', b'MOD')
+    write(root / 'shader-cache' / 'pipeline-keys.bin', b'CACHE')
+    write(root / 'lumen.exe', b'MZ')
+    return root, session
+
+
+def zip_names(path: Path) -> list[str]:
+    with zipfile.ZipFile(path) as z:
+        return sorted(z.namelist())
+
+
+def zip_text(path: Path) -> str:
+    out = []
+    with zipfile.ZipFile(path) as z:
+        for n in z.namelist():
+            out.append(z.read(n).decode('utf-8', errors='replace'))
+    return '\n'.join(out)
+
+
+def test_allowlist_and_scrub(base: Path):
+    root, session = make_install(base)
+    out = base / 'out' / 'r1.zip'
+    res = rc.build(session, root, 'extended', out, None, [], False)
+    names = zip_names(out)
+    for forbidden in ('profile', 'keys', 'exefs', 'mods', 'shader', 'lumen.exe', 'save', 'prod'):
+        assert not any(forbidden in n for n in names), (forbidden, names)
+    for needed in ('status.json', 'report.txt', 'system.txt', 'trace.txt', 'config_summary.json',
+                   'logs/totk.log', 'logs/launcher.log', 'logs/play-1.log', 'crash.dmp', 'manifest.json'):
+        assert needed in names, (needed, names)
+    text = zip_text(out)
+    assert USER not in text, 'user name leaked'
+    assert 'ghp_' not in text and 'ABCDEFGHIJKLMNOP' not in text, 'token leaked'
+    assert '\\\\srv\\share' not in text and '<unc>' in text
+    assert '<install>' in text or '<user>' in text
+    assert res['files'] and not res['dropped']
+    with zipfile.ZipFile(out) as z:
+        man = json.loads(z.read('manifest.json'))
+        for entry in man['files']:
+            data = z.read(entry['name'])
+            assert hashlib.sha256(data).hexdigest() == entry['sha256'], entry['name']
+    assert not (base / 'out' / 'r1.zip.part').exists()
+    print('allowlist and scrub ok')
+
+
+def test_config_summary(base: Path):
+    root, session = make_install(base)
+    cfg = base / 'cfg.c'
+    write(cfg, 'static const char *const known[] = {\n  "FPS_LIMIT",\n  "WINDOW_SIZE",\n};\n')
+    allowed = rc.allowed_config_keys(cfg)
+    assert allowed == {'FPS_LIMIT', 'WINDOW_SIZE'}, allowed
+    summary = rc.config_summary(root / 'lumen.ini', allowed)
+    assert summary == {'FPS_LIMIT': '60', 'WINDOW_SIZE': '1280x720'}, summary
+    summary2 = rc.config_summary(root / 'lumen.ini', {'MOD_DIR'})
+    assert summary2 == {'MOD_DIR': '<path>'}, summary2
+    print('config summary ok')
+
+
+def test_binary_with_user_is_dropped(base: Path):
+    root, session = make_install(base)
+    write(session / 'crash.dmp', 'hello TestUser'.encode('utf-16-le'))
+    out = base / 'out' / 'r2.zip'
+    res = rc.build(session, root, 'extended', out, None, [], False)
+    assert 'crash.dmp' in res['dropped'], res
+    assert 'crash.dmp' not in zip_names(out)
+    print('binary with user name dropped ok')
+
+
+def test_trace_decoding(base: Path):
+    import struct
+    rec = struct.Struct('<IHHQIIQ')
+    data = bytearray(512 * 32)
+    # seq 2 is stored before seq 1 (slot order), and one slot is never written (seq 0)
+    data[0:32] = rec.pack(2, 2, 3, 5_000_000, 0, 7, 9)
+    data[32:64] = rec.pack(1, 1, 3, 1_000_000, 0, 0, 0)
+    text = rc.decode_trace(bytes(data))
+    lines = text.strip().splitlines()
+    assert len(lines) == 2, lines
+    assert lines[0].split()[0] == '1' and 'hang_start' in lines[0]
+    assert 'hang_end' in lines[1] and '4.000 ms' in lines[1]
+    assert rc.decode_trace(bytes(512 * 32)) == 'no events\n'
+    root, session = make_install(base)
+    write(session / 'trace.bin', bytes(data))
+    out = base / 'out' / 'r6.zip'
+    rc.build(session, root, 'standard', out, None, [], False)
+    names = zip_names(out)
+    assert 'trace.txt' in names and 'trace.bin' not in names, names
+    print('trace decoding ok')
+
+
+def test_utf16_log_scrub(base: Path):
+    root, session = make_install(base)
+    write(root / 'logs' / 'totk.log', b'\xff\xfe' + 'open C:\\Users\\TestUser\\doc\n'.encode('utf-16-le'))
+    out = base / 'out' / 'r3.zip'
+    rc.build(session, root, 'standard', out, None, [], False)
+    assert USER not in zip_text(out)
+    print('utf-16 log scrub ok')
+
+
+def test_refusals(base: Path):
+    assert not rc.safe_name('../x') and not rc.safe_name('/abs') and not rc.safe_name('a\\b')
+    assert not rc.safe_name('C:x') and rc.safe_name('logs/totk.log')
+    root, session = make_install(base)
+    target = base / 'secret.txt'
+    write(target, 'x')
+    link = session / 'trace.bin'
+    link.unlink()
+    try:
+        os.symlink(target, link)
+    except OSError:
+        link = None   # Windows without the symlink privilege: this refusal cannot be set up here
+        print('symlink refusal skipped (no privilege)')
+    if link is not None:
+        try:
+            rc.build(session, root, 'standard', base / 'out' / 'r4.zip', None, [], False)
+        except rc.ReportError as e:
+            assert 'symlink' in str(e) or 'trace' in str(e) or 'refused' in str(e), e
+        else:
+            raise AssertionError('symlink accepted')
+    print('refusals ok')
+
+
+def test_missing_status_and_list_only(base: Path):
+    root, session = make_install(base)
+    (session / 'status.json').unlink()
+    try:
+        rc.build(session, root, 'minimal', base / 'out' / 'r5.zip', None, [], False)
+    except rc.ReportError:
+        pass
+    else:
+        raise AssertionError('missing status accepted')
+    root, session = make_install(base / 'two')
+    listing = rc.build(session, root, 'standard', Path('unused.zip'), None, [], True)
+    assert not Path('unused.zip').exists() and listing['files']
+    print('missing status and list-only ok')
+
+
+def test_prune(base: Path):
+    reports = base / 'reports'
+    reports.mkdir(parents=True)
+    for i in range(12):
+        p = reports / f'report-{i:02d}.zip'
+        p.write_bytes(b'x')
+        os.utime(p, (1_000_000 + i, 1_000_000 + i))
+    sessions = reports / 'sessions'
+    for i in range(22):
+        d = sessions / f's{i:02d}'
+        d.mkdir(parents=True)
+        os.utime(d, (1_000_000 + i, 1_000_000 + i))
+    rc.prune(reports)
+    assert len(list(reports.glob('report-*.zip'))) == rc.KEEP_ZIPS
+    assert len(list(sessions.iterdir())) == rc.KEEP_SESSIONS
+    print('prune ok')
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as tmp:
+        base = Path(tmp)
+        os.chdir(base)
+        test_allowlist_and_scrub(base / 'a')
+        test_config_summary(base / 'b')
+        test_binary_with_user_is_dropped(base / 'c')
+        test_utf16_log_scrub(base / 'd')
+        test_trace_decoding(base / 'h')
+        test_refusals(base / 'e')
+        test_missing_status_and_list_only(base / 'f')
+        test_prune(base / 'g')
+        os.chdir(ROOT)   # Windows cannot remove the folder it is standing in
+    print('report_collect tests ok')

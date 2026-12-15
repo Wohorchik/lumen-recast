@@ -14,6 +14,7 @@
 #include "host.h"
 #include "platform/platform.h"
 #include "pltdirect.h"
+#include "report.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -55,6 +56,7 @@ void rt_fatal(const char *fmt, ...) {
     rt_log("fatal: memory commit: this process %.0f MB, the system %.0f of %.0f MB", proc, used, limit);
     kern_free_cores_note();
     rt_unknown_report();
+    report_fatal(fmt);
     fflush(stdout);
     fflush(stderr);
     _Exit(70);

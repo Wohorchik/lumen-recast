@@ -24,6 +24,7 @@
 #include "gfx_wsys.h"
 #include "nvn_api.h"
 #include "platform/platform.h"
+#include "report.h"
 #include "ui/menu.h"
 #include "vk.h"
 
@@ -74,6 +75,8 @@ void gfx_window_closed(void) {
     vk_pipeline_save();
     playtime_save();
     prof_write();   // plat_exit runs no atexit handlers
+    if (restart) report_restart();
+    else report_clean_exit();
     if (restart) {
         plat_setenv("TOTK_REEXEC", NULL);   // the new process counts its own address-space retries (memory.c)
         if (!plat_restart()) rt_log("gfx: the restart could not start the game again");
