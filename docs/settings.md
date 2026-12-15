@@ -136,6 +136,7 @@ The same trace logs up to eight stencil sampled-view bindings to identify draws 
 
 | Setting | What it does | Effect of changing it | Safety |
 | --- | --- | --- | --- |
+| `za_highfps` | `1` (Z-A 2.0.2, experimental) lets `fps_limit` go above 60: the pacer holds the limit, the world step follows the real time, scripted scenes run at 60. Default `0`: the game stays at 60. | Checked up to 144; the route is limited by the PC, not the pacer. See `docs/za-frame-timing.md`. | Experimental; Hotel Z room 202 and battle starts are not tested above 60. |
 | `block_views_3d` (default `0`) | `1` gives 3D block-compressed images block views too. | On some AMD cards a GPU write past the end of the image's memory loses the Vulkan device, and the game stops. | Risky |
 | `depth_only` (default `0`) | `1` allows combined graphics programs with a vertex shader and no fragment shader, as used by Z-A's depth and shadow passes. `0` skips these draws. | With `TOTK_TRACE=gfx`, `d11` counts these skips when a depth/stencil attachment is present and rasterizer discard is off. `d13` counts the rest. `d0` means no graphics program, `d3` means no vertex stage, and `d12` means no compute shader. | Caution |
 | `deswizzle` (default `auto`) | `auto` or `gpu` deswizzles block-linear texture uploads on the GPU when the pool can be imported and uses the CPU otherwise. `cpu` always uses the CPU. | `check` compares GPU results with the CPU implementation and waits for the GPU on each checked upload. | Caution |
