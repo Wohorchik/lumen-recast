@@ -2379,8 +2379,9 @@ static void vk_mem_commit_probe(VkCtx *c) {
                                    .memoryTypeIndex = i};
         double before = probe_private_mb();
         VkResult r = vkAllocateMemory(c->device, &ai, NULL, &m);
-        if (r != VK_SUCCESS || vkBindBufferMemory(c->device, b, m, 0) != VK_SUCCESS) {
-            rt_log("vk commit probe: type %u: allocation failed (%d)", i, (int)r);
+        VkResult rb = r == VK_SUCCESS ? vkBindBufferMemory(c->device, b, m, 0) : r;
+        if (rb != VK_SUCCESS) {
+            rt_log("vk commit probe: type %u: %s failed (%d)", i, r == VK_SUCCESS ? "bind" : "allocation", (int)rb);
             if (r == VK_SUCCESS) vkFreeMemory(c->device, m, NULL);
             vkDestroyBuffer(c->device, b, NULL);
             continue;
