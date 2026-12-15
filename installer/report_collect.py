@@ -94,11 +94,32 @@ def scrub_text(text: str, root: Path, extra: list[str]) -> str:
     return text
 
 
+def binary_encodings() -> list[str]:
+    """How a name can be stored in a binary dump: UTF-8, UTF-16LE and, on Windows, the ANSI and OEM code pages
+    ('mbcs', 'oem'; a Cyrillic name in CP1251 is neither UTF-8 nor UTF-16)."""
+    encodings = ['utf-8', 'utf-16-le']
+    for codec in ('mbcs', 'oem'):
+        try:
+            ''.encode(codec)
+        except LookupError:   # not on Windows
+            continue
+        encodings.append(codec)
+    return encodings
+
+
 def contains_user(data: bytes, extra: list[str]) -> bool:
-    """True if a user name appears in UTF-8 or UTF-16LE form (used for binary dumps)."""
+    """True if a user name appears in a binary dump in any encoding of binary_encodings(), as written or in lower,
+    upper or title case (Windows paths are case-insensitive). Fail closed: a name that one code page cannot encode
+    is still searched in the others. The dump is never edited; a hit drops it from the report."""
     for name in user_names() + extra:
-        if name.encode('utf-8') in data or name.encode('utf-16-le') in data:
-            return True
+        for variant in {name, name.lower(), name.upper(), name.title()}:
+            for codec in binary_encodings():
+                try:
+                    encoded = variant.encode(codec)
+                except UnicodeEncodeError:
+                    continue
+                if encoded and encoded in data:
+                    return True
     return False
 
 
