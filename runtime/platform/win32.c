@@ -683,14 +683,25 @@ static void crash_self_dump(EXCEPTION_POINTERS *ep) {
     HMODULE dh = dbghelp_preloaded ? dbghelp_preloaded : LoadLibraryA("dbghelp.dll");
     MiniDumpWriteDump_t wr = dh ? (MiniDumpWriteDump_t)(void *)GetProcAddress(dh, "MiniDumpWriteDump") : NULL;
     if (!wr) return;
-    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE f = CreateFileA(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     if (f == INVALID_HANDLE_VALUE) return;
+#pragma pack(push, 4)   // MINIDUMP_EXCEPTION_INFORMATION is packed to 4 bytes (dbghelp.h): with natural alignment dbghelp reads garbage
     struct { DWORD tid; EXCEPTION_POINTERS *ep; BOOL client; } ei = {GetCurrentThreadId(), ep, FALSE};
+#pragma pack(pop)
     // MiniDumpNormal | MiniDumpWithDataSegs (0x1) | MiniDumpWithThreadInfo (0x1000)
     // Reports (report.h): thread stacks and contexts, no data segments (they hold the game's data). The development
     // dump keeps its data segments, as before.
-    int type = report_dump_wanted() ? 0x1000 : 0x1001;
-    wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, &ei, NULL, NULL);
+    int type = report_dump_wanted() ? 0x21000 : 0x1001;   // + MiniDumpIgnoreInaccessibleMemory: guest fiber stacks and reserved ranges
+    BOOL ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, &ei, NULL, NULL);
+    if (!ok) {   // without the exception record, then the smallest type: a dump of the stacks still helps
+        SetFilePointer(f, 0, NULL, FILE_BEGIN); SetEndOfFile(f);
+        ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, type, NULL, NULL, NULL);
+    }
+    if (!ok) {
+        SetFilePointer(f, 0, NULL, FILE_BEGIN); SetEndOfFile(f);
+        ok = wr(GetCurrentProcess(), GetCurrentProcessId(), f, 0, NULL, NULL, NULL);
+    }
+    fprintf(stderr, "  crash dump %s\n", ok ? "written" : "failed");
     CloseHandle(f);
 }
 
