@@ -2030,10 +2030,19 @@ static void report_controls(ImVec2 size, float s) {
         consent = report::dump_consent(g_game.dir);
         loaded = true;
     }
-    ImGui::SetCursorPos(ImVec2(size.x - 380 * s, 44 * s));
+    // Right-aligned to the measured width, so the label never runs off the window, on a dark plate for the bright sky.
+    const char *dump_label = "Дампы при сбое и зависании (большие файлы)";
+    const ImGuiStyle &st = ImGui::GetStyle();
+    float w = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(dump_label).x;
+    float pad = 10 * s;
+    ImVec2 at(size.x - w - pad * 2 - 16 * s, 34 * s);
+    float h = ImGui::GetFrameHeight() + ImGui::GetTextLineHeight() + st.ItemSpacing.y + 4;
+    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y), ImVec2(at.x + w + pad * 2, at.y + h + pad * 2),
+                                              IM_COL32(8, 12, 28, 170), 8 * s);
+    ImGui::SetCursorPos(ImVec2(at.x + pad, at.y + pad));
     ImGui::BeginGroup();
     if (ImGui::SmallButton("Сообщить о проблеме")) report_problem();
-    if (ImGui::Checkbox("Дампы при зависании и сбое (большие файлы, с согласия)", &consent)) write_consent(consent);
+    if (ImGui::Checkbox(dump_label, &consent)) write_consent(consent);
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Дамп содержит фрагменты памяти игры и строки окружения. Включайте, если разработчик попросил.");
     ImGui::EndGroup();
