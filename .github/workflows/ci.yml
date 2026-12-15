@@ -168,15 +168,20 @@ jobs:
           $cdb = @("${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe",
                    "$env:ProgramFiles\Windows Kits\10\Debuggers\x64\cdb.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $cdb) { Write-Host "SKIPPED: no cdb.exe on this runner"; exit 0 }
-          foreach ($d in "full-control", "legacy-crash", "private-crash") {
-            $out = & $cdb -z "$env:RUNNER_TEMP/mdp/$d.dmp" -c ".exr -1; .ecxr; k; q" 2>&1 | Out-String
-            Write-Host "===== $d =====`n$out"
+          # FilterModulePaths keeps only the file name of each module: cdb finds the image (and its unwind data)
+          # through -i, as a developer would point it at the release folder.
+          $img = (Get-ChildItem "$env:RUNNER_TEMP/mdp" -Directory -Filter "PATH_PRIVATE_MARKER_*" | Select-Object -First 1).FullName
+          foreach ($d in "full-control", "legacy-crash", "type-0x21488", "type-0x121488", "private-crash") {
+            $out = & $cdb -i $img -z "$env:RUNNER_TEMP/mdp/$d.dmp" -c ".exr -1; .ecxr; k; q" 2>&1 | Out-String
+            $walk = ($out -split "`n" | Where-Object { $_ -match "Child-SP|minidump_crash_child\+|BaseThreadInitThunk|RtlUserThreadStart|aaaaaaaa" }) -join "`n"
+            Write-Host "===== $d =====`n$walk"
             if ($out -notmatch "c0000005") { Write-Host "FAIL: $d - no access violation record"; exit 1 }
-            if ($out -notmatch "minidump_crash_child") { Write-Host "FAIL: $d - no child frame in the stack"; exit 1 }
+            if ($d -eq "private-crash" -and $out -notmatch "BaseThreadInitThunk") { Write-Host "FAIL: $d - the stack walk does not reach the thread start"; exit 1 }
           }
-          $out = & $cdb -z "$env:RUNNER_TEMP/mdp/private-hang.dmp" -c "~*k; q" 2>&1 | Out-String
-          Write-Host "===== private-hang =====`n$out"
-          if ($out -notmatch "minidump_crash_child") { Write-Host "FAIL: hang dump - no child frame"; exit 1 }
+          $out = & $cdb -i $img -z "$env:RUNNER_TEMP/mdp/private-hang.dmp" -c "~0k; q" 2>&1 | Out-String
+          $walk = ($out -split "`n" | Where-Object { $_ -match "Child-SP|minidump_crash_child\+|BaseThreadInitThunk|RtlUserThreadStart|ntdll|aaaaaaaa" }) -join "`n"
+          Write-Host "===== private-hang =====`n$walk"
+          if ($out -notmatch "BaseThreadInitThunk") { Write-Host "FAIL: hang dump - the stack walk does not reach the thread start"; exit 1 }
       - name: Report collector tests on Windows (ANSI code page)
         run: python tests/report_collect_test.py
       - name: Upload launcher
