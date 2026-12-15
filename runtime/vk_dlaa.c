@@ -1138,7 +1138,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     VkCommandBuffer cb = ex->cb;
     vk_exec_barrier(ex);   // what drew the scene is done (no pass is open here)
     if (D.preset_dirty) {   // another model: features are created with it, so every size gets a new one
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < (int)(sizeof D.sizes / sizeof D.sizes[0]); i++)
             if (D.sizes[i].out) free_size(&D.sizes[i]);
         D.last = NULL, D.preset_dirty = 0;
     }
