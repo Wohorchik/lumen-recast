@@ -194,6 +194,16 @@ change passes these, all run with `.venv`:
 | `tests\excl_mt.py` | the exclusive monitor helpers under contention and ABA, on several threads | no |
 | `tests\jumptables_check.py` | `recomp/jumptables.py` against a Unicorn oracle; must report 0 disagreements, on every version built | yes |
 
+The GPU-portability checks need no game files and no GPU (the CI runs them):
+
+| Test | Checks |
+|---|---|
+| `tests\sg_plan_check.py` | the subgroup plan of `runtime\vk_sg_plan.h` (pinned stages, lanes the translator is told per stage) for NVIDIA-, RDNA-, GCN- and Intel-shaped devices, and a lane model of the translator's 32-lane warp emulation on 64 and 128 lanes |
+| `tests\spirv_scan_test.py` | `tests\spirv_scan.py` on made-up modules |
+| `tests\spirv_scan.py --headers --val` | the runtime's own shaders (`runtime\*_spv.h`): spirv-val for Vulkan 1.3, no NVIDIA-only capabilities |
+
+`python tests\spirv_scan.py <shader cache dir>` runs the same scan over translated game shaders; it only reads them.
+
 The rows that need game files read the extracted modules of one version; how the tests find a Z-A ExeFS (they were written for `build/extracted/<ver>` of the base project's first game) has not been checked.
 
 A `--cpu v2` build passes the same differential tests with `--cflags=-march=x86-64-v2`; they compile `runtime/fma.c`
