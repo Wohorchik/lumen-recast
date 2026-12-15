@@ -315,6 +315,16 @@ int wmain(int argc, wchar_t **argv) {
     print_modules(linfo, "legacy");
     report_markers("legacy", ld, m, false);
 
+    // 3b. which dump types filter the stack string (reported only)
+    for (const wchar_t *t : {L"0x8", L"0x1008", L"0x18", L"0x408", L"0x21488", L"0x100008", L"0x48"}) {
+        std::wstring x = work + L"\\type-" + t + L".dmp";
+        DeleteFileW(x.c_str());
+        code = run_child(t, x, L"-", m);
+        auto xd = read_file(x);
+        printf("      type %s: %zu bytes, child exit 0x%08lX, stack marker %s\n", narrow(t).c_str(), xd.size(), code,
+               xd.empty() ? "-" : has_marker(xd, m.stack) ? "FOUND" : "absent");
+    }
+
     // 4. the launcher's dump of a hung game from outside
     HANDLE job = CreateJobObjectW(nullptr, nullptr);
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim = {};
