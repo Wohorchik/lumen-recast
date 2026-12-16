@@ -53,6 +53,7 @@
 #include "nvn_hmap.h"
 #include "platform/platform.h"
 #include "tex.h"
+#include "vk_sg_plan.h"
 
 #define LOG_ONCE(...) do { static volatile int32_t once_; if (!plat_xchg32(&once_, 1)) rt_log(__VA_ARGS__); } while (0)
 
@@ -876,6 +877,9 @@ out:
 }
 
 // True when the module declares a GroupNonUniform* or SubgroupBallot-style capability (lane masks assume 32 lanes).
+// Ryujinx declares GroupNonUniformBallot/Shuffle/Vote in every translated module, so every translated shader of a
+// pinned stage is pinned, which matches vk_caps.c telling the translator one size per stage; only the runtime's own
+// GLSL shaders are filtered here.
 static int uses_subgroup_ops(const uint32_t *w, uint64_t words) {
     for (uint64_t i = 5; i < words;) {
         uint32_t op = w[i] & 0xffff, n = w[i] >> 16;
@@ -2559,7 +2563,20 @@ static VkPipeline compute_create(const GfxShader *cs, const Layout *l) {
                                       .stage = {.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
                                                 .stage = VK_SHADER_STAGE_COMPUTE_BIT, .module = m, .pName = "main"},
                                       .layout = l->layout};
-    pin_subgroup32(&ci.stage, &rqc, code, words);
+    uint32_t local[3];
+    gfx_shader_local_size(cs, local);
+    if (sg_pin_fits(local, vk_caps.sg_max_wg_subgroups, vk_caps.sg_size)) pin_subgroup32(&ci.stage, &rqc, code, words);
+    else if ((P.sg32_stages & VK_SHADER_STAGE_COMPUTE_BIT) && uses_subgroup_ops(code, words)) {
+        // Pinning would break VUID-VkPipelineShaderStageCreateInfo-pNext-02756; the stage runs at the device's own
+        // size while the translator counted vk_caps.sg_size lanes, so its warp operations may be wrong.
+        static volatile int32_t logged;   // compute pipelines build on several threads
+        if (plat_inc32(&logged) <= 16) {
+            const uint8_t *k = gfx_shader_key(cs);
+            rt_log("vk_pipeline: WARNING: compute %02x%02x%02x%02x%02x%02x%02x%02x workgroup %ux%ux%u exceeds "
+                   "maxComputeWorkgroupSubgroups %u x %u lanes: not pinned", k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7],
+                   local[0], local[1], local[2], vk_caps.sg_max_wg_subgroups, vk_caps.sg_size);
+        }
+    }
     VkPipeline pipe = VK_NULL_HANDLE;
     plat_mutex_lock_shared(&cache_use);
     if (vkCreateComputePipelines(P.device, P.cache, 1, &ci, NULL, &pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;

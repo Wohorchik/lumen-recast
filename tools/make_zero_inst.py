@@ -38,7 +38,7 @@ class Asm:
         self.sections[sec].append([(len(words) + 1) << 16 | code, *words])
 
     def words(self):
-        out = [0x07230203, 0x00010000, 0, self.next, 0]
+        out = [0x07230203, 0x00010300, 0, self.next, 0]   # SPIR-V 1.3: StorageBuffer is core (1.0 needs SPV_KHR_storage_buffer_storage_class)
         for sec in SECTIONS:
             for ins in self.sections[sec]:
                 out.extend(ins)

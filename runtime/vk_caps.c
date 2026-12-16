@@ -9,7 +9,8 @@
 //   - no graphics pipeline library with fast linking (TOTK_GPL=0 forces it): vk_caps.gpl = 0, the extension stays disabled, and pipelines are built whole.
 //   - no 32-lane pin (no subgroupSizeControl, 32 outside min..max, or TOTK_VK_SUBGROUP_PIN=0): stages run at the
 //     device's subgroupSize (SPIR-V 1.3 without a required size) and the translator is told that size.
-//     TOTK_VK_SUBGROUP=<n> pins n instead of 32 where the driver allows it.
+//     TOTK_VK_SUBGROUP=<n> pins n instead of 32 where the driver allows it. The plan is vk_sg_plan.h sg_plan
+//     (tests/sg_plan_check.c); a stage told fewer than 32 lanes is logged as a warning.
 // The defaults (Float64, no storage rounding, 32 everywhere) leave the shader cache keys as they were (gfx_shader.c).
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,7 @@
 #include "gfx.h"
 #include "host.h"
 #include "vk.h"
+#include "vk_sg_plan.h"
 
 VkCaps vk_caps = {.float64 = 1, .sg_size = 32};
 static int f64_supported;
@@ -105,13 +107,12 @@ void vk_caps_init(VkCtx *c) {
     vk_caps.sbuf_align = l->minStorageBufferOffsetAlignment > 4 ? (uint32_t)l->minStorageBufferOffsetAlignment : 0;
 
     uint32_t want = env_u32("TOTK_VK_SUBGROUP", 32);
-    int pin = f13.subgroupSizeControl && cfg_bool("TOTK_VK_SUBGROUP_PIN") && p13.minSubgroupSize <= want &&
-              want <= p13.maxSubgroupSize;
+    SgPlan plan = sg_plan(f13.subgroupSizeControl, cfg_bool("TOTK_VK_SUBGROUP_PIN"), want, p13.minSubgroupSize,
+                          p13.maxSubgroupSize, p13.requiredSubgroupSizeStages, sg.subgroupSize);
     vk_caps.sg_size = want;
-    vk_caps.sg_pin_stages = pin ? p13.requiredSubgroupSizeStages : 0;
-    static const VkShaderStageFlags stage[3] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_COMPUTE_BIT};
-    uint32_t told[3];
-    for (int i = 0; i < 3; i++) told[i] = vk_caps.sg_pin_stages & stage[i] ? want : sg.subgroupSize;
+    vk_caps.sg_pin_stages = plan.pin_stages;
+    vk_caps.sg_max_wg_subgroups = p13.maxComputeWorkgroupSubgroups;
+    uint32_t *told = plan.told;
     // Gathers (TLD4) pick their four texels with Maxwell's rounding; AMD and Intel round a coordinate that sits between
     // two texels the other way, which draws dark lines along object edges in shadow-map filtering (docs/maxwell.md 2.10;
     // BotW and TotK on AMD). The translator biases gather coordinates by the host's sub-texel precision; NVIDIA rounds
@@ -130,9 +131,20 @@ void vk_caps_init(VkCtx *c) {
     rt_log("vk caps: %s, vendor %#06x device %#06x, driver %s \"%s\" (id %d, version %s, raw %#x), api %u.%u.%u",
            c->props.deviceName, c->props.vendorID, c->props.deviceID, drv.driverName, drv.driverInfo, (int)drv.driverID, dv,
            c->props.driverVersion, VK_API_VERSION_MAJOR(v), VK_API_VERSION_MINOR(v), VK_API_VERSION_PATCH(v));
-    rt_log("vk caps: subgroup size %u, stages %#x, ops %#x; size control %d (%u-%u, required stages %#x)", sg.subgroupSize,
-           (unsigned)sg.supportedStages, (unsigned)sg.supportedOperations, (int)f13.subgroupSizeControl, p13.minSubgroupSize,
-           p13.maxSubgroupSize, (unsigned)p13.requiredSubgroupSizeStages);
+    rt_log("vk caps: subgroup size %u, stages %#x, ops %#x; size control %d (%u-%u, required stages %#x, "
+           "max compute workgroup subgroups %u)", sg.subgroupSize, (unsigned)sg.supportedStages,
+           (unsigned)sg.supportedOperations, (int)f13.subgroupSizeControl, p13.minSubgroupSize, p13.maxSubgroupSize,
+           (unsigned)p13.requiredSubgroupSizeStages, p13.maxComputeWorkgroupSubgroups);
+    // The translator splits a subgroup of 64 or 128 lanes into Maxwell's 32-lane warps, but cannot join smaller
+    // subgroups into one: below 32 lanes, ballots, votes and shuffles see part of a warp (Intel, lavapipe).
+    if (plan.below32)
+        rt_log("vk caps: WARNING: subgroups of %u/%u/%u lanes (vs/fs/cs) are below Maxwell's 32 on stages %#x; warp "
+               "votes, ballots and shuffles in those stages see part of a warp, so effects that use them may be wrong",
+               told[0], told[1], told[2], (unsigned)plan.below32);
+    uint32_t no_ops = sg_ops_missing_stages(sg.supportedStages, sg.supportedOperations);
+    if (no_ops)
+        rt_log("vk caps: WARNING: subgroup basic/vote/ballot/shuffle operations (ops %#x) missing on stages %#x; "
+               "translated shaders use them in every stage", (unsigned)sg.supportedOperations, (unsigned)no_ops);
     rt_log("vk caps: shaderFloat64 %d (enabled %d), storage buffer offset alignment %u (device %u), uniform %llu, "
            "maxPushDescriptors %u, provoking vertex ext %d last %d",
            f64_supported, vk_caps.float64, (unsigned)l->minStorageBufferOffsetAlignment, real_align,
