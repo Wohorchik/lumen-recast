@@ -623,7 +623,10 @@ def build_lumen(out, llvm):
     cxx = llvm / 'bin' / 'x86_64-w64-mingw32-clang++.exe'
     if not cxx.is_file():
         sys.exit(f'{cxx}: no MinGW C++ compiler in the bundled llvm-mingw')
-    flags = ['-O2', '-std=c++17', '-Wall', '-Wno-unused-function', f'-I{src}', f'-I{imgui}', '-DUNICODE', '-D_UNICODE']
+    # SDL3's headers only: the Controls page loads SDL3.dll at run time (pad_capture.cpp), the launcher starts without it
+    sdl = unpack('sdl3-devel') / f'SDL3-{SDL_VERSION}' / 'x86_64-w64-mingw32'
+    flags = ['-O2', '-std=c++17', '-Wall', '-Wno-unused-function', f'-I{src}', f'-I{imgui}', f'-I{ROOT / "runtime"}',
+             f'-I{sdl / "include"}', '-DUNICODE', '-D_UNICODE']
     objects = []
 
     def compile_one(source, name, extra=()):
@@ -650,6 +653,13 @@ def build_lumen(out, llvm):
     run([cc, '-O2', '-std=c11', '-Wall', '-DUNICODE', '-D_UNICODE', '-c',
          ROOT / 'runtime' / 'platform' / 'minidump_privacy_win.c', '-o', obj], env=env)
     objects.append(obj)
+    compile_one(src / 'input_bindings.cpp', 'input_bindings')
+    compile_one(src / 'pad_capture.cpp', 'pad_capture')
+    # the game's binding tables and rules (C): the Controls page writes what the game's F1 menu would
+    cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'
+    run([cc, '-O2', '-Wall', f'-I{ROOT / "runtime"}', '-c', ROOT / 'runtime' / 'input_map.c', '-o', work / 'input_map.o'],
+        env=env)
+    objects.append(work / 'input_map.o')
     compile_one(src / 'launcher.cpp', 'launcher')
     res = work / 'launcher_lumen_rc.o'   # the icon of LumenRecast.exe
     run([llvm / 'bin' / 'llvm-windres.exe', '-I', ROOT / 'runtime', '-O', 'coff', src / 'launcher.rc', '-o', res], env=env)

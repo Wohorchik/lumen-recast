@@ -109,6 +109,8 @@ bind_X = pad:west, key:space
 bind_Y = pad:north, key:mouse_l
 ```
 
+The launcher (`LumenRecast.exe`, *Настройки → Управление*) has the same rows outside the game: two key cells and a gamepad cell per action, a click on a cell then a key, mouse button or gamepad button (what is held when the wait starts counts only once released; Esc or 5 s ends the wait; a right click clears a cell). It links the game's own `runtime/input_map.c`, so the moves, swaps and lines are exactly those of the in-game tab, and writes only the `bind_` lines it changed: lines the in-game tab wrote while the launcher was open stay (`launcher-lumen/input_bindings.cpp`, checked by `launcher-lumen/tests/test_input_bindings.cpp`). The gamepad cells read the pad through `SDL3.dll` loaded at run time (`launcher-lumen/pad_capture.cpp`); without the DLL or a pad, keys and mouse buttons still remap. The page also sets `pad_layout`. The changes apply at the next start of the game.
+
 ## Mouse camera
 
 In Z-A's gameplay camera the mouse turns the camera directly (mouse look, `runtime/input.c` `rt_za_mouse_look`): each camera update adds the raw mouse motion since the last one to the camera's angles, `TOTK_MOUSE_DEG` times `TOTK_MOUSE_SENS` degrees a count (`mouse_deg`, 0.025 to 0.275, default 0.10; `mouse_sens`, the sensitivity slider of the Controls tab, default 1), the same on both axes, with no stick curve or dead zone. The call is put into the lifted code by `recomp/gen.py`. `TOTK_MOUSE_LOOK=0` turns it off.

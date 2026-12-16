@@ -4,10 +4,15 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
-#include "cfg.h"
-#include "host.h"
 #include "input_map.h"
+
+// What this file takes from the runtime (cfg.c, the log), declared here instead of cfg.h / host.h so the launcher
+// (launcher-lumen/input_bindings.cpp) and the unit tests build it alone with their own definitions.
+const char *cfg_get(const char *name);
+double cfg_double(const char *name);
+void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 #define STICK_MAX 32767
 #define DIAGONAL 23170   // STICK_MAX / sqrt(2)

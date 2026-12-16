@@ -140,6 +140,13 @@ jobs:
           & $cc -O2 -std=c11 -Wall -c ../runtime/platform/minidump_privacy_win.c -o "$env:RUNNER_TEMP/minidump_privacy_win.o"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $clang -std=c++17 -static tests/test_report.cpp report.cpp "$env:RUNNER_TEMP/minidump_privacy_win.o" -o "$env:RUNNER_TEMP/test_report.exe"
+          & $cc -O2 -Wall -I ../runtime -c ../runtime/input_map.c -o "$env:RUNNER_TEMP/input_map.o"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $clang -std=c++17 -static -Wall -I ../runtime tests/test_input_bindings.cpp input_bindings.cpp ini.cpp "$env:RUNNER_TEMP/input_map.o" -o "$env:RUNNER_TEMP/test_input_bindings.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/test_input_bindings.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $clang -std=c++17 -static tests/test_report.cpp report.cpp -o "$env:RUNNER_TEMP/test_report.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_report.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

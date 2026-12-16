@@ -37,6 +37,11 @@
 #include "backends/imgui_impl_win32.h"
 #include "backup.hpp"
 #include "ini.h"
+#include "input_bindings.hpp"
+#include "pad_capture.hpp"
+extern "C" {
+#include "input_vk.h"
+}
 #include "slots/slots.hpp"
 #include "slots/auto_res.hpp"
 #include "report.hpp"
@@ -143,6 +148,9 @@ static const Choice kPrompts[] = {{"nintendo", "Nintendo (как в игре)"},
                                   {"ps", "PlayStation"},
                                   {"pc", "Клавиатура и мышь"},
                                   {"auto", "Авто (по геймпаду)"}};
+                                  {"pc", "Клавиатура и мышь"}};
+static const Choice kPadLayout[] = {{"auto", "Авто (по паду)"}, {"xbox", "Xbox: A снизу"},
+                                    {"nintendo", "Nintendo: A справа"}};
 static const Choice kChannels[] = {{"stereo", "Стерео"}, {"5.1", "5.1"}, {"auto", "Как в Windows"}};
 
 #define CH(a) a, (int)(sizeof a / sizeof *a)
@@ -186,6 +194,9 @@ static Item g_items[] = {
      "1"},
     {"prompts", "input", P_INPUT, K_CHOICE, "Значки подсказок",
      "Авто — по геймпаду при запуске игры, без него клавиатура.", CH(kPrompts), 0, 0, "nintendo"},
+     "Для клавиатуры — «Клавиатура и мышь». При запуске.", CH(kPrompts), 0, 0, "nintendo"},
+    {"pad_layout", "input", P_INPUT, K_CHOICE, "Раскладка геймпада",
+     "Авто: A на кнопке с буквой A; у Nintendo-пада справа.", CH(kPadLayout), 0, 0, "auto"},
     {"volume", "audio", P_AUDIO, K_INT, "Громкость", "Поверх громкости игры.", nullptr, 0, 0, 100, "100"},
     {"audio_channels", "audio", P_AUDIO, K_CHOICE, "Каналы", "Применяется при запуске.", CH(kChannels), 0, 0,
      "stereo"},
@@ -290,8 +301,11 @@ static bool legacy_xbox_prompts() {
     return g_game.ini.get("pad_layout", &layout) && !_stricmp(layout.c_str(), "xbox_prompts");
 }
 
+static BindModel g_binds;   // the bind_ lines of the Controls page (input_bindings.hpp)
+
 static void load_model() {
     g_game.ini_ok = g_game.ini.load(g_game.ini_path);
+    bind_load(&g_binds, g_game.ini);
     for (int i = 0; i < kItemCount; i++) {
         Item &it = g_items[i];
         std::string v;
@@ -304,6 +318,9 @@ static void load_model() {
     for (int i = 0; i < kItemCount; i++)
         if (!strcmp(g_items[i].key, "prompts") && g_items[i].loaded.empty() && legacy_xbox_prompts())
             g_items[i].loaded = g_items[i].value = "xbox";
+    // ... and its buttons as pad_layout = nintendo, the row's value for it
+    for (int i = 0; i < kItemCount; i++)
+        if (!strcmp(g_items[i].key, "pad_layout") && legacy_xbox_prompts()) g_items[i].loaded = g_items[i].value = "nintendo";
     // Z-A runs at 30 or 60: another rate in the file (display, 120) gives 60, shown so and left as written.
     for (int i = 0; i < kItemCount; i++)
         if (!strcmp(g_items[i].key, "fps_limit") && !g_items[i].loaded.empty() && g_items[i].loaded != "30")
@@ -334,6 +351,12 @@ static bool save_model(std::string *err) {
     g_game.ini = fresh;
     g_game.ini_ok = true;
     IniFile &ini = g_game.ini;
+    if (legacy_xbox_prompts()) {   // write out what cfg.c migrate reads the old line as, before the rows change it
+        ini.set("pad_layout", "nintendo", "input");
+        for (int i = 0; i < kItemCount; i++)
+            if (!strcmp(g_items[i].key, "prompts") && g_items[i].value == g_items[i].loaded)
+                ini.set("prompts", eff(g_items[i]), "input");
+    }
     for (int i = 0; i < kItemCount; i++) {
         Item &it = g_items[i];
         if (it.kind == K_FIXED) {
@@ -357,6 +380,7 @@ static bool save_model(std::string *err) {
             }
         }
     }
+    bind_store(g_binds, ini);   // only the rows changed here: bind_ lines the F1 menu wrote meanwhile stay
     // The shader translator the runtime runs (gfx_shader.c): the copy next to LumenRecast.exe. Without the copy the key is
     // removed, so the runtime falls back to its own search instead of a stale path.
     std::wstring xlate_exe = g_game.dir + L"\\totk_xlate.exe";
@@ -969,7 +993,7 @@ static void say(const std::string &m, bool bad) {
 static bool unsaved() {
     for (int i = 0; i < kItemCount; i++)
         if (g_items[i].kind != K_FIXED && g_items[i].value != g_items[i].loaded) return true;
-    return false;
+    return bind_changed(g_binds);
 }
 
 static void play() {
@@ -1303,6 +1327,7 @@ static void reset_page(int page) {
             g_items[i].value.clear();
             g_items[i].buf[0] = 0;
         }
+    if (page == P_INPUT) bind_reset(&g_binds);
 }
 
 static void leave_settings(bool save) {
@@ -1315,6 +1340,147 @@ static void leave_settings(bool save) {
         g_message.clear();
     }
     g_screen = S_START;
+}
+
+// ---------------------------------------------------------------------------------------------------- remapping rows
+// The Controls page's table: per action two key slots and the gamepad button, the runtime's own rules (input_map.c via
+// input_bindings.hpp). A click on a cell waits for a press: keys and mouse buttons by GetAsyncKeyState (the game's own
+// virtual-key table, runtime/input_vk.h), the pad through SDL3.dll (pad_capture.hpp). What is held when the wait starts
+// counts only once released and pressed again; Esc or 5 s ends the wait. A right click clears a cell.
+struct Capture {
+    int action = -1, slot = 0;   // slot 0, 1 keys, 2 the gamepad
+    double t0 = 0;
+    bool primed = false;
+    uint8_t keys[KEY_COUNT] = {}, pads[PAD_COUNT] = {};
+};
+static Capture g_cap;
+// After a wait ends the rows stay off until every key and button is let go: the press that was taken (Space, Enter,
+// a mouse click on the cell) must not reach ImGui as a click that starts the next wait, nor Esc close the page.
+static bool g_cap_settle;
+static PadView g_padv;
+static std::string g_pad_why;
+static bool g_pad_tried;
+
+static int shown_pad_layout() {
+    std::string set;
+    for (int i = 0; i < kItemCount; i++)
+        if (!strcmp(g_items[i].key, "pad_layout")) set = eff(g_items[i]);
+    return input_pad_layout_pick(set.c_str(), g_padv.connected && g_padv.east_a);
+}
+
+static void keys_now(uint8_t k[KEY_COUNT]) {
+    bool fg = GetForegroundWindow() == g_hwnd;
+    for (int i = 1; i < KEY_COUNT; i++) {
+        int vk = input_key_vk(i);
+        k[i] = fg && vk && (GetAsyncKeyState(vk) & 0x8000) ? 1 : 0;
+    }
+}
+
+static void capture_poll() {
+    uint8_t k[KEY_COUNT];
+    keys_now(k);
+    bool esc = GetForegroundWindow() == g_hwnd && (GetAsyncKeyState(VK_ESCAPE) & 0x8000);
+    if (g_cap.action < 0) {
+        if (g_cap_settle) {
+            bool held = esc;
+            for (int i = 1; i < KEY_COUNT; i++) held |= k[i] != 0;
+            for (int i = 1; i < PAD_COUNT; i++) held |= g_padv.down[i] != 0;
+            g_cap_settle = held;
+        }
+        return;
+    }
+    if (!g_cap.primed) {   // the first look: what is held is the start
+        memcpy(g_cap.keys, k, sizeof k);
+        memcpy(g_cap.pads, g_padv.down, sizeof g_cap.pads);
+        g_cap.primed = true;
+        return;
+    }
+    int got_key = 0, got_pad = 0;
+    for (int i = 1; i < KEY_COUNT && !got_key; i++)
+        if (k[i] && !g_cap.keys[i]) got_key = i;
+    for (int i = 1; i < PAD_COUNT && !got_pad; i++)
+        if (g_padv.down[i] && !g_cap.pads[i]) got_pad = i;
+    memcpy(g_cap.keys, k, sizeof k);
+    memcpy(g_cap.pads, g_padv.down, sizeof g_cap.pads);
+    bool done = esc || ImGui::GetTime() - g_cap.t0 > 5.0;
+    if (!done && g_cap.slot < 2 && got_key) {   // a pad press does not end a key wait, nor a key a pad wait
+        int lost = input_map_set_key(&g_binds.map, g_cap.action, g_cap.slot, got_key);
+        say(bind_key_label(got_key) + " → " + bind_action_label(g_cap.action) +
+                (lost >= 0 ? std::string(" (снято с «") + bind_action_label(lost) + "»)" : std::string()),
+            false);
+        done = true;
+    } else if (!done && g_cap.slot == 2 && got_pad) {
+        int lost = input_map_set_pad(&g_binds.map, g_cap.action, shown_pad_layout(), got_pad);
+        say(std::string(bind_pad_label(got_pad)) + " → " + bind_action_label(g_cap.action) +
+                (lost >= 0 ? std::string(" (обмен с «") + bind_action_label(lost) + "»)" : std::string()),
+            false);
+        done = true;
+    }
+    if (done) g_cap.action = -1, g_cap_settle = true;
+}
+
+static void binds_block(float s) {
+    if (!g_pad_tried) {   // SDL3.dll beside the game (release folder), else beside the launcher
+        std::wstring dirs[2] = {g_game.dir, g_root};
+        padcap_start(dirs, 2, &g_pad_why);
+        g_pad_tried = true;
+    }
+    padcap_poll(&g_padv);
+    capture_poll();
+    int layout = shown_pad_layout();
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    ImGui::PushFont(f_head);
+    ImGui::TextUnformatted("Назначение кнопок");
+    ImGui::PopFont();
+    page_note(g_padv.connected ? ("Геймпад: " + g_padv.name + (layout == PAD_LAYOUT_NINTENDO ? " (раскладка Nintendo)"
+                                                                                           : " (раскладка Xbox)")).c_str()
+              : g_padv.sdl ? "Геймпад не подключён: колонка «Геймпад» меняется и без него, по позиции кнопки."
+                           : ("Геймпад недоступен (" + g_pad_why + "): клавиши и мышь назначаются как обычно.").c_str());
+    page_note("Нажмите на ячейку и затем клавишу, кнопку мыши или геймпада. Esc — отмена, правый клик — очистить.");
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(6 * s, 4 * s));
+    ImVec2 outer(ImGui::GetContentRegionAvail().x - 12 * s, 0);
+    if (ImGui::BeginTable("binds", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH, outer)) {
+        ImGui::TableSetupColumn("Действие", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn("Клавиша 1", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Клавиша 2", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Геймпад", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+        ImGui::TableHeadersRow();
+        for (int a = 0; a < ACTION_COUNT; a++) {
+            ImGui::PushID(a);
+            ImGui::TableNextRow();
+            ImGui::TableSetColumnIndex(0);
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(bind_action_label(a));
+            uint8_t keys[INPUT_BINDING_MAX], pads[INPUT_PAD_BINDING_MAX];
+            int nk = input_map_keys_of(&g_binds.map, a, keys, INPUT_BINDING_MAX);
+            int np = input_map_pads_of(&g_binds.map, a, layout, pads, INPUT_PAD_BINDING_MAX);
+            for (int c = 0; c < 3; c++) {
+                ImGui::TableSetColumnIndex(c + 1);
+                ImGui::PushID(c);
+                bool waiting = g_cap.action == a && g_cap.slot == c;
+                std::string text = waiting ? "… нажмите" : c < 2 ? (c < nk ? bind_key_label(keys[c]) : "—")
+                                                                 : !bind_pad_allowed(a) ? "только клавиатура"
+                                                                 : np ? bind_pad_label(pads[0]) : "—";
+                bool off = (c == 2 && !bind_pad_allowed(a)) || (g_cap.action >= 0 && !waiting) || g_cap_settle;
+                ImGui::BeginDisabled(off);
+                if (ImGui::Button(text.c_str(), ImVec2(-FLT_MIN, 0)) && !waiting) {
+                    g_cap = Capture();
+                    g_cap.action = a, g_cap.slot = c, g_cap.t0 = ImGui::GetTime();
+                }
+                if (!off && ImGui::IsItemClicked(ImGuiMouseButton_Right)) {   // clear the cell
+                    if (c < 2) input_map_set_key(&g_binds.map, a, c, KEY_NONE);
+                    else input_map_set_pad(&g_binds.map, a, layout, PAD_NONE);
+                }
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::PopStyleVar();
+    page_note("Сохраняется в lumen.ini (строки bind_) и применяется при следующем запуске игры; в игре то же меняется в F1, «Управление». "
+              "Значки подсказок в игре показывают стандартные кнопки, а не переназначенные.");
 }
 
 // The settings screen: nearly opaque panels over a dark picture, sections on the left (the active one with a gold bar),
@@ -1972,7 +2138,7 @@ static void screen_settings(ImVec2 size, float s) {
     switch (g_page) {
     case P_GFX: page_note("FSR, цвет, HDR и тени меняются в игре: F1."); break;
     case P_LANG: page_note("Русский текст игры ставится модом."); break;
-    case P_INPUT: page_note("Клавиши назначаются в игре: F1, «Управление»."); break;
+    case P_INPUT: binds_block(s); break;
     case P_PATHS: page_note("Относительный путь считается от папки игры."); break;
     case P_FIXES: page_note("Лаунчер записывает их при каждом сохранении."); break;
     default: break;
@@ -1982,7 +2148,8 @@ static void screen_settings(ImVec2 size, float s) {
     ImGui::SetCursorPos(ImVec2(x0, size.y - margin - bar_h + 14 * s));
     if (button("Сохранить и назад", true, 230 * s)) leave_settings(true);
     ImGui::SameLine();
-    if (button("Отмена", false, 150 * s) || (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive()))
+    if (button("Отмена", false, 150 * s) ||
+        (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive() && g_cap.action < 0 && !g_cap_settle))
         leave_settings(false);
     ImGui::SameLine();
     if (unsaved()) ImGui::TextColored(ImColor(C_WARN).Value, "есть несохранённые изменения");
