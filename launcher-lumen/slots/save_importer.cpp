@@ -175,6 +175,8 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
     // Ryujinx keeps the committed save in <id>/0 and a working copy in <id>/1: take the committed one.
     for (size_t i = valid.size(); i-- > 0;) {
         if (valid[i].dir.filename() != "1") continue;
+        // Only Ryujinx keeps 0 and 1 this way; a JKSV or hand-made backup with such folders is not guessed at.
+        if (lower_path(valid[i].dir).find("/bis/user/save") == std::string::npos) continue;
         const fs::path committed = valid[i].dir.parent_path() / "0";
         bool have = false;
         for (const Cand &c : valid)

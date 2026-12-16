@@ -556,6 +556,10 @@ std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
         for (fs::directory_iterator u(it->path() / id / "save", e), uend; !e && u != uend; u.increment(e))
             add(u->path(), label.substr(0, 15),
                 label.find("-recovered-") != std::string::npos ? "убрано после сбоя" : "перед импортом");
+        // A save moved aside by a rollback (save_tx_recover): it must stay visible so it can be restored.
+        std::error_code er;
+        for (fs::directory_iterator r(it->path() / id / "rescue", er), rend; !er && r != rend; r.increment(er))
+            add(r->path(), label.substr(0, 15), "спасено при откате");
     }
     // The game's own copies: <profile>/save-backup/<stamp>/
     for (fs::directory_iterator it(s->folder / "save-backup", ec), end; !ec && it != end; it.increment(ec))

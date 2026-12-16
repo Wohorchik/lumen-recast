@@ -23,6 +23,7 @@
 #include <dxgi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <tlhelp32.h>
 #include <wincodec.h>
 
 #include <cmath>
@@ -1261,10 +1262,28 @@ static Item *profile_item() {
     return nullptr;
 }
 
+// True when any lumen.exe runs, from this launcher or not: a game started by hand, or by a launcher that was restarted,
+// uses the profile too, and an import would move its save folder under it.
+static bool game_process_running() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return true;   // cannot tell: refuse
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool found = false;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (pe.th32ProcessID != GetCurrentProcessId() && _wcsicmp(pe.szExeFile, L"lumen.exe") == 0) {
+            found = true;
+            break;
+        }
+    }
+    CloseHandle(snap);
+    return found;
+}
+
 static SlotStore &slots_store() {
     if (!g_slots) {
         g_slots = new SlotStore(std::filesystem::path(g_game.dir) / L"saves",
-                                [](const std::string &id) { return g_run.running && id == g_running_slot; });
+                                [](const std::string &) { return game_process_running() || g_run.running; });
         g_slots->load();
         if (!g_slots->recovery_note().empty()) {   // an import a crash interrupted was finished or rolled back
             g_slot_msg = g_slots->recovery_note();
