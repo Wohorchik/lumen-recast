@@ -107,6 +107,13 @@ int input_prompts_pick(const char *prompts, const char *pad_layout);
 const char *input_prompts_folder(int prompts, const char *pad_layout);
 // down[pad] != 0 for the gamepad inputs held. Returns the Switch button bits (0..15) the layout's pad table presses.
 uint64_t input_map_pad_buttons(const uint8_t down[PAD_COUNT], int layout);
+// Z-A's prompt image table (runtime/ui_icons.c, ui-icons-<style>.bin) for prompts (PROMPTS_*) with the pad layout in
+// effect (PAD_LAYOUT_*: the Nintendo layout names the buttons by position, the others by label): "pc", "ps" or
+// "ps-label", "xbox" or "xbox-label", NULL for the game's own. Auto follows the pad: family is input_gamepad_sdl.h's
+// GP_FAMILY_* (GP_FAMILY_NONE without a pad: NULL), south_a its south button is labelled A. A PlayStation pad gets the
+// PlayStation prompts, an Xbox pad the Xbox ones, a Steam pad the Xbox ones when it is labelled like an Xbox pad; a
+// Nintendo or unknown pad keeps the game's own. Pure.
+const char *input_prompts_style(int prompts, int layout, int family, int south_a);
 
 // down[key] != 0 for the keys held. Returns the Switch button bits (0..15) the table presses.
 uint64_t input_map_buttons(const uint8_t down[KEY_COUNT]);

@@ -352,7 +352,8 @@ static char screen_res[16];   // set once by cfg_init, "" for none
 
 static int switch_prompts(void) {
     const char *p = raw_get(PREFIX "PROMPTS"), *l = raw_get(PREFIX "PAD_LAYOUT");
-    return (!p || !strcasecmp(p, "nintendo")) && !(l && !strcasecmp(l, "xbox_prompts"));
+    // auto has no RomFS folder (input_prompts_folder): its images do not depend on the shape.
+    return (!p || !strcasecmp(p, "nintendo") || !strcasecmp(p, "auto")) && !(l && !strcasecmp(l, "xbox_prompts"));
 }
 
 static void screen_default(void) {

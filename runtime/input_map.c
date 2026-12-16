@@ -6,6 +6,7 @@
 #include <string.h>
 #include <strings.h>
 
+#include "input_gamepad_sdl.h"
 #include "input_map.h"
 
 // What this file takes from the runtime (cfg.c, the log), declared here instead of cfg.h / host.h so the launcher
@@ -322,6 +323,22 @@ const char *input_prompts_folder(int prompts, const char *pad_layout) {
     // The folders are read at start, before a pad is open: auto counts as Xbox, as for a pad without Nintendo labels.
     // A Nintendo-labelled pad under auto plays by label too (its A is on the button labelled A), so it matches as well.
     return input_pad_layout_pick(pad_layout, 0) == PAD_LAYOUT_NINTENDO ? "romfs-patches-xbox" : "romfs-patches-xbox-label";
+}
+
+const char *input_prompts_style(int prompts, int layout, int family, int south_a) {
+    int by_pos = layout == PAD_LAYOUT_NINTENDO;
+    if (prompts == PROMPTS_AUTO) {
+        prompts = family == GP_FAMILY_PLAYSTATION                   ? PROMPTS_PS
+                  : family == GP_FAMILY_XBOX                        ? PROMPTS_XBOX
+                  : family == GP_FAMILY_STEAM && south_a            ? PROMPTS_XBOX
+                                                                    : PROMPTS_NINTENDO;
+    }
+    switch (prompts) {
+    case PROMPTS_PC: return "pc";
+    case PROMPTS_PS: return by_pos ? "ps" : "ps-label";
+    case PROMPTS_XBOX: return by_pos ? "xbox" : "xbox-label";
+    default: return NULL;
+    }
 }
 
 uint64_t input_map_pad_buttons_in(const InputMap *m, const uint8_t down[PAD_COUNT], int layout) {
