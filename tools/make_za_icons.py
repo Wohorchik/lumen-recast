@@ -255,6 +255,14 @@ def sym(cv, kind, box):
     elif kind == 'options':   # three bars
         for dy in (-r * 0.7, 0, r * 0.7):
             cv.line([(cx - r, cy + dy), (cx + r, cy + dy)], t * 0.7)
+    elif kind == 'menu':      # Xbox Menu: three bars in a ring
+        cv.ellipse((cx - r * 1.25, cy - r * 1.25, cx + r * 1.25, cy + r * 1.25), ring=t * 0.6)
+        for dy in (-r * 0.5, 0, r * 0.5):
+            cv.line([(cx - r * 0.6, cy + dy), (cx + r * 0.6, cy + dy)], t * 0.55)
+    elif kind == 'view':      # Xbox View: two overlapping windows in a ring
+        cv.ellipse((cx - r * 1.25, cy - r * 1.25, cx + r * 1.25, cy + r * 1.25), ring=t * 0.6)
+        cv.rrect((cx - r * 0.7, cy - r * 0.55, cx + r * 0.25, cy + r * 0.2), 0.8, ring=t * 0.45)
+        cv.rrect((cx - r * 0.25, cy - r * 0.2, cx + r * 0.7, cy + r * 0.55), 0.8, ring=t * 0.45)
     elif kind == 'create':    # the touch pad / share glyph: a bar over an arrow
         cv.rrect((cx - r * 1.1, cy - r * 0.8, cx + r * 1.1, cy + r * 0.8), 1.5, ring=t * 0.7)
     elif kind == 'view':      # Xbox View: two overlapping windows
