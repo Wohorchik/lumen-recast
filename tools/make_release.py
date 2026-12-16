@@ -616,6 +616,8 @@ def build_lumen(out, llvm):
         compile_one(imgui / 'backends' / f'{f}.cpp', f, ('-w',))
     compile_one(src / 'ini.cpp', 'ini')
     compile_one(src / 'slots' / 'slots.cpp', 'slots')
+    compile_one(src / 'slots' / 'save_pack.cpp', 'save_pack')
+    compile_one(src / 'slots' / 'zip.cpp', 'zip')
     compile_one(src / 'slots' / 'auto_res.cpp', 'auto_res')
     compile_one(src / 'report.cpp', 'report')
     compile_one(src / 'launcher.cpp', 'launcher')
