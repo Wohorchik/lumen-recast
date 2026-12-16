@@ -618,6 +618,12 @@ def build_lumen(out, llvm):
     compile_one(src / 'slots' / 'slots.cpp', 'slots')
     compile_one(src / 'slots' / 'auto_res.cpp', 'auto_res')
     compile_one(src / 'report.cpp', 'report')
+    # the private report minidump, shared with the game's own crash dump (runtime/platform/minidump_privacy_win.c): C
+    cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'
+    obj = work / 'minidump_privacy_win.o'
+    run([cc, '-O2', '-std=c11', '-Wall', '-DUNICODE', '-D_UNICODE', '-c',
+         ROOT / 'runtime' / 'platform' / 'minidump_privacy_win.c', '-o', obj], env=env)
+    objects.append(obj)
     compile_one(src / 'launcher.cpp', 'launcher')
     res = work / 'launcher_lumen_rc.o'   # the icon of LumenRecast.exe
     run([llvm / 'bin' / 'llvm-windres.exe', '-I', ROOT / 'runtime', '-O', 'coff', src / 'launcher.rc', '-o', res], env=env)

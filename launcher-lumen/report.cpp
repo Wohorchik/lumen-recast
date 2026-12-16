@@ -4,6 +4,8 @@
 #include <windows.h>
 #include <dbghelp.h>
 
+#include "../runtime/platform/minidump_privacy_win.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -100,33 +102,44 @@ std::wstring new_session_dir(const std::wstring &root, unsigned long pid) {
     return dir;
 }
 
-bool dump_process(void *process_handle, void *job, const std::wstring &path) {
+bool dump_process(void *process_handle, void *job, const std::wstring &path, std::string *error) {
+    auto fail = [error](const char *why) {
+        if (error) *error = why;
+        return false;
+    };
     HANDLE proc = static_cast<HANDLE>(process_handle);
     HANDLE jb = static_cast<HANDLE>(job);
-    if (!proc) return false;
+    if (!proc) return fail("no process handle");
     if (jb) {
         BOOL in = FALSE;
-        if (!IsProcessInJob(proc, jb, &in) || !in) return false;   // only our own game
+        if (!IsProcessInJob(proc, jb, &in) || !in) return fail("process is not in the launcher's job");   // only our own game
     }
+    // The ranges to remove (PEB, process parameters, environment) are read before the file is created: a process we
+    // cannot read gets no dump at all (fail closed, minidump_privacy_win.h).
+    MdpContext ctx = {};
+    if (!mdp_prepare(proc, &ctx)) return fail(ctx.error ? ctx.error : "private dump not possible");
     HMODULE dbg = LoadLibraryW(L"dbghelp.dll");
-    if (!dbg) return false;
-    using WriteDumpFn = BOOL(WINAPI *)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, PMINIDUMP_EXCEPTION_INFORMATION,
-                                       PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
-    auto write_dump = reinterpret_cast<WriteDumpFn>(GetProcAddress(dbg, "MiniDumpWriteDump"));
+    if (!dbg) return fail("dbghelp.dll not loaded");
+    auto write_dump = reinterpret_cast<MdpWriteDumpFn>(GetProcAddress(dbg, "MiniDumpWriteDump"));
     bool ok = false;
+    const char *why = "MiniDumpWriteDump missing";
     if (write_dump) {
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
                                   FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) {
             DWORD pid = GetProcessId(proc);
-            // Thread info only: no data segments, no full memory. The dump can hold fragments of game memory.
-            ok = write_dump(proc, pid, file, MiniDumpWithThreadInfo, nullptr, nullptr, nullptr) != FALSE;
+            // The private report dump: thread stacks filtered (MiniDumpFilterTriage), module paths filtered, no
+            // data segments, no full memory, PEB, process parameters and environment removed.
+            ok = mdp_write_report_dump(dbg, write_dump, proc, pid, file, nullptr, 0, &ctx) != 0;
+            if (!ok) why = ctx.error ? ctx.error : "MiniDumpWriteDump failed";
             CloseHandle(file);
             if (!ok) DeleteFileW(path.c_str());
+        } else {
+            why = "dump file not created";
         }
     }
     FreeLibrary(dbg);
-    return ok;
+    return ok ? true : fail(why);
 }
 
 void log_line(const std::wstring &root, const std::string &line) {

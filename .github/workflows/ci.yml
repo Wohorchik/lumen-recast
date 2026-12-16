@@ -105,10 +105,47 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_backup.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & $clang -std=c++17 -static tests/test_report.cpp report.cpp -o "$env:RUNNER_TEMP/test_report.exe"
+          $cc = (Resolve-Path "../build/ci-launcher/llvm/bin/x86_64-w64-mingw32-clang.exe").Path
+          & $cc -O2 -std=c11 -Wall -c ../runtime/platform/minidump_privacy_win.c -o "$env:RUNNER_TEMP/minidump_privacy_win.o"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $clang -std=c++17 -static tests/test_report.cpp report.cpp "$env:RUNNER_TEMP/minidump_privacy_win.o" -o "$env:RUNNER_TEMP/test_report.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_report.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Minidump privacy (real crash and hang dumps of a child process)
+        shell: pwsh
+        working-directory: launcher-lumen
+        run: |
+          $clang = (Resolve-Path "../build/ci-launcher/llvm/bin/x86_64-w64-mingw32-clang++.exe").Path
+          $obj = "$env:RUNNER_TEMP/minidump_privacy_win.o"
+          & $clang -std=c++17 -O1 -municode -static tests/minidump_crash_child.cpp $obj -o "$env:RUNNER_TEMP/minidump_crash_child.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $clang -std=c++17 -municode -static tests/test_minidump_privacy.cpp report.cpp $obj -o "$env:RUNNER_TEMP/test_minidump_privacy.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/test_minidump_privacy.exe" "$env:RUNNER_TEMP/minidump_crash_child.exe" "$env:RUNNER_TEMP/mdp"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Minidump privacy, debugger smoke test (cdb, skipped when the runner has none)
+        shell: pwsh
+        run: |
+          $cdb = @("${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\x64\cdb.exe",
+                   "$env:ProgramFiles\Windows Kits\10\Debuggers\x64\cdb.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $cdb) { Write-Host "SKIPPED: no cdb.exe on this runner"; exit 0 }
+          # FilterModulePaths keeps only the file name of each module: cdb finds the image (and its unwind data)
+          # through -i, as a developer would point it at the release folder.
+          $img = (Get-ChildItem "$env:RUNNER_TEMP/mdp" -Directory -Filter "PATH_PRIVATE_MARKER_*" | Select-Object -First 1).FullName
+          foreach ($d in "full-control", "legacy-crash", "type-0x21488", "type-0x121488", "private-crash") {
+            $out = & $cdb -i $img -z "$env:RUNNER_TEMP/mdp/$d.dmp" -c ".exr -1; .ecxr; k; q" 2>&1 | Out-String
+            $walk = ($out -split "`n" | Where-Object { $_ -match "Child-SP|minidump_crash_child\+|BaseThreadInitThunk|RtlUserThreadStart|aaaaaaaa" }) -join "`n"
+            Write-Host "===== $d =====`n$walk"
+            if ($out -notmatch "c0000005") { Write-Host "FAIL: $d - no access violation record"; exit 1 }
+            if ($d -eq "private-crash" -and $out -notmatch "BaseThreadInitThunk") { Write-Host "FAIL: $d - the stack walk does not reach the thread start"; exit 1 }
+          }
+          $out = & $cdb -i $img -z "$env:RUNNER_TEMP/mdp/private-hang.dmp" -c "~0k; q" 2>&1 | Out-String
+          $walk = ($out -split "`n" | Where-Object { $_ -match "Child-SP|minidump_crash_child\+|BaseThreadInitThunk|RtlUserThreadStart|ntdll|aaaaaaaa" }) -join "`n"
+          Write-Host "===== private-hang =====`n$walk"
+          if ($out -notmatch "BaseThreadInitThunk") { Write-Host "FAIL: hang dump - the stack walk does not reach the thread start"; exit 1 }
+      - name: Report collector tests on Windows (ANSI code page)
+        run: python tests/report_collect_test.py
       - name: Upload launcher
         uses: actions/upload-artifact@v4
         with:
