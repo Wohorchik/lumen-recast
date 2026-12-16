@@ -23,6 +23,7 @@
 #include <dxgi.h>
 #include <shellapi.h>
 #include <shobjidl.h>
+#include <tlhelp32.h>
 #include <wincodec.h>
 
 #include <cmath>
@@ -418,6 +419,7 @@ static DWORD WINAPI wait_game(void *) {
 }
 
 static void note_running_slot();
+static bool settle_imports(std::string *err);
 static std::string stamp_now();
 // The setup compiles the game for x86-64-v3; without these instructions lumen.exe ends with no message at all.
 static bool cpu_runs_game() {
@@ -511,6 +513,7 @@ static bool launch_game(std::string *err) {
         return false;
     }
     note_running_slot();
+    if (!settle_imports(err)) return false;
     // «Авто»: the size comes from the primary monitor at each start and is written to lumen.ini (auto_res.hpp).
     for (int i = 0; i < kItemCount && g.ini_ok; i++) {
         if (strcmp(g_items[i].key, "output_res") || !g_items[i].value.empty()) continue;
@@ -1144,7 +1147,7 @@ static bool pick_folder(std::string *out) {
 static bool pick_zip(std::string *out) {
     IFileOpenDialog *d = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
-    static const COMDLG_FILTERSPEC kZip[] = {{L"Сохранение (zip)", L"*.zip"}, {L"Все файлы", L"*.*"}};
+    static const COMDLG_FILTERSPEC kZip[] = {{L"Сохранение (zip, lumensave)", L"*.zip;*.lumensave"}, {L"Все файлы", L"*.*"}};
     d->SetFileTypes(2, kZip);
     DWORD opt = 0;
     d->GetOptions(&opt);
@@ -1308,11 +1311,33 @@ static Item *profile_item() {
     return nullptr;
 }
 
+// True when any lumen.exe runs, from this launcher or not: a game started by hand, or by a launcher that was restarted,
+// uses the profile too, and an import would move its save folder under it.
+static bool game_process_running() {
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) return true;   // cannot tell: refuse
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    bool found = false;
+    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
+        if (pe.th32ProcessID != GetCurrentProcessId() && _wcsicmp(pe.szExeFile, L"lumen.exe") == 0) {
+            found = true;
+            break;
+        }
+    }
+    CloseHandle(snap);
+    return found;
+}
+
 static SlotStore &slots_store() {
     if (!g_slots) {
         g_slots = new SlotStore(std::filesystem::path(g_game.dir) / L"saves",
-                                [](const std::string &id) { return g_run.running && id == g_running_slot; });
+                                [](const std::string &) { return game_process_running() || g_run.running; });
         g_slots->load();
+        if (!g_slots->recovery_note().empty()) {   // an import a crash interrupted was finished or rolled back
+            g_slot_msg = g_slots->recovery_note();
+            g_slot_msg_bad = true;
+        }
         std::filesystem::path prof = std::filesystem::path(g_game.dir) / L"profile";
         if (g_slots->slots().empty() && std::filesystem::is_directory(prof))
             g_slots->adopt_existing(prof, "Основной", stamp_now());   // the player's current save becomes slot 1
@@ -1334,9 +1359,23 @@ static void slot_store_save() {
 static void note_running_slot() {
     g_running_slot.clear();
     Item *pi = profile_item();
-    if (!pi || pi->value.empty()) return;
-    for (const Slot &sl : slots_store().slots())
-        if (sl.folder.u8string() == pi->value) g_running_slot = sl.id;
+    // The same folder launch_game gives the game: an unset profile_dir is "profile" next to it (the first slot).
+    const std::filesystem::path dir(g_game.dir);
+    const std::filesystem::path used =
+        !pi || pi->value.empty() ? dir / L"profile" : dir / std::filesystem::path(widen(pi->value));
+    for (const Slot &sl : slots_store().slots()) {
+        std::error_code ec;
+        if (sl.folder == used || std::filesystem::equivalent(sl.folder, used, ec)) g_running_slot = sl.id;
+    }
+}
+
+// An interrupted save import is settled before the game reads the slot.
+static bool settle_imports(std::string *err) {
+    const std::string done = slots_store().recover();
+    if (!done.empty()) slot_say(done, true);
+    if (g_running_slot.empty() || !slots_store().import_unfinished(g_running_slot)) return true;
+    *err = "Не удалось завершить прерванный импорт сохранения. " + done;
+    return false;
 }
 
 static void slots_block(float s) {
@@ -1431,6 +1470,57 @@ static void slots_block(float s) {
                 std::string m = "Сохранение (" + st.import_source_kind() + ") загружено в слот «" + pick->name + "». Прежнее сохранение в backup.";
                 if (!st.import_warning().empty()) m += " Внимание: " + st.import_warning();
                 slot_say(m, !st.import_warning().empty());
+            }
+        }
+    }
+    // Earlier saves of the picked slot: taken before imports, and the game's own save-backup. Restoring one is an import,
+    // so the current save gets a copy too.
+    static std::vector<SaveCopy> copies;
+    static std::string copies_for;
+    static int copy_sel;
+    static double copies_at;
+    static bool restore_armed;
+    if (pick && (copies_for != pick->id || ImGui::GetTime() - copies_at > 3.0)) {
+        if (copies_for != pick->id) copy_sel = 0, restore_armed = false;
+        const std::filesystem::path chosen =
+            copies_for == pick->id && copy_sel < (int)copies.size() ? copies[copy_sel].dir : std::filesystem::path();
+        copies = st.save_copies(pick->id);
+        // The list moves when a new copy appears: keep the same copy selected, or start over.
+        bool kept = chosen.empty();
+        for (int i = 0; i < (int)copies.size(); i++)
+            if (copies[i].dir == chosen) copy_sel = i, kept = true;
+        if (!kept) copy_sel = 0, restore_armed = false;
+        copies_for = pick->id;
+        copies_at = ImGui::GetTime();
+    }
+    if (pick && !copies.empty()) {
+        if (copy_sel >= (int)copies.size()) copy_sel = 0;
+        auto label = [](const SaveCopy &c) {
+            const std::string &t = c.stamp;
+            std::string when = t.size() >= 15 ? t.substr(6, 2) + "." + t.substr(4, 2) + "." + t.substr(0, 4) + " " + t.substr(9, 2) + ":" +
+                                                    t.substr(11, 2) + ":" + t.substr(13, 2)
+                                              : t;
+            return when + "  " + c.origin;
+        };
+        ImGui::SetNextItemWidth(360 * s);
+        if (ImGui::BeginCombo("Копии", label(copies[copy_sel]).c_str())) {
+            for (int i = 0; i < (int)copies.size(); i++) {
+                ImGui::PushID(i);
+                if (ImGui::Selectable(label(copies[i]).c_str(), i == copy_sel)) copy_sel = i, restore_armed = false;
+                ImGui::PopID();
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if (button(restore_armed ? "Точно восстановить" : "Восстановить", false, 240 * s)) {
+            if (!restore_armed) {
+                restore_armed = true;
+                slot_say("Сохранение слота будет заменено выбранной копией. Нажмите ещё раз.", true);
+            } else {
+                restore_armed = false;
+                if (!st.import_save(pick->id, copies[copy_sel].dir, stamp_now())) slot_say(st.last_error(), true);
+                else slot_say("Копия восстановлена. Прежнее сохранение тоже сохранено в копиях.", false);
+                copies_for.clear();
             }
         }
     }

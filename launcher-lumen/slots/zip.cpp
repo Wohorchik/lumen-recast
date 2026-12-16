@@ -3,7 +3,13 @@
 #include <cstdint>
 #include <cstring>
 #include <ctime>
+#include <cwctype>
 #include <fstream>
+#include <set>
+
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -198,6 +204,26 @@ std::string latin1_to_utf8(const std::string &s) {
     return o;
 }
 
+// CON, NUL, COM1 and the other names Windows keeps for devices, with any extension.
+bool device_name(const std::string &part) {
+    std::string s = part.substr(0, part.find('.'));
+    while (!s.empty() && s.back() == ' ') s.pop_back();
+    for (char &c : s) c = (char)toupper((unsigned char)c);
+    if (s == "CON" || s == "PRN" || s == "AUX" || s == "NUL") return true;
+    return s.size() == 4 && (s.compare(0, 3, "COM") == 0 || s.compare(0, 3, "LPT") == 0) && s[3] >= '0' && s[3] <= '9';
+}
+
+// Case folding as the file system does it, for "two entries, one file".
+std::wstring folded(const fs::path &p) {
+    std::wstring w = p.generic_wstring();
+#ifdef _WIN32
+    CharUpperBuffW(&w[0], (DWORD)w.size());
+#else
+    for (wchar_t &c : w) c = (wchar_t)towupper(c);
+#endif
+    return w;
+}
+
 // "a/b/c" -> safe relative path, or empty when the name could escape the destination.
 bool safe_name(std::string n, fs::path *out) {
     for (char &c : n)
@@ -213,9 +239,10 @@ bool safe_name(std::string n, fs::path *out) {
         if (part.empty()) continue;   // "a//b", trailing slash
         if (part == "." || part == ".." || part.find(':') != std::string::npos) return false;
         if (part.back() == ' ' || part.back() == '.') return false;
+        if (part.size() > 200 || device_name(part)) return false;
         p /= fs::u8path(part);
     }
-    if (p.empty()) return false;
+    if (p.empty() || std::distance(p.begin(), p.end()) > 16) return false;
     *out = p;
     return true;
 }
@@ -249,9 +276,12 @@ static bool zip_extract_impl(const fs::path &zip, const fs::path &dest, std::str
     std::error_code ec;
     fs::create_directories(dest, ec);
     size_t total = 0, p = cd_off;
+    std::set<std::wstring> seen;
     for (unsigned e = 0; e < count; e++) {
         if (p + 46 > n || rd32(b + p) != 0x02014b50) return fail("the ZIP is damaged (directory entry)");
         unsigned flags = rd16(b + p + 8), method = rd16(b + p + 10);
+        const unsigned made_by = rd16(b + p + 4), unix_mode = rd32(b + p + 38) >> 16;
+        if ((made_by >> 8) == 3 && (unix_mode & 0xF000) == 0xA000) return fail("symbolic links in the ZIP are not supported");
         uint32_t crc = rd32(b + p + 16), csize = rd32(b + p + 20), usize = rd32(b + p + 24), lho = rd32(b + p + 42);
         unsigned nl = rd16(b + p + 28), xl = rd16(b + p + 30), cl = rd16(b + p + 32);
         if (p + 46 + nl + xl + cl > n) return fail("the ZIP is damaged (names)");
@@ -265,6 +295,7 @@ static bool zip_extract_impl(const fs::path &zip, const fs::path &dest, std::str
             if (name.empty() || is_dir) continue;
             return fail("unsafe name in the ZIP: " + name);
         }
+        if (!is_dir && !seen.insert(folded(rel)).second) return fail("the ZIP has the same file twice: " + name);
         if (is_dir) {
             fs::create_directories(dest / rel, ec);
             continue;
@@ -274,7 +305,7 @@ static bool zip_extract_impl(const fs::path &zip, const fs::path &dest, std::str
         size_t data = (size_t)lho + 30 + rd16(b + lho + 26) + rd16(b + lho + 28);
         if (data + csize > n) return fail("the ZIP is damaged (data)");
         total += usize;
-        if (total > ((size_t)1 << 30)) return fail("the ZIP unpacks to more than 1 GiB");
+        if (total > ((size_t)256 << 20)) return fail("the ZIP unpacks to more than 256 MiB");
         std::string out;
         if (method == 0) {
             if (csize != usize) return fail("the ZIP is damaged (size)");

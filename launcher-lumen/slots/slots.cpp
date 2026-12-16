@@ -9,8 +9,12 @@
 #include <fstream>
 #include <sstream>
 #include <cstring>
+#include <ctime>
 
-#include "save_pack.hpp"
+#include "save_fs.hpp"
+#include "save_importer.hpp"
+#include "save_tx.hpp"
+#include "za_check.hpp"
 #include "zip.hpp"
 
 namespace fs = std::filesystem;
@@ -19,6 +23,46 @@ namespace fs = std::filesystem;
 //   # TotK launcher slots v1
 //   <id> TAB <name> TAB <folder> TAB <adopted: 0 or 1>
 namespace {
+
+std::string random_token() {
+    std::random_device rd;
+    unsigned v = rd();
+#ifdef _WIN32
+    rand_s(&v);
+#endif
+    char b[12];
+    std::snprintf(b, sizeof b, "%08x", v);
+    return b;
+}
+
+std::string format_stamp(const std::tm &t) {
+    char b[32];
+    std::strftime(b, sizeof b, "%Y%m%d-%H%M%S", &t);
+    return b;
+}
+std::tm local_tm(std::time_t t) {
+    std::tm out{};
+#ifdef _WIN32
+    localtime_s(&out, &t);
+#else
+    localtime_r(&t, &out);
+#endif
+    return out;
+}
+// The game names its save-backup folders in UTC (fs_host.c); ours are local time.
+std::string local_from_utc(const std::string &stamp) {
+    std::tm t{};
+    if (std::sscanf(stamp.c_str(), "%4d%2d%2d-%2d%2d%2d", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min, &t.tm_sec) != 6)
+        return stamp;
+    t.tm_year -= 1900;
+    t.tm_mon -= 1;
+#ifdef _WIN32
+    const std::time_t u = _mkgmtime(&t);
+#else
+    const std::time_t u = timegm(&t);
+#endif
+    return u == (std::time_t)-1 ? stamp : format_stamp(local_tm(u));
+}
 
 const char *kHeader = "# TotK launcher slots v1";
 
@@ -65,6 +109,20 @@ std::string SlotStore::new_id() const {
             if (v > n) n = v;
         }
     }
+    // Numbers of removed slots stay taken: their copies are still in backup/ and _deleted/.
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(root_ / "backup", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e;
+        for (std::filesystem::directory_iterator u(it->path(), e), uend; !e && u != uend; u.increment(e)) {
+            const std::string name = u->path().filename().u8string();
+            if (name.rfind("slot-", 0) == 0) n = std::max(n, std::atoi(name.c_str() + 5));
+        }
+    }
+    for (std::filesystem::directory_iterator it(root_ / "_deleted", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().u8string();
+        const size_t at = name.rfind("slot-");
+        if (at != std::string::npos) n = std::max(n, std::atoi(name.c_str() + at + 5));
+    }
     return "slot-" + std::to_string(n + 1);
 }
 
@@ -95,7 +153,30 @@ bool SlotStore::load() {
         s.adopted = f[3] == "1";
         slots_.push_back(s);
     }
+    recovery_ = recover();
     return true;
+}
+
+std::filesystem::path SlotStore::rescue_dir(const std::string &id) const {
+    return root_ / "backup" / (format_stamp(local_tm(std::time(nullptr))) + "-recovered-" + random_token()) / id / "save";
+}
+
+bool SlotStore::import_unfinished(const std::string &id) const {
+    const Slot *s = find(id);
+    std::error_code ec;
+    return s && fs::exists(s->folder / "save-import.journal", ec);
+}
+
+std::string SlotStore::recover() {
+    std::string all;
+    for (const Slot &s : slots_) {
+        if (is_running_ && is_running_(s.id)) continue;
+        std::string note, err;
+        const fs::path rescue = rescue_dir(s.id);
+        if (!save_tx_recover(s.folder, rescue, &note, &err)) all += s.name + ": " + err + " ";
+        else if (!note.empty()) all += s.name + ": " + note + " ";
+    }
+    return all;
 }
 
 bool SlotStore::save() {
@@ -275,6 +356,11 @@ bool SlotStore::export_save(const std::string &id, const fs::path &dest_parent, 
     error_.clear();
     if (!guard(id, "export")) return false;
     const fs::path profile = find(id)->folder;
+    std::string note, rerr;
+    if (!save_tx_recover(profile, rescue_dir(id), &note, &rerr)) {
+        error_ = rerr;
+        return false;
+    }
     if (pending_commit(profile)) {
         error_ = "a finished save commit is waiting: start the game once, close it, then export";
         return false;
@@ -295,10 +381,10 @@ bool SlotStore::export_save(const std::string &id, const fs::path &dest_parent, 
         error_ = "export folder already exists: " + dest.string();
         return false;
     }
-    fs::create_directories(dest_parent, ec);
-    fs::copy(src, dest, fs::copy_options::recursive, ec);
-    if (ec) {
-        error_ = "export failed: " + ec.message();
+    std::string why;
+    if (!copy_save_tree(src, dest, &why)) {
+        error_ = "export failed: " + why;
+        fs::remove_all(dest, ec);
         return false;
     }
     return true;
@@ -346,6 +432,11 @@ bool SlotStore::export_zip_impl(const std::string &id, const fs::path &dest_pare
     error_.clear();
     if (!guard(id, "export")) return false;
     const fs::path profile = find(id)->folder;
+    std::string note, rerr;
+    if (!save_tx_recover(profile, rescue_dir(id), &note, &rerr)) {
+        error_ = rerr;
+        return false;
+    }
     if (pending_commit(profile)) {
         error_ = "a finished save commit is waiting: start the game once, close it, then export";
         return false;
@@ -357,31 +448,40 @@ bool SlotStore::export_zip_impl(const std::string &id, const fs::path &dest_pare
         error_ = "this slot has no save yet: start the game once first";
         return false;
     }
-    if (!za_main_valid(src / "main")) {
-        error_ = "the slot's save has no valid main file; nothing exported";
+    const ZaCheck check = za_check_main(src / "main");
+    if (!check.ok) {
+        error_ = "the slot's save has no valid main file; nothing exported: " + check.error;
+        return false;
+    }
+    std::vector<TreeEntry> tree;
+    std::string why;
+    if (!list_save_files(src, &tree, &why)) {
+        error_ = "export failed: " + why;
         return false;
     }
     std::vector<ZipItem> items;
-    std::string files;
-    for (fs::recursive_directory_iterator it_(src, ec), end_; !ec && it_ != end_; it_.increment(ec)) {
-        const auto &e = *it_;
-        if (!e.is_regular_file(ec)) continue;
-        std::string rel = fs::relative(e.path(), src, ec).generic_u8string();
+    std::string files, entries;
+    for (const TreeEntry &f : tree) {
         ZipItem it;
-        it.name = "save/" + rel;
-        it.src = e.path();
+        it.name = "save/" + f.rel;
+        it.src = f.abs;
         items.push_back(it);
+        std::string hash;
+        if (!file_sha256(f.abs, &hash)) {
+            error_ = "export failed: cannot read " + f.rel;
+            return false;
+        }
         if (!files.empty()) files += ", ";
-        files += "\"" + rel + "\"";
-    }
-    if (items.empty()) {
-        error_ = "the save folder is empty";
-        return false;
+        files += "\"" + f.rel + "\"";
+        if (!entries.empty()) entries += ",\n    ";
+        entries += "{\"path\": \"" + it.name + "\", \"size\": " + std::to_string(f.size) + ", \"sha256\": \"" + hash + "\"}";
     }
     ZipItem man;
     man.name = "manifest.json";
-    man.data = std::string("{\n  \"format\": \"LumenSave\",\n  \"version\": 1,\n  \"title_id\": \"") + kZaTitleId +
-               "\",\n  \"game_version\": \"" + kZaGameVersion + "\",\n  \"created\": \"" + stamp + "\",\n  \"files\": [" + files + "]\n}\n";
+    // No account UID: it is the machine's, not the save's.
+    man.data = std::string("{\n  \"format\": \"LumenSave\",\n  \"version\": 2,\n  \"title_id\": \"") + kZaTitleId +
+               "\",\n  \"game_version\": \"" + kZaGameVersion + "\",\n  \"save_revision\": " + std::to_string(check.revision) +
+               ",\n  \"created\": \"" + stamp + "\",\n  \"files\": [" + files + "],\n  \"entries\": [\n    " + entries + "\n  ]\n}\n";
     items.insert(items.begin(), man);
     fs::create_directories(dest_parent, ec);
     std::string zerr;
@@ -398,18 +498,25 @@ bool SlotStore::import_save_impl(const std::string &id, const fs::path &src, con
     source_kind_.clear();
     if (!guard(id, "import")) return false;
     const fs::path profile = find(id)->folder;
+    const std::string token = stamp + "-" + random_token();
+    const fs::path backup = root_ / "backup" / (stamp + "-import-" + token.substr(stamp.size() + 1)) / id;
     std::error_code ec;
+    std::string note, why;
+    if (!save_tx_recover(profile, rescue_dir(id), &note, &why)) {
+        error_ = why;
+        return false;
+    }
     if (pending_commit(profile)) {
         error_ = "a finished save commit is waiting: start the game once, close it, then import";
         return false;
     }
-    // 0. What is it? Find the folder with a valid Z-A "main" in a folder, a ZIP or a JKSV / Checkpoint / Ryujinx / yuzu
+    // What is it? Find the folder with a valid Z-A "main" in a folder, a ZIP or a JKSV / Checkpoint / Ryujinx / yuzu
     // backup. Nothing in the slot changes if this fails.
     SaveSource source;
-    std::string why;
-    if (!resolve_save_source(src, root_ / "_import-tmp" / stamp, &source, &why)) {
+    const fs::path tmp = root_ / "_import-tmp" / token;
+    if (!resolve_save_source(src, tmp, &source, &why)) {
         error_ = why;
-        fs::remove(root_ / "_import-tmp" / stamp, ec);
+        fs::remove(tmp, ec);
         fs::remove(root_ / "_import-tmp", ec);
         return false;
     }
@@ -419,72 +526,46 @@ bool SlotStore::import_save_impl(const std::string &id, const fs::path &src, con
             std::error_code e;
             if (p.empty()) return;
             fs::remove_all(p, e);
-            fs::remove(p.parent_path(), e);                    // <stamp>, only when empty
+            fs::remove(p.parent_path(), e);                    // <token>, only when empty
             fs::remove(p.parent_path().parent_path(), e);      // _import-tmp, only when empty
         }
     } cleanup{source.temp};
-    warning_ = source.warning;
+    warning_ = note.empty() ? source.warning : note + " " + source.warning;
     source_kind_ = source.kind;
-
-    // A slot that was never started has no account.uid yet: create one as the runtime does.
-    std::string name = save_dir_name(profile);
-    if (name.empty()) {
-        std::string uerr;
-        if (!create_account_uid(profile, &uerr)) {
-            error_ = uerr;
-            return false;
-        }
-        name = save_dir_name(profile);
-        if (name.empty()) {
-            error_ = "cannot read the new account.uid";
-            return false;
-        }
-    }
-    const fs::path save_root = profile / "save";
-    const fs::path target = save_root / name;
-    fs::create_directories(save_root, ec);
-
-    // 1. Backup of the current save (if any). Nothing is changed before this succeeds.
-    if (fs::is_directory(target, ec)) {
-        const fs::path backup = root_ / "backup" / (stamp + "-import") / id / "save" / name;
-        fs::create_directories(backup.parent_path(), ec);
-        fs::copy(target, backup, fs::copy_options::recursive, ec);
-        if (ec) {
-            error_ = "backup failed, nothing changed: " + ec.message();
-            return false;
-        }
-    }
-    // 2. Stage the new save next to the target, then swap with two renames (like the game's own commit).
-    const fs::path staging = save_root / (".import-" + stamp);
-    fs::remove_all(staging, ec);
-    fs::copy(source.root, staging, fs::copy_options::recursive, ec);
-    if (ec) {
-        error_ = "staging copy failed, the slot is unchanged: " + ec.message();
-        fs::remove_all(staging, ec);
+    if (!save_tx_install(profile, source.root, backup, token, &why)) {
+        error_ = why;
         return false;
     }
-    const fs::path old = save_root / (".old-" + stamp);
-    bool had_old = fs::exists(target, ec);
-    if (had_old) {
-        fs::rename(target, old, ec);
-        if (ec) {
-            fs::remove_all(staging, ec);
-            error_ = "cannot move the current save aside: " + ec.message();
-            return false;
-        }
-    }
-    fs::rename(staging, target, ec);
-    if (ec) {
-        const std::string swap_err = ec.message();
-        std::error_code rb;
-        if (had_old) fs::rename(old, target, rb);   // put the old save back
-        fs::remove_all(staging, ec);
-        if (had_old && rb) error_ = "swap failed and the old save could not be put back: it is in " + old.u8string() + " and in backup";
-        else error_ = "swap failed, the old save is restored: " + swap_err;
-        return false;
-    }
-    if (had_old) fs::remove_all(old, ec);   // the backup copy made above keeps it safe
     return true;
+}
+
+std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
+    std::vector<SaveCopy> out;
+    const Slot *s = find(id);
+    if (!s) return out;
+    std::error_code ec;
+    auto add = [&](const fs::path &dir, const std::string &label, const char *origin) {
+        std::error_code e;
+        if (!fs::is_regular_file(dir / "main", e)) return;
+        out.push_back({dir, label, origin});
+    };
+    // Copies made by imports: <root>/backup/<stamp>-import-*/<id>/save/<uid>/
+    for (fs::directory_iterator it(root_ / "backup", ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code e;
+        const std::string label = it->path().filename().u8string();
+        for (fs::directory_iterator u(it->path() / id / "save", e), uend; !e && u != uend; u.increment(e))
+            add(u->path(), label.substr(0, 15),
+                label.find("-recovered-") != std::string::npos ? "убрано после сбоя" : "перед импортом");
+        // A save moved aside by a rollback (save_tx_recover): it must stay visible so it can be restored.
+        std::error_code er;
+        for (fs::directory_iterator r(it->path() / id / "rescue", er), rend; !er && r != rend; r.increment(er))
+            add(r->path(), label.substr(0, 15), "спасено при откате");
+    }
+    // The game's own copies: <profile>/save-backup/<stamp>/
+    for (fs::directory_iterator it(s->folder / "save-backup", ec), end; !ec && it != end; it.increment(ec))
+        add(it->path(), local_from_utc(it->path().filename().u8string().substr(0, 15)), "копия игры");
+    std::sort(out.begin(), out.end(), [](const SaveCopy &a, const SaveCopy &b) { return a.stamp > b.stamp; });
+    return out;
 }
 
 bool SlotStore::export_zip(const std::string &id, const fs::path &dest_parent, const std::string &stamp) {
