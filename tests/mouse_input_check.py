@@ -28,6 +28,7 @@ void menu_toggle(void) { abort(); }
 void menu_perf_cycle(void) { abort(); }
 const char *input_action_name(int action) { (void)action;abort(); }
 void input_map_configure(void) { abort(); }
+void input_actions_resolve(const InputMap *m,const InputPhysicalState *s,int l,InputActionState *o) { (void)m;(void)s;(void)l;(void)o;abort(); }
 static const char *script_path;
 static uint64_t test_tick;
 static int64_t test_world=-1;

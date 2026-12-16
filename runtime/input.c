@@ -23,6 +23,7 @@
 #include "cfg.h"
 #include "host.h"
 #include "input.h"
+#include "input_actions.h"
 #include "input_map.h"
 #include "input_wsys.h"
 #include "nvn_api.h"
@@ -571,11 +572,6 @@ static void stick_bits(uint64_t *b, int32_t x, int32_t y, int first) {
     if (y < -STICK_DIR) *b |= 1ull << (first + 3);
 }
 
-static void pick(int32_t *x, int32_t *y, int32_t kx, int32_t ky) {
-    int64_t a = (int64_t)*x * *x + (int64_t)*y * *y, b = (int64_t)kx * kx + (int64_t)ky * ky;
-    if (b > a) { *x = kx; *y = ky; }
-}
-
 // The shake key (B_SHAKE): the game detaches a part fused to what Ultrahand holds when the right stick swings left and
 // right a few times. A press swings it for SHAKE_NS, holding keeps it swinging; each side lasts SHAKE_SIDE_NS, two
 // frames at the game's 30 fps, so every side is read even at 20 fps. Returns the stick x, 0 while not shaking.
@@ -687,36 +683,45 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     if (!state) start();
     if (state > 0) {
         binds_refresh();
-        if (state == 1) pad_read(&b, sl, sr);
-        if (ikb_foreground()) {
-            uint8_t down[KEY_COUNT] = {0};
+        // The physical inputs of this poll, resolved to Switch actions by input_actions.c (pure, unit-tested).
+        InputPhysicalState ph;
+        memset(&ph, 0, sizeof ph);
+        PadNow n;
+        if (state == 1 && pad_snapshot(&n)) {
+            ph.pad_connected = 1;
+            memcpy(ph.pad, n.pd, sizeof ph.pad);
+            memcpy(ph.pad_axes, n.ax, sizeof ph.pad_axes);
+            ph.pad_dead[0] = stick_dead_get(0);
+            ph.pad_dead[1] = stick_dead_get(1);
+        }
+        int fg = ikb_foreground();
+        if (fg) {
             // Mouse buttons count only while the cursor is captured, and a button already held when the capture began
             // (the click that refocused the window) is ignored until it is released.
             static int was_captured;
             static uint8_t mouse_ignore[KEY_COUNT];
             int cap = ikb_captured();
+            ph.keys_on = 1;
             for (int k = 1; k < KEY_COUNT; k++) {
-                down[k] = ikb_down(k);
+                ph.keys[k] = (uint8_t)ikb_down(k);
                 if (k < KEY_MOUSE_L || k > KEY_MOUSE_X2) continue;
-                if (cap && !was_captured) mouse_ignore[k] = down[k];
-                if (!down[k]) mouse_ignore[k] = 0;
-                if (!cap || mouse_ignore[k]) down[k] = 0;
+                if (cap && !was_captured) mouse_ignore[k] = ph.keys[k];
+                if (!ph.keys[k]) mouse_ignore[k] = 0;
+                if (!cap || mouse_ignore[k]) ph.keys[k] = 0;
             }
             was_captured = cap;
-            b |= input_map_buttons(down);
-            int32_t k[2];
             walk_get();
-            int walk = walk_key != KEY_NONE && down[walk_key];
-            input_map_stick(down, 0, k);
-            if (walk) k[0] = (int32_t)(k[0] * walk_scale), k[1] = (int32_t)(k[1] * walk_scale);
-            pick(&sl[0], &sl[1], k[0], k[1]);
-            input_map_stick(down, 1, k);
-            if (walk) k[0] = (int32_t)(k[0] * walk_scale), k[1] = (int32_t)(k[1] * walk_scale);
-            pick(&sr[0], &sr[1], k[0], k[1]);
-            mouse_camera(k);
-            pick(&sr[0], &sr[1], k[0], k[1]);
+            ph.walk_key = walk_key;
+            ph.walk_scale = walk_scale;
+            mouse_camera(ph.mouse_stick);
             ikb_wheel_take();   // the scroll wheel is unbound: its notches are dropped
-            int32_t shake = shake_stick(input_map_held(down, B_SHAKE));
+        }
+        InputActionState act;
+        input_actions_resolve(&input_map, &ph, ph.pad_connected ? pad_layout_get() : PAD_LAYOUT_XBOX, &act);
+        b = act.buttons;
+        sl[0] = act.sl[0], sl[1] = act.sl[1], sr[0] = act.sr[0], sr[1] = act.sr[1];
+        if (fg) {
+            int32_t shake = shake_stick(act.shake_held);
             if (shake) sr[0] = shake, sr[1] = 0;
         }
     }

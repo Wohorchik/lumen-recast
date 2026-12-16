@@ -34,6 +34,10 @@ jobs:
         run: |
           cc -O2 -Wall -pthread -I runtime tests/report_trace_check.c runtime/report_ring.c -o /tmp/report_trace_check
           /tmp/report_trace_check
+      - name: Input core (runtime/input_actions.c, input_map.c) without a device
+        run: |
+          clang -O2 -Wall -I runtime tests/input_actions_check.c runtime/input_actions.c runtime/input_map.c -lm -o /tmp/input_actions_check
+          /tmp/input_actions_check
 
   gpu-portability:
     name: GPU portability checks (no GPU)
@@ -127,6 +131,14 @@ jobs:
           & $clang -std=c++17 -static tests/test_report.cpp report.cpp -o "$env:RUNNER_TEMP/test_report.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_report.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Input core with the release compiler
+        shell: pwsh
+        run: |
+          $cc = (Resolve-Path "build/ci-launcher/llvm/bin/x86_64-w64-mingw32-clang.exe").Path
+          & $cc -O2 -Wall -static -I runtime tests/input_actions_check.c runtime/input_actions.c runtime/input_map.c -o "$env:RUNNER_TEMP/input_actions_check.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/input_actions_check.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Upload launcher
         uses: actions/upload-artifact@v4

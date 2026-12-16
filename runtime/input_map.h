@@ -127,6 +127,12 @@ float input_pad_deadzone(int stick);
 // square gate's corner reads more).
 double input_stick_percent(int32_t x, int32_t y);
 
+// The same four lookups on a given table instead of input_map (input_actions.c resolves on a copy). Pure.
+uint64_t input_map_pad_buttons_in(const InputMap *m, const uint8_t down[PAD_COUNT], int layout);
+uint64_t input_map_buttons_in(const InputMap *m, const uint8_t down[KEY_COUNT]);
+int input_map_held_in(const InputMap *m, const uint8_t down[KEY_COUNT], int action);
+void input_map_stick_in(const InputMap *m, const uint8_t down[KEY_COUNT], int stick, int32_t out[2]);
+
 // ---- the remapping rows' edits, on a copy of input_map. Pure.
 // action's keys (table order) / its gamepad buttons in layout, at most max; returns how many.
 int input_map_keys_of(const InputMap *m, int action, uint8_t *out, int max);

@@ -319,37 +319,46 @@ const char *input_prompts_folder(int prompts, const char *pad_layout) {
     return input_pad_layout_pick(pad_layout, 0) == PAD_LAYOUT_NINTENDO ? "romfs-patches-xbox" : "romfs-patches-xbox-label";
 }
 
-uint64_t input_map_pad_buttons(const uint8_t down[PAD_COUNT], int layout) {
-    const PadBinding *t = input_map.pads[layout];
+uint64_t input_map_pad_buttons_in(const InputMap *m, const uint8_t down[PAD_COUNT], int layout) {
+    const PadBinding *t = m->pads[layout];
     uint64_t b = 0;
-    for (int i = 0; i < input_map.npads[layout]; i++)
+    for (int i = 0; i < m->npads[layout]; i++)
         if (down[t[i].pad]) b |= 1ull << t[i].action;
     return b;
 }
 
-uint64_t input_map_buttons(const uint8_t down[KEY_COUNT]) {
+uint64_t input_map_buttons_in(const InputMap *m, const uint8_t down[KEY_COUNT]) {
     uint64_t b = 0;
-    for (int i = 0; i < input_map.nkeys; i++)
-        if (input_map.keys[i].action < B_SL_LEFT && down[input_map.keys[i].key]) b |= 1ull << input_map.keys[i].action;
+    for (int i = 0; i < m->nkeys; i++)
+        if (m->keys[i].action < B_SL_LEFT && down[m->keys[i].key]) b |= 1ull << m->keys[i].action;
     return b;
 }
 
-int input_map_held(const uint8_t down[KEY_COUNT], int action) {
-    for (int i = 0; i < input_map.nkeys; i++)
-        if (input_map.keys[i].action == action && down[input_map.keys[i].key]) return 1;
+int input_map_held_in(const InputMap *m, const uint8_t down[KEY_COUNT], int action) {
+    for (int i = 0; i < m->nkeys; i++)
+        if (m->keys[i].action == action && down[m->keys[i].key]) return 1;
     return 0;
 }
 
-void input_map_stick(const uint8_t down[KEY_COUNT], int stick, int32_t out[2]) {
+void input_map_stick_in(const InputMap *m, const uint8_t down[KEY_COUNT], int stick, int32_t out[2]) {
     int first = stick ? B_SR_LEFT : B_SL_LEFT, dir[4] = {0, 0, 0, 0};   // left, up, right, down
-    for (int i = 0; i < input_map.nkeys; i++) {
-        int a = input_map.keys[i].action - first;
-        if (a >= 0 && a < 4 && down[input_map.keys[i].key]) dir[a] = 1;
+    for (int i = 0; i < m->nkeys; i++) {
+        int a = m->keys[i].action - first;
+        if (a >= 0 && a < 4 && down[m->keys[i].key]) dir[a] = 1;
     }
     int dx = dir[2] - dir[0], dy = dir[1] - dir[3];
-    int32_t m = dx && dy ? DIAGONAL : STICK_MAX;
-    out[0] = dx * m;
-    out[1] = dy * m;
+    int32_t mag = dx && dy ? DIAGONAL : STICK_MAX;
+    out[0] = dx * mag;
+    out[1] = dy * mag;
+}
+
+uint64_t input_map_pad_buttons(const uint8_t down[PAD_COUNT], int layout) {
+    return input_map_pad_buttons_in(&input_map, down, layout);
+}
+uint64_t input_map_buttons(const uint8_t down[KEY_COUNT]) { return input_map_buttons_in(&input_map, down); }
+int input_map_held(const uint8_t down[KEY_COUNT], int action) { return input_map_held_in(&input_map, down, action); }
+void input_map_stick(const uint8_t down[KEY_COUNT], int stick, int32_t out[2]) {
+    input_map_stick_in(&input_map, down, stick, out);
 }
 
 void input_mouse_stick(int32_t dx, int32_t dy, double dt_s, float sens, int32_t out[2]) {
