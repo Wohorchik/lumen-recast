@@ -14,7 +14,7 @@ cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismat
                runtime headers, romfs.c and patches.c (compiled per install), deps/ (headers and import
                libraries of SDL3, Opus, libvpx, Vulkan and VMA)
     bin/       totk_xlate.exe (+ .id), hactool.exe, SDL3.dll (upstream), libopus-0.dll, ninja.exe
-    recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, lumen.ini.example
+    recomp/, tools/, data/, installer/, updater/, licenses/, THIRD_PARTY_NOTICES.md, lumen.ini.example
     data/pgo-<v>.profdata  build/pgo's execution profile of an update (tools/pgo.py) and its .json record: the
                install compiles that update's code and the runtime libraries with it
     VERSION    the repository's VERSION plus the commit, 0.1.0+973c626; the release string
@@ -574,6 +574,7 @@ def build_sources(out, pgo):
             if f.is_file():
                 shutil.copy2(f, out / 'data' / f.name)
     copy_tree(ROOT / 'installer', out / 'installer', lambda r: '__pycache__' in r)
+    copy_tree(ROOT / 'updater', out / 'updater', lambda r: '__pycache__' in r)   # docs/updater.md
     shutil.copy2(ROOT / 'lumen.ini.example', out / 'lumen.ini.example')
     # the Russian patcher: builds the mod on the player's PC from the player's own RomFS (nothing of the game is shipped)
     copy_tree(ROOT / 'ru-patcher', out / 'ru-patcher', lambda r: '__pycache__' in r)

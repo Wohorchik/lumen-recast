@@ -38,7 +38,7 @@ The game folder after a successful run (`prepare_za.py` writes `.lumen-ready` la
 
 ## Updating the port
 
-Running `prepare_za.py` again on the same folder reuses `exefs/` when `exefs/main` is there and `romfs/` when `romfs/index.json` is there, skips the lift when a lifted folder is given (`--gen`) or `prepare-work\gen\layout.json` is already there, rebuilds `lumen.exe`, and writes `.lumen-ready` after the build. Whether saves and settings survive a rebuild was not tested here: `prepare_za.py` itself does not touch `profile/` or `lumen.ini`.
+Running `prepare_za.py` again on the same folder reuses `exefs/` when `exefs/main` is there and `romfs/` when `romfs/index.json` is there, skips the lift when a lifted folder is given (`--gen`) or `prepare-work\gen\layout.json` is already there, rebuilds `lumen.exe`, and writes `.lumen-ready` after the build. Saves and settings survive a rebuild by code reading (not run): `prepare_za.py` deletes only `exefs/`, `romfs/` (unfinished extraction), its lifted `gen`, `.lumen-ready` and the unpacked NSPs, and `tools/build_game.py` only rewrites the build output and `romfs-patches*`; neither names `profile/`, `lumen.ini` or `totk.ini`. The same holds for the updater ([updater.md](updater.md)), which never touches them.
 
 ## Setup steps
 
