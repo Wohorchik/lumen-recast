@@ -28,6 +28,11 @@ void menu_toggle(void) { abort(); }
 void menu_perf_cycle(void) { abort(); }
 const char *input_action_name(int action) { (void)action;abort(); }
 void input_map_configure(void) { abort(); }
+void gp_set_log(void (*f)(const char *)) { (void)f; abort(); }
+void gp_hints(void) { abort(); }
+void gp_poll(GpState *o,uint64_t ms) { (void)o;(void)ms; abort(); }
+int gp_rumble(uint16_t l,uint16_t h,uint32_t ms,int t) { (void)l;(void)h;(void)ms;(void)t; abort(); }
+int gp_motion_read(float a[3],float g[3],uint32_t *gen) { (void)a;(void)g;(void)gen; abort(); }
 void input_actions_resolve(const InputMap *m,const InputPhysicalState *s,int l,InputActionState *o) { (void)m;(void)s;(void)l;(void)o;abort(); }
 static const char *script_path;
 static uint64_t test_tick;

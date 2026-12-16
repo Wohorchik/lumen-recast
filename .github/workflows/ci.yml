@@ -119,7 +119,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: toolchain/release-dl
-          key: llvm-mingw-20261020-fd5462b7
+          key: llvm-mingw-20261020-fd5462b7-sdl3-3.4.18
       - name: Build LumenRecast.exe (same code as the release)
         run: python tools/ci/build_launcher.py build/ci-launcher
       - name: Build and run launcher unit tests
@@ -184,6 +184,8 @@ jobs:
           if ($out -notmatch "BaseThreadInitThunk") { Write-Host "FAIL: hang dump - the stack walk does not reach the thread start"; exit 1 }
       - name: Report collector tests on Windows (ANSI code page)
         run: python tests/report_collect_test.py
+      - name: Gamepad on SDL virtual controllers (runtime/input_gamepad_sdl.c, pinned SDL3)
+        run: python tools/ci/input_sdl_check.py build/ci-launcher
       - name: Upload launcher
         uses: actions/upload-artifact@v4
         with:
