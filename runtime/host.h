@@ -22,6 +22,8 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // "[
 // error instead of stopping the game. rt_unknown returns 1 when the caller should go on, 0 when it should stop as before.
 int rt_unknown(const char *kind, const char *name, const char *at);
 int rt_unknown_tolerated(void);
+int vk_pipeline_in_library(void);   // this thread is in the driver building a pipeline library (vk_pipeline.c)
+void vk_caps_gpl_crash(void);       // the crash reporter: keep libraries off on this GPU and driver (vk_caps.c)
 void rt_unknown_report(void);    // the list so far, to the log (rt_fatal, ExitProcess, the end of --boot)
 int rt_unknown_count(void);
 // The log is stderr plus, in a game run whose stderr is not a file, logs\totk.log next to lumen.exe (main.c log_open).
