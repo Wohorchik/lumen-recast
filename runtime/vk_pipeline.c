@@ -42,6 +42,7 @@
 // MacNativeGames games/totk/third_party/d2r_gfx/gfx/nvn/nvn_mtl.m pso_key_fill / pso_desc / msl_varyings and its vfmt
 // table @ b75be8cf (MIT, Copyright (c) 2026 jhaizhou); the binding conventions are those of Ryujinx's shader translator
 // (MIT, tools/vendor/ryujinx).
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1909,6 +1910,7 @@ typedef struct {
 } KeyRec;
 static struct {
     char path[PLAT_PATH_MAX * 2];
+    int stopped;                       // under P.lock: no more writes until the next boot checks the tail
     int header_ok;                     // the file exists with our header: append
     uint64_t *seen;                    // open addressing set of record hashes (0 empty)
     uint32_t seen_cap, seen_n;
@@ -1966,7 +1968,7 @@ static void rec_fill(KeyRec *r, const VkPipeState *s) {
 
 // A pipeline was built for a draw: queue its record for the file. Caller holds P.lock.
 static void keys_note(const VkPipeState *s) {
-    if (!A.on || !K.path[0]) return;
+    if (!A.on || !K.path[0] || K.stopped) return;
     static const uint8_t none[32];
     if (s->fs && !memcmp(gfx_shader_input_id(s->fs), none, 32)) return;   // the runtime's own shader (gfx_shader_own)
     KeyRec r;
@@ -1987,7 +1989,7 @@ static void keys_flush(void) {
     plat_mutex_lock(&K.io);
     plat_mutex_lock(&P.lock);
     KeyRec *r = K.pend;
-    uint32_t n = K.pend_n;
+    uint32_t n = K.stopped ? 0 : K.pend_n;
     K.pend = NULL, K.pend_n = K.pend_cap = 0;
     plat_mutex_unlock(&P.lock);
     if (n) {
@@ -2005,7 +2007,13 @@ static void keys_flush(void) {
         if (ok) ok = plat_file_sync(f);   // appended records on the disk before the next append
         if (f) ok = !fclose(f) && ok;
         if (ok) K.header_ok = 1;
-        else rt_log("vk_pipeline: cannot write %s", K.path);
+        else {
+            // Later appends would turn a partial tail into a misaligned record in the middle of the file.
+            plat_mutex_lock(&P.lock);
+            K.stopped = 1;
+            plat_mutex_unlock(&P.lock);
+            rt_log("vk_pipeline: cannot write %s; key recording stopped for this run", K.path);
+        }
     }
     free(r);
     plat_mutex_unlock(&K.io);
@@ -2028,27 +2036,48 @@ static void keys_open(void) {
     if (!f && (f = fopen(starter, "rb"))) from_starter = 1;   // first start of this build: the shipped starter set
     if (!f) return;
     KeysHeader h;
-    fseek(f, 0, SEEK_END);
-    long len = ftell(f);
-    fseek(f, 0, SEEK_SET);
-    if (len >= (long)sizeof h && fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, "TOTKPKEY", 8) &&
-        h.version == KEYS_VERSION && h.rec_size == sizeof(KeyRec) && bid[0] && !memcmp(h.build, bid, sizeof h.build)) {
-        K.header_ok = !from_starter;   // a starter set is written out as pipeline-keys.bin by the first save
-        size_t n = ((size_t)len - sizeof h) / sizeof(KeyRec);
-        if (from_starter) rt_log("vk_pipeline: starter key set %s, %zu records", K.path, n);
-        if (n && (K.file = malloc(n * sizeof(KeyRec))) && fread(K.file, sizeof(KeyRec), n, f) == n) K.file_n = n;
-        else free(K.file), K.file = NULL;
-        for (size_t i = 0; i < K.file_n; i++) seen_add(rec_hash((const KeyRec *)K.file + i));
-        if (len != (long)(sizeof h + n * sizeof(KeyRec)))   // a torn append: rewrite the file from what was read
-            K.header_ok = 0;
-    } else {
+    long len = -1;
+    if (fseek(f, 0, SEEK_END) || (len = ftell(f)) < 0 || fseek(f, 0, SEEK_SET)) goto failed;
+    if (len >= (long)sizeof h && fread(&h, sizeof h, 1, f) != 1) goto failed;
+    if (len < (long)sizeof h || memcmp(h.magic, "TOTKPKEY", 8) || h.version != KEYS_VERSION ||
+        h.rec_size != sizeof(KeyRec) || !bid[0] || memcmp(h.build, bid, sizeof h.build)) {
+        fclose(f);
         rt_log("vk_pipeline: %s has another format or version; it is rewritten", K.path);
+        return;
+    }
+    K.header_ok = !from_starter;   // a starter set is written out as pipeline-keys.bin by the first save
+    size_t n = ((size_t)len - sizeof h) / sizeof(KeyRec);
+    if (from_starter) rt_log("vk_pipeline: starter key set %s, %zu records", K.path, n);
+    if (n) {
+        K.file = malloc(n * sizeof(KeyRec));
+        if (!K.file || fread(K.file, sizeof(KeyRec), n, f) != n) goto failed;
     }
     fclose(f);
-    if (!K.header_ok && K.file_n) {   // keep the whole records of a torn file
+    K.file_n = n;
+    for (size_t i = 0; i < n; i++) seen_add(rec_hash((const KeyRec *)K.file + i));
+    // Keep the complete prefix in place: cut a torn tail instead of rewriting the file with "wb" (a second interrupted
+    // write could lose the whole file that way). The starter set is written out by the first save instead.
+    size_t whole = sizeof h + n * sizeof(KeyRec);
+    if (whole != (size_t)len) {
+        if (from_starter) K.header_ok = 0;
+        else if (plat_file_truncate(K.path, whole)) rt_log("vk_pipeline: trimmed incomplete tail of %s to %zu bytes", K.path, whole);
+        else {
+            K.stopped = 1;
+            rt_log("vk_pipeline: cannot trim %s; key recording stopped for this run", K.path);
+        }
+    }
+    if (!K.header_ok && K.file_n) {   // keep the whole records of the starter set
         KeyRec *t = malloc(K.file_n * sizeof *t);
         if (t) memcpy(t, K.file, K.file_n * sizeof *t), K.pend = t, K.pend_n = K.pend_cap = (uint32_t)K.file_n;
     }
+    return;
+
+failed:
+    if (f) fclose(f);
+    free(K.file);
+    K.file = NULL, K.file_n = 0;
+    K.stopped = 1;
+    rt_log("vk_pipeline: cannot read %s; key recording stopped for this run", K.path);
 }
 
 static double now_ms(void) { return (double)plat_now_ns() / 1e6; }
