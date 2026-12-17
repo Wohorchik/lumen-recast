@@ -2457,7 +2457,13 @@ uint64_t vk_upload_flush(int wait) {
     }
     if (c && wait) {
         while (ninflight && done_seq < seq) {
-            vkWaitForFences(c->device, 1, &inflight[0].fence, VK_TRUE, UINT64_MAX);
+            // retire stops at a fence that is not VK_SUCCESS: a lost device must end here, else this spins forever
+            // with no report (totk-pc-recomp 0fcc728, MIT)
+            VkResult fr = vkWaitForFences(c->device, 1, &inflight[0].fence, VK_TRUE, UINT64_MAX);
+            if (fr != VK_SUCCESS) {
+                vk_device_fault_report(fr);
+                rt_fatal("vk: upload fence wait failed (%d; device lost?)", (int)fr);
+            }
             retire(c, 0);
         }
     }
