@@ -632,12 +632,18 @@ void plat_mem_fault_hook(int (*fn)(uint64_t addr)) {
 static void (*crash_fn)(const PlatCrash *c);
 
 static void frames_of(const CONTEXT *at, PlatCrash *x);
-static volatile LONG crash_reporting;
+static volatile LONG crash_reporting;   // the id of the thread writing the report, 0 none
 
 static void crash_begin(void) {
     // A second fault during formatting/unwinding must not recurse before the
-    // runtime callback's own guard has been reached.
-    if (InterlockedExchange(&crash_reporting, 1)) TerminateProcess(GetCurrentProcess(), 71);
+    // runtime callback's own guard has been reached. A fault of ANOTHER thread meanwhile waits for the report, whose
+    // end ends the process: ending it here cut the first report off after its first lines (totk-pc-recomp a091a60, MIT).
+    LONG self = (LONG)GetCurrentThreadId();
+    LONG prev = InterlockedCompareExchange(&crash_reporting, self, 0);
+    if (!prev) return;
+    if (prev != self)
+        for (int ms = 0; ms < 30000; ms += 50) Sleep(50);   // bounded: a report stuck on a stopped thread's lock still ends
+    TerminateProcess(GetCurrentProcess(), 71);
 }
 
 // Keep the exception's native state, not the stale guest register spill in Cpu.
