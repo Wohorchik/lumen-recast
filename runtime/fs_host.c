@@ -170,6 +170,7 @@ static int remove_tree(const char *path) {
 // remove_tree, tried again every 50 ms for up to 2 s while another process (the previous run still exiting, a virus
 // scanner, a sync client) holds a file in the tree. The failing path and its OS error stay in remove_failed.
 #define MOVE_TRIES 40   // 2 s, also move_dir's
+#define STAGING_TRIES 200   // 10 s for the staging copy's rename: antivirus and Explorer scans can hold it (PokiNative f2a91fb, MIT)
 static int remove_tree_retry(const char *path) {
     for (int i = 0;; i++) {
         *remove_failed = 0;
@@ -527,8 +528,11 @@ static uint32_t save_commit_locked(void) {
     }
     char ready[1100];
     snprintf(ready, sizeof ready, "%s/ready-%010u", tx_root, ready_seq + 1);
-    if (move_dir(new_root, ready, MOVE_TRIES)) {
-        rt_log("fs: save commit: cannot finish the staging copy; the newest save is unchanged");
+    if (move_dir(new_root, ready, STAGING_TRIES)) {
+        char why[512] = "";
+        plat_fs_busy_reason(tx_root, why, sizeof why);
+        rt_log("fs: save commit: cannot finish the staging copy (%s); the newest save is unchanged",
+               *why ? why : "the staging directory stays locked");
         remove_tree(new_root);
         return FS_R_INVALID_ARGUMENT;
     }
