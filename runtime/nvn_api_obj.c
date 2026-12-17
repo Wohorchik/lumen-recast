@@ -17,6 +17,7 @@
 #include "nvn_api.h"
 #include "nvn_hmap.h"
 #include "nvn_tex.h"
+#include "vk.h"   // vk_sync_issued, vk_sync_fence_wait (69e79dd)
 #include "platform/platform.h"
 
 // ---------- Descriptor pools
@@ -735,6 +736,15 @@ NVN_API(nvnWindowAcquireTexture) {
     NVN_BLOCKING();
     int idx = o->active ? o->next++ % o->active : 0;
     *out = idx;
+    // 69e79dd (Hexveil): TOTK_ACQUIRE_WAIT=n (default 0 = off) waits for the GPU to finish the frame presented n presents
+    // ago before the game draws the next one. Stops the culling counts from running ahead of the GPU's indirect draws.
+    const char *aw = cfg_get("TOTK_ACQUIRE_WAIT");
+    int aw_n = aw && *aw ? atoi(aw) : 0;
+    if (aw_n > 0 && o->presents >= (uint64_t)aw_n) {
+        uint64_t pw = perf_begin();
+        vk_sync_fence_wait(o->gpu_mark[(o->presents - (uint64_t)aw_n) % 8], 2000000000ull);
+        perf_end(PERF_PACE, pw);
+    }
     uint64_t at = idx < 4 ? o->avail[idx] : 0;
     if (at) {
         uint64_t p0 = perf_begin();
@@ -763,6 +773,7 @@ NVN_API(nvnQueuePresentTexture) {
     if (o->magic != NVN_WIN_MAGIC || idx < 0 || idx >= o->ntex || idx >= 4 || !o->tex[idx])
         rt_fatal("nvn: QueuePresentTexture of image %d on window %p", idx, (void *)o);
     o->presents++;
+    o->gpu_mark[o->presents % 8] = vk_sync_issued();   // GPU work submitted up to this present
     const tex_t *t = (const tex_t *)o->tex[idx];
     uint64_t period = present_period(o), now = kern_now_ns();
     uint64_t slot = now + pace(&o->pace, now, period);
