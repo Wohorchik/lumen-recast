@@ -61,6 +61,7 @@ typedef struct {
     int amd_sc;                        // AMD's Windows driver branch for RDNA 1 and 2 ("AMD proprietary shader compiler")
     int amd_prop;                      // AMD's own driver (VK_DRIVER_ID_AMD_PROPRIETARY: Windows), any branch
     int mesa;                          // a Mesa driver the game runs on: RADV, ANV or NVK
+    int demote;                        // shaderDemoteToHelperInvocation enabled: modules may use OpDemoteToHelperInvocation
 } VkCaps;
 extern VkCaps vk_caps;
 void vk_caps_driver(VkPhysicalDevice p);             // first, before vkCreateDevice: vk_caps.amd, amd_sc, mesa
