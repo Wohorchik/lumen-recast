@@ -2012,7 +2012,17 @@ int kern_svc(Cpu *c, uint32_t imm) {
         uint64_t addr = x[1];
         uint32_t r = R_OK;
         lock();
-        if (ld32(addr) == ((uint32_t)x[0] | WAITERS_BIT)) {
+        // Horizon's KConditionVariable::WaitForAddress returns InvalidHandle with no wait when the owner handle names no
+        // thread (nxnative 99f66ede, MIT; a word of 0x40000000, owner 0 with the waiters bit, held its caller for good).
+        // Off by default: TOTK_LOCK_BAD_OWNER=1.
+        static int bad_owner = -1;
+        if (bad_owner < 0) bad_owner = rt_knob("LOCK_BAD_OWNER", "0");
+        if (bad_owner && ld32(addr) == ((uint32_t)x[0] | WAITERS_BIT) && !h_peek((uint32_t)x[0], O_THREAD)) {
+            static int n;
+            if (n++ < 8) rt_log("kernel: ArbitrateLock at %#llx: owner handle %#x names no thread; InvalidHandle, no wait",
+                                (unsigned long long)addr, (uint32_t)x[0]);
+            r = R_BAD_HANDLE;
+        } else if (ld32(addr) == ((uint32_t)x[0] | WAITERS_BIT)) {
             t->waddr = addr;
             t->wtag = (uint32_t)x[2];
             t->wobj = (uint32_t)x[0];
