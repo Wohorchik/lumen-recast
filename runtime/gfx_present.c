@@ -127,6 +127,7 @@ static VkCommandPool g_pool;
 static VkCommandBuffer g_cb[FRAMES];
 static VkFence g_fence[FRAMES];
 static VkSemaphore g_acquire[FRAMES];
+static VkFence g_acquire_fence[FRAMES];   // signalled with g_acquire when TOTK_PRESENT_WAIT=cpu: the CPU waits for the image
 static unsigned g_frame;
 static int g_capture;
 static VkBuffer g_cap_buf;
@@ -322,6 +323,11 @@ static int build_swapchain(void) {
     for (uint32_t i = 0; i < nf && !found; i++)
         if (fmts[i].format == VK_FORMAT_R8G8B8A8_UNORM && fmts[i].colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) { sf = fmts[i]; found = 1; }
     uint32_t count = caps.minImageCount + 1;
+    // TOTK_SWAPCHAIN_IMAGES=n sets the image count (xcx-recomp 5a73dd0, MIT: minimum + 2 stopped paired frames with FIFO
+    // at the refresh rate there); unset keeps minimum + 1.
+    const char *sci = cfg_get("TOTK_SWAPCHAIN_IMAGES");
+    int want_n = sci && *sci ? atoi(sci) : 0;
+    if (want_n > 0) count = (uint32_t)want_n < caps.minImageCount ? caps.minImageCount : (uint32_t)want_n;
     if (caps.maxImageCount && count > caps.maxImageCount) count = caps.maxImageCount;
     if (count > 8) count = 8;
 
@@ -586,11 +592,28 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
         rt_fatal("gfx: present fence wait failed (%d; device lost?)", (int)fr);
     }
     uint32_t idx = 0;
-    VkResult r = vkAcquireNextImageKHR(c->device, g_sc, 1000000000ull, g_acquire[slot], VK_NULL_HANDLE, &idx);
+    // TOTK_PRESENT_WAIT=cpu (default gpu: the submission alone waits): the CPU waits until the display gave the acquired
+    // image back before anything is submitted, so a FIFO or mailbox swapchain that hands out an image the display still
+    // holds does not hold up the one graphics queue on the GPU (xcx-recomp 5a73dd0, MIT).
+    static int wait_cpu = -1;
+    if (wait_cpu < 0) {
+        const char *pw = cfg_get("TOTK_PRESENT_WAIT");
+        wait_cpu = pw && !strcmp(pw, "cpu");
+        if (wait_cpu) rt_log("gfx: the present waits for the swapchain image on the CPU first (TOTK_PRESENT_WAIT=cpu)");
+    }
+    VkFence af = wait_cpu ? g_acquire_fence[slot] : VK_NULL_HANDLE;
+    VkResult r = vkAcquireNextImageKHR(c->device, g_sc, 1000000000ull, g_acquire[slot], af, &idx);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         plat_xchg32(&g_dirty, 1);
         if (!create_swapchain()) goto out;
-        r = vkAcquireNextImageKHR(c->device, g_sc, 1000000000ull, g_acquire[slot], VK_NULL_HANDLE, &idx);
+        r = vkAcquireNextImageKHR(c->device, g_sc, 1000000000ull, g_acquire[slot], af, &idx);
+    }
+    if (af && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {
+        if (vkWaitForFences(c->device, 1, &af, VK_TRUE, 5000000000ull) != VK_SUCCESS) {
+            rt_log("gfx: swapchain image wait timed out");   // the fence is still pending: the device is gone
+            goto out;
+        }
+        vkResetFences(c->device, 1, &af);
     }
     vk_device_fault_report(r);
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) goto out;     // lost, not ready: skip the frame
@@ -785,6 +808,7 @@ void gfx_window_release_vk(void) {
         free_thumbs();
         for (int i = 0; i < FRAMES; i++) {
             vkDestroySemaphore(c->device, g_acquire[i], NULL);
+            vkDestroyFence(c->device, g_acquire_fence[i], NULL);
             vkDestroyFence(c->device, g_fence[i], NULL);
         }
         for (uint32_t i = 0; i < g_sc_n; i++) {
@@ -822,6 +846,8 @@ void gfx_window_start(void) {
         for (int i = 0; i < FRAMES; i++) {
             vkCreateFence(c->device, &fi, NULL, &g_fence[i]);
             vkCreateSemaphore(c->device, &semi, NULL, &g_acquire[i]);
+            VkFenceCreateInfo afi = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            vkCreateFence(c->device, &afi, NULL, &g_acquire_fence[i]);
         }
         g_frame = 0;
         g_started = 1;
