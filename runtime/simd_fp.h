@@ -291,6 +291,16 @@ SI T FN(rd)(Cpu *c, int op, T a, T b, T d) {
 // and then the AND/OR keeps the sign ARM gives (+0 for max unless both are -0, -0 for min if either is) with only
 // denormal or zero magnitude bits, which the flush clears. A NaN operand goes to nan2 or, for FMAXNM/FMINNM with one
 // quiet NaN, returns the other raw operand, flushed here as ARM flushes it.
+// RT_FPNATIVE (on with tools/build_game.py --fpnative, off by default): ADD, SUB, MUL, NMUL, DIV, ABD, SQRT and MADD
+// return the host IEEE result without the NaN / smallest-normal check. That skips ARM NaN payload and default-NaN bits
+// and pre-rounding tininess at +-MINN, so it is not bit-exact. A directed FPCR.RMode keeps the check and its redo, as
+// in the exact path: the native result is only used under round-to-nearest.
+#ifdef RT_FPNATIVE
+#define FPNATIVE_OP(op)                                                                                            \
+    ((op) == FOP_ADD || (op) == FOP_SUB || (op) == FOP_MUL || (op) == FOP_NMUL || (op) == FOP_DIV ||               \
+     (op) == FOP_ABD || (op) == FOP_SQRT || (op) == FOP_MADD)
+#endif
+
 SI T FN(op)(Cpu *c, int op, T a, T b, T d) {
     if (FMINMAX(op)) {
 #ifdef RT_FPFORM
@@ -302,6 +312,9 @@ SI T FN(op)(Cpu *c, int op, T a, T b, T d) {
 #endif
     }
     T r = FCALC(op, a, b, d, K, FMA_S);
+#ifdef RT_FPNATIVE
+    if (FPNATIVE_OP(op) && !simd_directed(c)) return r;
+#endif
     if (__builtin_expect(op == FOP_RSQRTS ? FREDO(op, r) | simd_directed(c) : FBAD_TH(op, r, SIMD_CAT(simd_th, F)(c)), 0))
         r = FN(rd)(c, op, a, b, d);
     return r;
@@ -381,6 +394,9 @@ SI VT FN(vop)(Cpu *c, int op, VT a, VT b, VT d) {
         return r;
     }
     r = FCALC(op, a, b, d, VK, FMA_V);
+#ifdef RT_FPNATIVE
+    if (FPNATIVE_OP(op) && !simd_directed(c)) return r;
+#endif
     if (__builtin_expect(op == FOP_RSQRTS ? (__builtin_reduce_or(FREDO(op, r)) != 0) | simd_directed(c)
                                           : FBAD_THV(op, r, SIMD_CAT(simd_thv, F)(c)), 0)) {
         memcpy(&c->fp_arg[0], &a, sizeof a);
