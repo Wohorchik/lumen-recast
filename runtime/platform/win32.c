@@ -617,10 +617,37 @@ uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t m
 static int (*fault_hook)(uint64_t addr);
 
 // A write access violation (ExceptionInformation[0] == 1) goes to the hook; registered first, before the crash handler.
+static int (*null_read_hook)(uintptr_t rip);
+static LONG CALLBACK fault_veh(EXCEPTION_POINTERS *ep);
+
+void plat_null_read_hook(int (*fn)(uintptr_t rip)) {
+    null_read_hook = fn;
+    AddVectoredExceptionHandler(1, fault_veh);
+}
+
 static LONG CALLBACK fault_veh(EXCEPTION_POINTERS *ep) {
     const EXCEPTION_RECORD *er = ep->ExceptionRecord;
+    // Adapted from PokeZ-ARecomp 5a0926b (MIT, Hexveil404): the hook gave the caller its answer; the getter's frame is
+    // unwound by its own unwind info and the caller goes on as if it had returned.
+    if (null_read_hook && er->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && er->NumberParameters >= 2 &&
+        er->ExceptionInformation[0] == 0 && er->ExceptionInformation[1] < 0x10000 &&
+        null_read_hook((uintptr_t)ep->ContextRecord->Rip)) {
+        CONTEXT *cx = ep->ContextRecord;
+        DWORD64 base = 0;
+        PRUNTIME_FUNCTION rf = RtlLookupFunctionEntry(cx->Rip, &base, NULL);
+        if (rf) {
+            void *hd = NULL;
+            DWORD64 est = 0;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, cx->Rip, rf, cx, &hd, &est, NULL);
+        } else {   // a leaf without a frame: its return address is on top
+            cx->Rip = *(DWORD64 *)cx->Rsp;
+            cx->Rsp += 8;
+        }
+        return EXCEPTION_CONTINUE_EXECUTION;
+    }
     if (er->ExceptionCode != EXCEPTION_ACCESS_VIOLATION || er->NumberParameters < 2 || er->ExceptionInformation[0] != 1)
         return EXCEPTION_CONTINUE_SEARCH;
+    if (!fault_hook) return EXCEPTION_CONTINUE_SEARCH;
     return fault_hook((uint64_t)er->ExceptionInformation[1]) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
 }
 

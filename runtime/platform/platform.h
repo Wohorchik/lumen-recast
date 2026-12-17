@@ -214,6 +214,10 @@ uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t m
 // A write that faulted on a read-only page at addr goes to fn first; fn returns 1 when it made the page writable and
 // the write should run again, 0 to let the fault go on (to the crash handler). One hook per process.
 void plat_mem_fault_hook(int (*fn)(uint64_t addr));
+// A read of the first 64 KiB (a null object) whose faulting host code is at rip goes to fn first; fn returns 1 when it
+// set the answer the code's caller should see: the faulting function's frame is then unwound and the caller goes on as
+// if it had returned (Windows; a no-op on Linux). One hook per process.
+void plat_null_read_hook(int (*fn)(uintptr_t rip));
 // Starts this program again with the same arguments and ends this process with the new one's exit code (Windows), or
 // replaces this process with it (Linux). Environment changes made before the call are passed on.
 _Noreturn void plat_reexec(void);
