@@ -1647,6 +1647,7 @@ static void thr_free(RtThread *t) {   // holding G; t has exited and its handle 
         }
     mem_kernel_free(t->tlr, TLR_SIZE + THREAD_OBJ_SIZE);
     mem_kernel_free(t->tls, TLS_SIZE);
+    rt_sj_forget(t->cpu);   // its setjmp entries must not match a later Cpu at the same address (sjlj.c)
     plat_aligned_free(t->cpu);
     free(t);
 }
@@ -2575,6 +2576,7 @@ void kern_fiber_finalize(Cpu *c) {
     fiber_note(tcur, FE_FINAL, 0, addr, c->x[30]);
     if (!fiber_wait_idle(tcur, f)) rt_fatal("FinalizeFiber(%#llx): the fiber is running", (unsigned long long)addr);
     plat_fiber_free(f->host);
+    rt_sj_forget(f->cpu);   // as in thr_free
     plat_aligned_free(f->cpu);
     free(f);
 }
