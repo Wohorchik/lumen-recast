@@ -730,9 +730,13 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     // Minus and Plus held together (gamepad or keys) open or close the menu and never reach the game
     static int combo_held;
     int32_t st[4] = {sl[0], sl[1], sr[0], sr[1]};
-    int toggle = input_menu_gate(&combo_held, menu_is_open(), &b, st);
-    static int overlay_held;   // L3+R3 step the performance overlay (F10)
-    int overlay = input_overlay_gate(&overlay_held, &b);
+    // L3+R3 step the performance overlay (F10). Its latch is read before the menu gate clears the buttons: with the
+    // menu open it still follows the clicks, so L3+R3 held while the menu closes is not a new press (totk ec60c44).
+    // A press with the menu open does nothing.
+    static int overlay_held;
+    int menu_open = menu_is_open();
+    int overlay = input_overlay_gate(&overlay_held, &b) && !menu_open;
+    int toggle = input_menu_gate(&combo_held, menu_open, &b, st);
     sl[0] = st[0], sl[1] = st[1], sr[0] = st[2], sr[1] = st[3];
     plat_mutex_unlock(&lock);
     if (toggle) menu_toggle();
