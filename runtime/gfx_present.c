@@ -71,6 +71,16 @@ void gfx_window_focus_changed(int in) {
 void gfx_window_closed(void) {
     int restart = plat_cas32(&g_restart, 0, 0) != 0;
     rt_log("gfx: window closed; %s", restart ? "restarting" : "exiting");
+    // A save the game is still writing (a file open, or changes not committed yet) gets up to 5 s to reach its
+    // Commit: the process ends below, and an unfinished save would be lost. The window is gone already, so the wait
+    // is not seen; the previous save stays whole either way.
+    uint64_t t0 = plat_now_ns();
+    if (fs_save_busy()) {
+        rt_log("gfx: a save is being written; waiting for it (up to 5 s)");
+        while (fs_save_busy() && plat_now_ns() - t0 < 5000000000ull) plat_sleep_ms(20);
+        rt_log("gfx: %s after %llu ms", fs_save_busy() ? "save still busy, exiting anyway" : "save done",
+               (unsigned long long)((plat_now_ns() - t0) / 1000000));
+    }
     fs_save_flush();
     vk_pipeline_save();
     playtime_save();
