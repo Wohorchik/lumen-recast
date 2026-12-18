@@ -1,0 +1,119 @@
+# Signs the update manifest of a published release, so the updater (updater/lumen_updater.py) offers it to players.
+# The release itself is built on the owner's PC (tools/make_release.py needs the development tree: generated/, the
+# translator build, hactool), and its zip and .sha256 are uploaded to the GitHub release by hand. This workflow only
+# downloads that zip, checks it, signs update-manifest.json with the private key from the secret
+# LUMEN_UPDATE_SIGNING_KEY and uploads update-manifest.json and update-manifest.json.sig to the same release.
+# It reads no game data and builds nothing. Setup: docs/updater.md, "Release side".
+name: Sign update
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to sign (v<VERSION>)'
+        required: true
+      notes:
+        description: 'Notes shown by the updater (optional)'
+        required: false
+        default: ''
+      requires_rebuild:
+        description: 'The game must be built again after this update'
+        type: boolean
+        default: true
+      replace:
+        description: 'Replace a manifest the release already has'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # gh release download / upload
+
+concurrency:
+  group: sign-update
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-24.04
+    # The secret lives in this environment. Give it a required reviewer (Settings > Environments) so nothing is signed
+    # without the owner's click.
+    environment: update-signing
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.tag }}
+      NOTES: ${{ inputs.notes }}
+      REQUIRES_REBUILD: ${{ github.event_name == 'release' || inputs.requires_rebuild }}
+      REPLACE: ${{ inputs.replace }}
+    steps:
+      - name: Release checks (tag, pre-release, assets)
+        run: |
+          set -euo pipefail
+          case "$TAG" in v[0-9]*) ;; *) echo "::error::tag '$TAG' is not v<version>"; exit 1 ;; esac
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isPrerelease,isDraft,assets > release.json
+          if [ "$(jq -r .isPrerelease release.json)" = true ]; then
+            echo "::error::$TAG is a pre-release: releases/latest (the updater's manifest URL) skips it, players would never see it"
+            exit 1
+          fi
+          if [ "$(jq -r .isDraft release.json)" = true ]; then echo "::error::$TAG is a draft"; exit 1; fi
+          zips=$(jq -r '.assets[].name | select(test("^LumenRecast.*\\.zip$"))' release.json)
+          if [ "$(printf '%s\n' "$zips" | grep -c .)" != 1 ]; then
+            echo "::error::$TAG needs exactly one LumenRecast*.zip asset, has: ${zips:-none}"; exit 1
+          fi
+          if jq -e '.assets[] | select(.name == "update-manifest.json")' release.json > /dev/null && [ "$REPLACE" != true ]; then
+            echo "::error::$TAG already has update-manifest.json (run the workflow by hand with 'replace' to sign again)"
+            exit 1
+          fi
+          echo "ZIP=$zips" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install cryptography
+        run: python -m pip install cryptography==50.0.2
+
+      - name: Download and check the release zip
+        run: |
+          set -euo pipefail
+          version=$(tr -d '\r\n' < VERSION)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::tag $TAG but VERSION is $version: bump VERSION for every release, the updater compares it"
+            exit 1
+          fi
+          mkdir dl
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dl --pattern "$ZIP" --pattern "$ZIP.sha256"
+          (cd dl && sha256sum -c "$ZIP.sha256")
+          shipped=$(python -I -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); print(next((z.read(n).decode().strip() for n in z.namelist() if n.count("/") == 1 and n.endswith("/VERSION")), ""))' "dl/$ZIP")
+          case "$shipped" in "$version"|"$version+"*) ;; *)
+            echo "::error::the zip's VERSION is '$shipped', the tag's is $version: wrong zip for this release"; exit 1 ;;
+          esac
+          echo "VERSION_PLAIN=$version" >> "$GITHUB_ENV"
+
+      - name: Sign
+        env:
+          LUMEN_UPDATE_SIGNING_KEY: ${{ secrets.LUMEN_UPDATE_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$LUMEN_UPDATE_SIGNING_KEY" ]; then
+            echo "::error::no secret LUMEN_UPDATE_SIGNING_KEY in the update-signing environment (docs/updater.md)"; exit 1
+          fi
+          extra=()
+          [ "$REQUIRES_REBUILD" = true ] && extra+=(--requires-rebuild)
+          [ -n "$NOTES" ] && extra+=(--notes "$NOTES")
+          python tools/make_update_manifest.py sign --zip "dl/$ZIP" --version "$VERSION_PLAIN" \
+            --url "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$ZIP" --out-dir out "${extra[@]}"
+          # the same check a player's updater makes, with the public key this tag ships
+          python tools/make_update_manifest.py verify --manifest out/update-manifest.json --pubkey updater/update-pubkey.txt
+
+      - name: Upload the manifest to the release
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            out/update-manifest.json out/update-manifest.json.sig

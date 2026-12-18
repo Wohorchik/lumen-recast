@@ -359,6 +359,24 @@ class Tests(unittest.TestCase):
         last = json.loads((self.w.root / 'updates' / 'last-run.json').read_text(encoding='utf-8'))
         self.assertIn('error', last)
 
+    # ---- release side ----
+
+    def test_sign_release_checks_the_zip_key(self):
+        z = self.w.tmp / 'k.zip'
+        mine = mk.public_b64(self.w.key)
+        make_zip(z, {'VERSION': '0.4.0', 'updater/update-pubkey.txt': mine + '\n'})
+        m = mk.sign_release(z, URL, '0.4.0', self.w.key, self.w.tmp / 'out')
+        self.assertEqual(m['version'], '0.4.0')
+        pub = self.w.tmp / 'pub.txt'
+        pub.write_text(mine)
+        mk.verify(self.w.tmp / 'out' / 'update-manifest.json', pub)
+        other = Ed25519PrivateKey.generate()
+        with self.assertRaises(SystemExit):   # wrong key for this zip
+            mk.sign_release(z, URL, '0.4.0', other, self.w.tmp / 'out2')
+        with self.assertRaises(lu.UpdateError):   # not this project's release URL
+            mk.sign_release(z, 'https://evil.example/r.zip', '0.4.0', self.w.key, self.w.tmp / 'out3')
+        self.assertFalse((self.w.tmp / 'out3' / 'update-manifest.json').exists())
+
     def test_interrupted_update_recovers(self):
         u = self.w.updater()
         u.apply()

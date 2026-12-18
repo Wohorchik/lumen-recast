@@ -61,17 +61,42 @@ differs from the installed one: delete the caches). The updater itself changes n
 
 ## Release side (needs the project owner)
 
-1. Once: `python tools/make_update_manifest.py keygen --private lumen-update.pem --public updater/update-pubkey.txt`,
-   commit only the public key file, store the private key as the Actions secret `LUMEN_UPDATE_SIGNING_KEY`
-   (the PEM text) and keep an offline copy. Losing the key means shipping a new public key by hand.
-2. Per release, after `tools/make_release.py --zip`:
-   `python tools/make_update_manifest.py --help`'s `sign` command with `--zip`, `--url` (the asset URL the release
-   will have, `https://github.com/Wohorchik/lumen-recast/releases/download/<tag>/<zip>`) and `--out-dir`; upload
-   `update-manifest.json` and `update-manifest.json.sig` next to the zip.
-3. The first release with the updater must contain the public key; older releases cannot update themselves.
+**Once: the key.** On the owner's own PC, never in the cloud or in CI, with the folder outside the repository:
+
+```
+.venv-py314\Scripts\python tools\make_update_manifest.py keygen --private %USERPROFILE%\lumen-keys\lumen-update.pem --public updater\update-pubkey.txt
+```
+
+Commit only `updater/update-pubkey.txt` (one base64 line). The private `lumen-update.pem` never goes into the
+repository (`.gitignore` lists `*.pem`): put its whole text into the secret `LUMEN_UPDATE_SIGNING_KEY` of the GitHub
+environment `update-signing` (Settings > Environments > New environment, add yourself as required reviewer, then
+Environment secrets), keep one offline copy (a password manager or an encrypted drive) and delete the file. Losing the
+key means every installed release stops getting updates until players install a new one by hand; a leaked key lets
+anyone who can also put files into this repository's releases ship code to players, so then make a new key, ship it in
+a release by hand and delete the old secret.
+
+**Every release.**
+
+1. Raise `VERSION` (the updater compares only it; the commit after `+` does not count) and tag `v<VERSION>`.
+2. Build on the PC: `tools/make_release.py --out ... --zip build\release\LumenRecast.zip`.
+3. Sign, one of two ways:
+   - **Actions (key stays in GitHub):** publish the GitHub release for the tag with `LumenRecast.zip` and
+     `LumenRecast.zip.sha256` attached, not marked pre-release (`releases/latest`, where the updater looks, skips
+     pre-releases). `.github/workflows/sign-update.yml` runs on the published release, waits for the environment
+     reviewer, checks the tag against `VERSION` and the zip against its `.sha256`, signs with
+     `--requires-rebuild`, checks the manifest the way the updater does and uploads `update-manifest.json` and
+     `update-manifest.json.sig` to the release. "Run workflow" by hand signs an existing release again, with notes,
+     without `--requires-rebuild` or replacing an earlier manifest.
+   - **On the PC:** add `--sign` to step 2 with the key in `LUMEN_UPDATE_SIGNING_KEY` or `--sign-key FILE`
+     (`--release-tag`, `--requires-rebuild`, `--notes` as needed); the manifest and its `.sig` land beside the zip.
+     Upload all four files to the release.
+4. Either way the signing step refuses a zip whose `updater/update-pubkey.txt` holds another key, and warns when it
+   is empty. `make_update_manifest.py verify --manifest update-manifest.json --pubkey updater/update-pubkey.txt` checks
+   a signed manifest as a player's updater would.
+
+The first release that ships the public key cannot update itself from an older one: players install it by hand once.
 
 ## Not done
 
-Launcher button (the updater side, `--wait-pid` and `--relaunch`, is ready); a signing step in a release workflow
-(there is no release workflow yet); delta updates; the automatic rebuild after an update (`requires_rebuild` is
-reported only).
+Launcher button (the updater side, `--wait-pid` and `--relaunch`, is ready); the automatic rebuild after an update
+(`requires_rebuild` is reported only); delta updates.
