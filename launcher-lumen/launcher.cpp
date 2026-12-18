@@ -121,6 +121,12 @@ static const Choice kRes[] = {{"", "Авто"},
                               {"1920x1080", "1920 × 1080"},
                               {"2560x1440", "2560 × 1440"},
                               {"3840x2160", "3840 × 2160"}};
+static const Choice kZaRes[] = {{"", "Как в игре (1920 × 1080)"},
+                                {"1280x720", "1280 × 720"},
+                                {"1600x900", "1600 × 900"},
+                                {"2560x1440", "2560 × 1440"},
+                                {"3200x1800", "3200 × 1800"},
+                                {"3840x2160", "3840 × 2160"}};
 static const Choice kFps[] = {{"30", "30"}, {"60", "60"}};
 static const Choice kDlss[] = {{"dlaa", "DLAA (рекомендуется)"},
                                {"quality", "DLSS Качество"},
@@ -166,6 +172,8 @@ static Item g_items[] = {
      "Видеокарты RTX и nvngx_dlss.dll рядом с игрой.", nullptr, 0, 0, 0, "1"},   // runtime/cfg.c: DLAA defaults to 1
     {"dlss", "display", P_GFX, K_CHOICE, "Режим DLSS", "Кроме DLAA режимы рисуют 3D меньше (новое, проверено мало). Нужен включённый DLAA.",
      CH(kDlss), 0, 0, "dlaa"},
+    {"za_res", "display", P_GFX, K_CHOICE, "Внутреннее разрешение",
+     "В каком размере игра рисует кадр. Выше 1080p чётче, но тяжелее для видеокарты.", CH(kZaRes), 0, 0, ""},
     {"fxaa", "display", P_GFX, K_BOOL, "Сглаживание игры (FXAA)", "С DLAA не нужно.", nullptr, 0, 0, 0,
      "1"},
     {"perf_overlay", "display", P_GFX, K_CHOICE, "Счётчик кадров", "F10 в игре переключает.",

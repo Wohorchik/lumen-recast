@@ -516,6 +516,15 @@ static void row_shadow_scale(void) {
     opt_choice_list("TOTK_SHADOW_SCALE", UI_MENU_SHADOW_SCALE, vals, names, 4, UI_MENU_SHADOW_SCALE_DESC);
 }
 
+// The size the game itself draws at (za_res.c); "" is the game's own 1920x1080. A size set in lumen.ini that is not
+// listed shows as written.
+static void row_za_res(void) {
+    static const char *const vals[] = {"", "1280x720", "1600x900", "2560x1440", "3200x1800", "3840x2160"};
+    const char *names[] = {menu_text(UI_MENU_ZA_RES_GAME), "1280 × 720", "1600 × 900", "2560 × 1440", "3200 × 1800",
+                           "3840 × 2160"};   // U+00D7, as the window sizes
+    opt_choice_list("TOTK_ZA_RES", UI_MENU_ZA_RES, vals, names, 6, UI_MENU_ZA_RES_DESC);
+}
+
 static void row_gpu(void) {
     const char *vals[MAX_GPUS + 1], *names[MAX_GPUS + 1];
     char idx[MAX_GPUS][4];
@@ -622,6 +631,7 @@ static void tab_screen(float scale) {
     static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_FULL};
     opt_choice("TOTK_PERF_OVERLAY", UI_MENU_PERF_OVERLAY, perf, 3, UI_MENU_PERF_OVERLAY_DESC);
     opt_group(UI_MENU_GRAPHICS);
+    row_za_res();
     static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR};
     opt_choice("TOTK_UPSCALER", UI_MENU_UPSCALER, up, 2, UI_MENU_UPSCALER_DESC);
     opt_slider("TOTK_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");

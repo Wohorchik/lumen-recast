@@ -137,6 +137,11 @@
 # size writes output_res next to window_size, which does nothing more.
 # output_res = 1920x1080
 # render_scale = game
+# Internal resolution: the size Z-A draws its frame at (screen, render targets and scene), then scaled to the window.
+# Empty or 1920x1080 = the game's own. <width>x<height> from 1280x720 to 7680x4320, rounded down to multiples of 8. Above
+# 1920x1080 the picture is sharper and needs more GPU time and memory; DLSS modes draw the 3D smaller inside it. In the
+# F1 menu (Screen > Graphics) and the launcher. Read at start.
+# za_res = 1920x1080
 # Scaling to the window when it is larger than the game resolution: fsr (AMD FSR 1) or bilinear, and FSR's sharpening
 # from 0 (off) to 100. Changes while the game runs take effect at once.
 # upscaler = fsr
