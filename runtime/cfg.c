@@ -7,6 +7,8 @@
 // cfg_get handed out stays valid) and cfg_save writes only the changed keys back, keeping the rest of the file.
 // Readers take no lock: an entry is complete before n_entries counts it, and value pointers are swapped atomically.
 #include <ctype.h>
+#include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -475,18 +477,22 @@ static double default_number(const char *name) {
     return strtod(cfg_meta(name)->def, NULL);
 }
 
+// Not a number, NaN or infinite: the default (totk b363819).
 double cfg_double(const char *name) {
     const char *v = cfg_value(name);
     char *end;
     double d = strtod(v, &end);
-    return end == v || *end || d != d ? default_number(name) : d;
+    return end == v || *end || !isfinite(d) ? default_number(name) : d;
 }
 
+// Not a whole number or outside int: the default, not the low 32 bits (long is 32 bits on Windows, so strtoll).
 int cfg_int(const char *name) {
     const char *v = cfg_value(name);
     char *end;
-    long l = strtol(v, &end, 10);
-    return end == v || *end ? (int)default_number(name) : (int)l;
+    errno = 0;
+    long long l = strtoll(v, &end, 10);
+    if (end == v || *end || errno == ERANGE || l < INT_MIN || l > INT_MAX) return (int)default_number(name);
+    return (int)l;
 }
 
 int cfg_bool(const char *name) { return strcmp(cfg_value(name), "0") != 0; }
