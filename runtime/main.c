@@ -542,6 +542,14 @@ static void portable_paths(RtConfig *c) {
     c->profile = portable_path(exe, "TOTK_PROFILE_DIR", "profile", NULL, pp_profile, sizeof pp_profile, c->profile);
 }
 
+#ifdef _WIN32
+// Hybrid-graphics laptops: the NVIDIA (Optimus) and AMD (PowerXpress) drivers read these exports from the executable
+// and run it on the discrete GPU instead of the integrated one (totk 320a41e). vk_device.c prefers a discrete GPU too,
+// but the driver decides which GPU the window's surface lives on.
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+#endif
+
 int main(int argc, char **argv) {
     plat_console_policy();   // no console window for the player (LUMEN_CONSOLE=1 keeps it)
     mem_init();   // first: claim the guest address space before anything else can land there; reads lumen.ini
@@ -560,6 +568,8 @@ int main(int argc, char **argv) {
     // Timed guest waits (kernel.c block_inner) sleep in whole milliseconds; at the default 15.6 ms tick a 1 ms wait
     // costs a full tick. TOTK_TIMER_1MS=0 keeps the default for comparison.
     if (cfg_bool("TOTK_TIMER_1MS")) plat_timer_1ms();
+    unsigned power_err = plat_power_full();   // full speed even when Windows sees the game as in the background
+    if (power_err) rt_log("platform: power throttling opt-out failed (error %u)", power_err);
     cfg = (RtConfig){.exefs = rt_default_exefs, .romfs = rt_default_romfs, .profile = rt_default_profile,
                      .gpu = cfg_get("TOTK_GPU")};
     portable_paths(&cfg);   // command-line paths below still win
