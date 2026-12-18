@@ -122,7 +122,6 @@ static const Choice kRes[] = {{"", "Авто"},
                               {"2560x1440", "2560 × 1440"},
                               {"3840x2160", "3840 × 2160"}};
 static const Choice kFps[] = {{"30", "30"}, {"60", "60"}};
-static const Choice kScene[] = {{"off", "Выкл"}, {"fsr3", "FSR 3"}};
 static const Choice kDlss[] = {{"dlaa", "DLAA (рекомендуется)"},
                                {"quality", "DLSS Качество"},
                                {"balanced", "DLSS Баланс"},
@@ -158,16 +157,15 @@ static Item g_items[] = {
     {"output_res", "display", P_MAIN, K_CHOICE, "Размер окна",
      "Авто — по размеру экрана. На чёткость 3D не влияет.", CH(kRes), 0, 0, ""},
     {"fullscreen", "display", P_MAIN, K_BOOL, "Полный экран", "F11 в игре тоже переключает.", nullptr, 0, 0, 0, "0"},
-    {"fps_limit", "frame rate", P_MAIN, K_CHOICE, "Лимит кадров", "Выше 60 эта игра не работает.",
+    {"fps_limit", "frame rate", P_MAIN, K_CHOICE, "Лимит кадров",
+     "Выше 60 — экспериментально: za_highfps = 1 в lumen.ini.",
      CH(kFps), 0, 0, "60"},
     {"vk_present", "display", P_MAIN, K_CHOICE, "Вывод кадров", "VSync убирает разрывы кадра.",
      CH(kPresent), 0, 0, "mailbox"},
     {"dlaa", "display", P_GFX, K_BOOL, "DLAA (сглаживание NVIDIA)",
-     "Видеокарты RTX и nvngx_dlss.dll рядом с игрой.", nullptr, 0, 0, 0, "0"},
+     "Видеокарты RTX и nvngx_dlss.dll рядом с игрой.", nullptr, 0, 0, 0, "1"},   // runtime/cfg.c: DLAA defaults to 1
     {"dlss", "display", P_GFX, K_CHOICE, "Режим DLSS", "Кроме DLAA режимы рисуют 3D меньше (новое, проверено мало). Нужен включённый DLAA.",
      CH(kDlss), 0, 0, "dlaa"},
-    {"scene_upscaler", "display", P_GFX, K_CHOICE, "Масштабирование FSR", "Выкл — без FSR. FSR 3 — апскейлер сцены.",
-     CH(kScene), 0, 0, "off"},
     {"fxaa", "display", P_GFX, K_BOOL, "Сглаживание игры (FXAA)", "С DLAA не нужно.", nullptr, 0, 0, 0,
      "1"},
     {"perf_overlay", "display", P_GFX, K_CHOICE, "Счётчик кадров", "F10 в игре переключает.",
@@ -964,8 +962,8 @@ static void start_status(float x, float wrap) {
     else if (g_game.problems.empty()) pill("файлы игры найдены", C_OK, IM_COL32(32, 69, 47, 230));
     else pill("не хватает файлов", C_WARN, IM_COL32(74, 46, 26, 230));
     ImGui::SameLine();
-    std::string dlaa = eff(g_items[4]) == "1" ? (g_game.has_dlss ? "DLAA включён" : "DLAA: нет nvngx_dlss.dll")
-                                              : "DLAA выключен";
+    std::string dlaa = !g_game.has_dlss ? "DLAA: нет nvngx_dlss.dll"
+                       : eff(g_items[4]) == "1" ? "DLAA включён" : "DLAA выключен";
     pill(dlaa.c_str(), C_INK, IM_COL32(51, 57, 63, 230));
     if (g_run.finished) {
         ImGui::SameLine();
@@ -1099,7 +1097,7 @@ static void screen_start_art(ImVec2 size, float s) {
         st += (i ? ", " : " ") + (p.compare(0, 7, "нет ") == 0 ? p.substr(7) : p);
     }
     if (!g_game.installed) st = "Игра не установлена";
-    else if (eff(g_items[4]) == "1") st += g_game.has_dlss ? " · DLAA" : " · DLAA: нет nvngx_dlss.dll";
+    else if (g_game.has_dlss && eff(g_items[4]) == "1") st += " · DLAA";   // DLAA is on by default: no note without it
     if (g_run.finished)
         st += g_run.code == 0 ? " · игра закрыта" : " · игра завершилась с кодом " + std::to_string(g_run.code);
     ImU32 dot = g_game.problems.empty() && (!g_run.finished || g_run.code == 0) ? IM_COL32(126, 200, 150, 255) : C_WARN;

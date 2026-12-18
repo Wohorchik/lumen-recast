@@ -28,7 +28,7 @@ playthrough, the DLC.
 
 **Known limits:**
 
-- 60 frames per second at most (30 or 60); 120 and 144 fps are not supported.
+- 60 frames per second by default (30 or 60). Above 60 is experimental: `za_highfps = 1` in `lumen.ini` lets `fps_limit` go to 90, 120 or 144 (checked up to 144; some scenes are not tested above 60, see `docs/za-frame-timing.md`).
 - AMD and Intel graphics are untested; the port is only known to run on NVIDIA.
 - DLSS Quality, Balanced and Performance (a smaller 3D scene) are new and lightly tested; DLAA is recommended.
 - Mods that patch the game's code do not work.
@@ -116,7 +116,7 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 
 **Известные ограничения:**
 
-- Не больше 60 кадров в секунду (30 или 60); 120 и 144 кадра/с не поддерживаются.
+- По умолчанию до 60 кадров в секунду (30 или 60). Выше 60 экспериментально: `za_highfps = 1` в `lumen.ini` разрешает `fps_limit` 90, 120 или 144 (проверено до 144; часть сцен выше 60 не проверена, см. `docs/za-frame-timing.md`).
 - Видеокарты AMD и Intel не проверялись; работа подтверждена только на NVIDIA.
 - DLSS «Качество», «Баланс» и «Производительность» (3D-сцена меньше) новые и проверены мало; советуем DLAA.
 - Моды, меняющие код игры, не работают.

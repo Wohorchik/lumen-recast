@@ -8,7 +8,8 @@
 // asks for, the result codes, and the findings of the 0x2C8-byte card format, the BCAT directory name "normal" and
 // the login request's state byte (+0x50: 2 is done). Credit: Hexveil404/PokeZ-ARecomp, MIT (THIRD_PARTY_NOTICES.md).
 //
-// ZA_MYSTERY_GIFT=1 switches it on. Default off: ov_offline.c and ov_system.c then answer as an offline console.
+// mystery_gift = 1 in lumen.ini (TOTK_MYSTERY_GIFT) or ZA_MYSTERY_GIFT=1 switches it on. Default off: ov_offline.c and
+// ov_system.c then answer as an offline console.
 //
 // Delivery cache: <profile>/mystery_gift/bcat/<directory>/<file>, read as it is. A file is the cards one after another,
 // 0x2C8 bytes each (a WA9, the parser of the game refuses any other size). A directory or file the game asks for that is
@@ -24,6 +25,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "cfg.h"
 #include "dispatch.h"
 #include "host.h"
 #include "ov_gift.h"
@@ -41,7 +43,8 @@ extern const int rt_game_version;
 int za_gift_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = getenv("ZA_MYSTERY_GIFT");
+        const char *e = getenv("ZA_MYSTERY_GIFT");   // the older switch, kept
+        if (!e || !*e) e = cfg_get("TOTK_MYSTERY_GIFT");
         on = e && *e && *e != '0';
     }
     return on;

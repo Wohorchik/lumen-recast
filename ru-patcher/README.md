@@ -36,5 +36,6 @@ player has downloaded it themselves; every file is checked against `pack145.json
 ## From the release
 
 The release folder carries this patcher next to `python\` (Pillow included). Run `ru-patcher\make-russian.bat <game folder>`
-after the setup has built the game folder: it builds the two mods into `<game folder>\mods`. Then set the game language
-to Russian in the launcher and start the game. The `.bat` is the only step; the setup does not run it yet.
+after the setup has built the game folder: it builds the two mods into `<game folder>\mods`. Then start the game and
+pick Russian as the game language in the F1 menu (Game tab); the launcher only sets the language of the F1 menu itself.
+The `.bat` is the only step; the setup does not run it yet.
