@@ -36,9 +36,9 @@ Esc is not bound to a Switch button; it opens the settings menu and releases the
 
 ## Xbox button prompts
 
-`TOTK_PROMPTS` (`prompts`, the *Button prompts* row on the Controls tab, read at start) picks the controller whose buttons the game's prompts show: `nintendo` (default) keeps the game's own, `xbox` shows an Xbox controller's, `pc` the keyboard and mouse (PC button prompts, below), `ps` a PlayStation pad's (PlayStation button prompts, below).
+`TOTK_PROMPTS` (`prompts`, the *Button prompts* row on the Controls tab, read at start) picks the controller whose buttons the game's prompts show: `nintendo` (default) keeps the game's own, `xbox` shows an Xbox controller's, `pc` the keyboard and mouse (PC button prompts, below), `ps` a PlayStation pad's (PlayStation button prompts, below), `auto` the controller connected when the game reads its prompts (Automatic prompts, below).
 
-Z-A keeps its UI in `arc/data.trpfs`, which a RomFS overlay cannot patch in parts, so its prompts are replaced at run time (see PC button prompts). No Xbox table exists for Z-A: `ui_icons_style_for` in `runtime/ui_icons.c` knows only `pc`, `ps` and `ps-label`. With `prompts = xbox` the game keeps its own prompts; the menu may also note that prompt files are missing (not verified in a run).
+Z-A keeps its UI in `arc/data.trpfs`, which a RomFS overlay cannot patch in parts, so its prompts are replaced at run time (see PC button prompts). The Xbox prompts are the tables `ui-icons-xbox.bin` (by position, `pad_layout = nintendo`: A shows B, X shows Y) and `ui-icons-xbox-label.bin` (`xbox` or `auto`), drawn by `tools/make_za_icons.py` like the others; the setup draws all five tables (see PC button prompts).
 
 For the A, B, X and Y letters the rule is the same in every style: a prompt names the button that the pad layout presses. `pad_layout = nintendo` plays an Xbox pad by position: the right button, labelled B, does Switch A, and the bottom one, labelled A, does Switch B, so the prompts swap A with B and X with Y. `xbox` and `auto` put Switch A on the button labelled A, and the letters stay.
 
@@ -56,7 +56,7 @@ The game's own prompts stay, with a note under *Button prompts*, when the files 
 
 ## PC button prompts
 
-`prompts = pc` (*PC* on the *Button prompts* row) shows the key or mouse button the default keyboard bindings press each Switch button with, whatever the pad layout. For Z-A the prompts are small button textures (`icon_key_*` images of the game's UI layout archives). `runtime/ui_icons.c` matches each texture the game uploads by an FNV-1a 64 hash of its storage and substitutes a replacement of the same layout and size from a table file, `ui-icons-pc.bin`, next to `romfs-index.bin` (`TOTK_UI_ICONS` names another file; `TOTK_ICON_LOG=1` logs every small BC4/BC5 texture the loader sees). The table is made by `tools/make_za_icons.py`: `survey` reads the game's UI archives from your own RomFS (it needs the Oodle decompressor, ooz) and `make <survey.json> pc <out.bin>` draws the images; nothing of the game is in the script. Nothing in this repository's setup (`installer/prepare_za.py`) runs it, so the table has to be made by hand (not verified in a run).
+`prompts = pc` (*PC* on the *Button prompts* row) shows the key or mouse button the default keyboard bindings press each Switch button with, whatever the pad layout. For Z-A the prompts are small button textures (`icon_key_*` images of the game's UI layout archives). `runtime/ui_icons.c` matches each texture the game uploads by an FNV-1a 64 hash of its storage and substitutes a replacement of the same layout and size from a table file, `ui-icons-pc.bin`, next to `romfs-index.bin` (`TOTK_UI_ICONS` names another file; `TOTK_ICON_LOG=1` logs every small BC4/BC5 texture the loader sees). The table is made by `tools/make_za_icons.py`: `survey` reads the game's UI archives from your own RomFS (it needs the Oodle decompressor, ooz) and `make <survey.json> pc <out.bin>` draws the images; nothing of the game is in the script. The setup (`installer/prepare_za.py`) runs `make_za_icons.py all` after the build when ooz is there (`--ooz-consent`): it writes `ui-icons-pc.bin`, `-ps`, `-ps-label`, `-xbox` and `-xbox-label` next to `romfs-index.bin`, deletes its survey (the only file with the game's bytes) and keeps `ui-icons.stamp`, so a rebuild with the same script and RomFS skips it. A failure there leaves the game's own prompts and does not fail the setup; `--no-prompts` skips the step.
 
 | Switch | Prompt |
 |---|---|
@@ -68,6 +68,10 @@ The game's own prompts stay, with a note under *Button prompts*, when the files 
 | Right stick, its press | the mouse, C |
 
 These are the `KEYS` of `tools/make_za_icons.py`, the same keys as the default bindings above. Like every replaced prompt they follow the defaults and not your `bind_` lines.
+
+## Automatic prompts
+
+`prompts = auto` picks the style from the gamepad connected when the game reads its prompts (`input_prompts_resolve` in `runtime/input.c`), by the label SDL gives its bottom face button: Cross gives the PlayStation prompts, B (a Nintendo-labelled pad) the game's own, A or no label the Xbox prompts (SDL lays out a pad it does not know as its standard gamepad, the Xbox one: a Steam Controller, an 8BitDo). With no gamepad, or `TOTK_INPUT=none`, the PC prompts. The face letters then follow `pad_layout` as for a set style. The table is read once, at the first button texture, so a pad connected later changes the prompts at the next start (the menu then says *prompts change after restart*). The log says which style `auto` took (`ui icons: prompts = auto, ...`). The rule by the bottom button's label is the one MrWifi1143/LZA-Recomp uses (`7dc56e6`), and choosing once at start with the keyboard as the fallback follows Hexveil404/PokeZ-ARecomp (`caee8a4`); both MIT, the code here is this project's own.
 
 ## PlayStation button prompts
 

@@ -81,6 +81,7 @@ jobs:
           python tests/pack_shader_cache_test.py
           python tests/report_collect_test.py
           python tests/updater_test.py
+          python tests/make_za_icons_test.py
 
   python-314:
     name: Python 3.14 tests

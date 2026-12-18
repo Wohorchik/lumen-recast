@@ -253,8 +253,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                              "prompts for A show B). PC: the keys and mouse buttons of the keyboard's default layout "
                              "(E, Shift, Space, left click...) and the mouse for the camera. The game reads its prompts "
                              "at start, so they change after a restart. They are part of the game's files, so a button "
-                             "you remap in Controls keeps its old prompt on screen.",
+                             "you remap in Controls keeps its old prompt on screen. Automatic: the prompts of the "
+                             "controller connected when the game starts (Xbox, PlayStation or Nintendo), PC without one.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PROMPTS_XBOX] = "Xbox", [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
+    [UI_MENU_PROMPTS_AUTO] = "Automatic",
     [UI_MENU_PROMPTS_MISSING] = "prompt files missing: run the setup again",
     [UI_MENU_PROMPTS_FAILED] = "prompt files damaged: run the setup again",
     [UI_MENU_PROMPTS_RESTART] = "prompts change after restart",
@@ -663,8 +665,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                              "подсказки A показывают B). PC: клавиши и кнопки мыши стандартной раскладки клавиатуры "
                              "(E, Shift, пробел, левый клик...) и мышь для камеры. Игра читает подсказки при запуске, "
                              "так что они меняются после перезапуска. Подсказки записаны в файлах игры, поэтому у "
-                             "кнопки, переназначенной на вкладке управления, на экране остаётся прежняя подсказка.",
+                             "кнопки, переназначенной на вкладке управления, на экране остаётся прежняя подсказка. "
+                             "Автоматически: подсказки контроллера, подключённого при запуске игры (Xbox, PlayStation "
+                             "или Nintendo), без него PC.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PROMPTS_XBOX] = "Xbox", [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
+    [UI_MENU_PROMPTS_AUTO] = "Автоматически",
     [UI_MENU_PROMPTS_MISSING] = "нет файлов подсказок: запустите установку снова",
     [UI_MENU_PROMPTS_FAILED] = "файлы подсказок повреждены: запустите установку снова",
     [UI_MENU_PROMPTS_RESTART] = "подсказки сменятся после перезапуска",
@@ -1228,6 +1233,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
+    [UI_MENU_PROMPTS_AUTO] = "Automático",
     [UI_MENU_PROMPTS_MISSING] = "faltam os arquivos dos ícones: execute a instalação de novo",
     [UI_MENU_PROMPTS_FAILED] = "arquivos dos ícones danificados: execute a instalação de novo",
     [UI_MENU_PROMPTS_RESTART] = "os ícones mudam após reiniciar",
@@ -1776,6 +1782,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
+    [UI_MENU_PROMPTS_AUTO] = "自动",
     [UI_MENU_PROMPTS_MISSING] = "缺少按键提示文件：请重新运行安装程序",
     [UI_MENU_PROMPTS_FAILED] = "按键提示文件已损坏：请重新运行安装程序",
     [UI_MENU_PROMPTS_RESTART] = "按键提示重启后生效",

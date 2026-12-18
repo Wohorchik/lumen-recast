@@ -10,6 +10,7 @@
 #include "cfg.h"
 #include "fs.h"
 #include "host.h"
+#include "input.h"
 #include "input_map.h"
 #include "platform/platform.h"
 #include "ui_icons.h"
@@ -31,10 +32,16 @@ static uint64_t fnv64(const uint8_t *p, uint64_t n) {
 static const char *active;
 
 const char *ui_icons_style_for(const char *prompts, const char *pad_layout) {
-    if (!prompts) return NULL;
-    if (!strcasecmp(prompts, "pc")) return "pc";
-    if (!strcasecmp(prompts, "ps")) return input_pad_layout_pick(pad_layout, 0) == PAD_LAYOUT_NINTENDO ? "ps" : "ps-label";
-    return NULL;
+    if (!prompts || !*prompts) return NULL;
+    // auto: the gamepad connected now (input_prompts_resolve); the face buttons by the pad layout as for a set style
+    int pick = input_prompts_resolve(input_prompts_pick(prompts, pad_layout));
+    int by_position = input_pad_layout_pick(pad_layout, 0) == PAD_LAYOUT_NINTENDO;
+    switch (pick) {
+    case PROMPTS_PC: return "pc";
+    case PROMPTS_PS: return by_position ? "ps" : "ps-label";
+    case PROMPTS_XBOX: return by_position ? "xbox" : "xbox-label";
+    default: return NULL;
+    }
 }
 
 static int table_path(const char *style, char *path, size_t n) {
@@ -72,7 +79,10 @@ static void load(void) {
     if (file && *file) {
         snprintf(path, sizeof path, "%s", file);
     } else {
-        const char *style = ui_icons_style_for(cfg_get("TOTK_PROMPTS"), cfg_get("TOTK_PAD_LAYOUT"));
+        const char *prompts = cfg_get("TOTK_PROMPTS");
+        const char *style = ui_icons_style_for(prompts, cfg_get("TOTK_PAD_LAYOUT"));
+        if (prompts && !strcasecmp(prompts, "auto"))
+            rt_log("ui icons: prompts = auto, %s", style ? style : "the game's own (a Nintendo-labelled pad)");
         if (!style || !table_path(style, path, sizeof path)) return;
         want = style;
     }

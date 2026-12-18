@@ -140,7 +140,8 @@ static const Choice kMenuLang[] = {{"", "Как в Windows"}, {"ru", "Русск
 static const Choice kPrompts[] = {{"nintendo", "Nintendo (как в игре)"},
                                   {"xbox", "Xbox"},
                                   {"ps", "PlayStation"},
-                                  {"pc", "Клавиатура и мышь"}};
+                                  {"pc", "Клавиатура и мышь"},
+                                  {"auto", "Авто (по геймпаду)"}};
 static const Choice kChannels[] = {{"stereo", "Стерео"}, {"5.1", "5.1"}, {"auto", "Как в Windows"}};
 
 #define CH(a) a, (int)(sizeof a / sizeof *a)
@@ -183,7 +184,7 @@ static Item g_items[] = {
     {"mouse_sens", "input", P_INPUT, K_FLOAT, "Чувствительность мыши", "0 выключает камеру мышью.", nullptr, 0, 0, 10,
      "1"},
     {"prompts", "input", P_INPUT, K_CHOICE, "Значки подсказок",
-     "Для клавиатуры — «Клавиатура и мышь». При запуске.", CH(kPrompts), 0, 0, "nintendo"},
+     "Авто — по геймпаду при запуске игры, без него клавиатура.", CH(kPrompts), 0, 0, "nintendo"},
     {"volume", "audio", P_AUDIO, K_INT, "Громкость", "Поверх громкости игры.", nullptr, 0, 0, 100, "100"},
     {"audio_channels", "audio", P_AUDIO, K_CHOICE, "Каналы", "Применяется при запуске.", CH(kChannels), 0, 0,
      "stereo"},

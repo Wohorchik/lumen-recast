@@ -102,6 +102,9 @@ static void defaults_and_layouts(void) {
     CHECK(input_prompts_pick("", "auto") == PROMPTS_NINTENDO);
     CHECK(input_prompts_pick("PS", "auto") == PROMPTS_PS);
     CHECK(input_prompts_pick("pc", NULL) == PROMPTS_PC);
+    CHECK(input_prompts_pick("Auto", "nintendo") == PROMPTS_AUTO);
+    CHECK(input_prompts_pick("auto", "xbox_prompts") == PROMPTS_AUTO);
+    CHECK(!input_prompts_folder(PROMPTS_AUTO, "xbox"));   // resolved first (input_prompts_resolve), never a folder
 }
 
 static void sources(void) {

@@ -758,9 +758,12 @@ static const char *prompts_note(bool *restart) {
     // table is read once at start.
     {
         const char *icon_style = ui_icons_style_for(cfg_get("TOTK_PROMPTS"), layout), *active = ui_icons_active();
-        // Prompt images exist for this style: the port's own (Z-A); else the RomFS folders below (TotK) answer, and
-        // PlayStation has none of those.
-        if (icon_style && (ui_icons_ready(icon_style) || !strcmp(icon_style, "ps") || !strcmp(icon_style, "ps-label"))) {
+        // Prompt images exist for this style: the port's own (Z-A); else the RomFS folders below (TotK) answer.
+        // PlayStation has none of those, and Xbox only where the setup wrote its folder (TotK).
+        bool images_only = icon_style && (!strncmp(icon_style, "ps", 2) ||
+                                          (!strncmp(icon_style, "xbox", 4) &&
+                                           !romfs_prompts_ready(input_prompts_folder(PROMPTS_XBOX, layout))));
+        if (icon_style && (ui_icons_ready(icon_style) || images_only)) {
             if (!ui_icons_ready(icon_style)) return menu_text(UI_MENU_PROMPTS_MISSING);
             if (ui_icons_failed() && !active) return menu_text(UI_MENU_PROMPTS_FAILED);
             if (!active || strcmp(active, icon_style)) return *restart = true, menu_text(UI_MENU_PROMPTS_RESTART);
@@ -768,7 +771,7 @@ static const char *prompts_note(bool *restart) {
         }
         if (active) return *restart = true, menu_text(UI_MENU_PROMPTS_RESTART);
     }
-    const char *want = input_prompts_folder(input_prompts_pick(cfg_get("TOTK_PROMPTS"), layout), layout);
+    const char *want = input_prompts_folder(input_prompts_resolve(input_prompts_pick(cfg_get("TOTK_PROMPTS"), layout)), layout);
     if (want == used || (want && used && !strcmp(want, used))) return nullptr;
     // A game resolution of another shape needs a folder of its own for the PC prompts (romfs-patches-pc-<w>x<h>), which
     // the setup does not write: the shape is the reason then, not the setup.
@@ -828,10 +831,10 @@ static void tab_controls(float scale) {
     static const UiTextId layout[] = {UI_MENU_PAD_LAYOUT_AUTO, UI_MENU_PAD_LAYOUT_NINTENDO, UI_MENU_PAD_LAYOUT_XBOX};
     opt_choice("TOTK_PAD_LAYOUT", UI_MENU_PAD_LAYOUT, layout, 3, UI_MENU_PAD_LAYOUT_DESC, pad_layout_note());
     static const UiTextId prompts[] = {UI_MENU_PROMPTS_NINTENDO, UI_MENU_PROMPTS_XBOX, UI_MENU_PROMPTS_PC,
-                                       UI_MENU_PROMPTS_PS};
+                                       UI_MENU_PROMPTS_PS, UI_MENU_PROMPTS_AUTO};
     bool restart;
     const char *note = prompts_note(&restart);
-    opt_choice("TOTK_PROMPTS", UI_MENU_PROMPTS, prompts, 4, UI_MENU_PROMPTS_DESC, note);
+    opt_choice("TOTK_PROMPTS", UI_MENU_PROMPTS, prompts, 5, UI_MENU_PROMPTS_DESC, note);
     bool ask = restart && opt_button("##restart", UI_MENU_RESTART, UI_MENU_RESTART_DESC);
     opt_toggle("TOTK_MOTION", UI_MENU_MOTION, UI_MENU_MOTION_DESC);
     opt_slider("TOTK_RUMBLE_STRENGTH", UI_MENU_RUMBLE_STRENGTH, 0, 300, UI_MENU_RUMBLE_STRENGTH_DESC, 10, "%.0f %%");
@@ -1516,7 +1519,7 @@ static void kbd_del(void) {
 // The button names on screen: the pad's confirm (A) / back (B) / OK buttons by the prompt style, its shoulder buttons.
 struct KbdPad { const char *confirm, *back, *ok, *l, *r; };
 static KbdPad kbd_pad(void) {
-    int style = input_prompts_pick(cfg_value("TOTK_PROMPTS"), cfg_value("TOTK_PAD_LAYOUT"));
+    int style = input_prompts_resolve(input_prompts_pick(cfg_value("TOTK_PROMPTS"), cfg_value("TOTK_PAD_LAYOUT")));
     int layout = input_pad_layout();
     if (style == PROMPTS_PC) {   // the pad's own labels: the south / east button that the game's A / B are on
         int a = layout == PAD_LAYOUT_NINTENDO ? PAD_EAST : PAD_SOUTH;

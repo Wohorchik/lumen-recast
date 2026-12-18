@@ -276,7 +276,9 @@
 # and A B X Y as labelled on the button pad_layout presses: with nintendo, A shows as B and X as Y). Read at start
 # (docs/controls.md, "Xbox button prompts"). pc: the key or mouse button the keyboard defaults press each button with
 # (E, Shift, Space, left click, Q, R, right click, F, Tab, M, 1 to 4, W A S D, Ctrl, C) and the mouse for the right
-# stick, whatever pad_layout (docs/controls.md, "PC button prompts").
+# stick, whatever pad_layout (docs/controls.md, "PC button prompts"). ps: a PlayStation pad's. auto: the controller
+# connected when the game starts, by the label of its bottom button (Cross: ps, B: nintendo, A or none: xbox), pc
+# without one. For Z-A the xbox, ps and pc prompts are tables the setup draws (ui-icons-*.bin next to romfs-index.bin).
 # prompts = nintendo
 # Gamepad stick dead zone in percent of full deflection (0 to 50). Raise it for a stick that drifts: inside the circle
 # the stick reads centred, and the rest of its travel is scaled to start there.

@@ -42,6 +42,7 @@ static SDL_Gamepad *pad;
 static uint64_t next_scan;
 static int pad_rumble;               // the open gamepad has rumble motors
 static volatile int32_t pad_labels[4];  // ... and the labels of its south, east, west, north buttons (PAD_LABEL_*), any thread
+static volatile int32_t pad_open;    // a gamepad is open (input_prompts_resolve), any thread
 static int pad_east_a;               // ... and labels its east face button A (Nintendo layout under TOTK_PAD_LAYOUT=auto)
 static int pad_layout = -1;          // PAD_LAYOUT_* in effect for the open gamepad, -1 to pick again; live (cfg_version)
 static unsigned pad_layout_seen;
@@ -442,6 +443,7 @@ static void scan_pads(void) {
         SDL_CloseGamepad(pad); pad = NULL; sensor_pad = 0; sensor_ok = 0;
         plat_xchg32(&pad_layout_shown, -1);
         for (int i = 0; i < 4; i++) plat_xchg32(&pad_labels[i], PAD_LABEL_NONE);
+        plat_xchg32(&pad_open, 0);
         rt_log("input: gamepad disconnected");
     }
     int n = 0;
@@ -463,6 +465,7 @@ static void scan_pads(void) {
                                             : lb == SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE ? PAD_LABEL_TRIANGLE
                                                                                       : PAD_LABEL_NONE);
     }
+    plat_xchg32(&pad_open, 1);
     pad_layout = -1;
     int motion = SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) && SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL);
     rt_log("input: gamepad \"%s\" (%s, %s, east button %s)", SDL_GetGamepadName(pad), pad_rumble ? "rumble" : "no rumble",
@@ -834,6 +837,16 @@ int input_pad_layout(void) {
 int input_pad_label(int pad_id) {
     if (pad_id < PAD_SOUTH || pad_id > PAD_NORTH) return PAD_LABEL_NONE;
     return (int)plat_cas32(&pad_labels[pad_id - PAD_SOUTH], 0, 0);
+}
+
+int input_prompts_resolve(int prompts) {
+    if (prompts != PROMPTS_AUTO) return prompts;
+    plat_mutex_lock(&lock);
+    if (!state) start();   // the first scan opens a gamepad that is already connected
+    plat_mutex_unlock(&lock);
+    if (!plat_cas32(&pad_open, 0, 0)) return PROMPTS_PC;
+    int south = input_pad_label(PAD_SOUTH);
+    return south == PAD_LABEL_CROSS ? PROMPTS_PS : south == PAD_LABEL_B ? PROMPTS_NINTENDO : PROMPTS_XBOX;
 }
 
 void input_map_snapshot(InputMap *m) {

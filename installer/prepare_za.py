@@ -20,6 +20,9 @@ Layout of --out after a successful run (the game folder):
   romfs/                 romfs.bin and index.json of the base game with the 2.0.2 update merged
   tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader preparation (needs ooz/ooz.pyd, fetched with --ooz-consent)
   pipeline-keys-starter.bin  the starter pipeline key set (280 records)
+  ui-icons-<style>.bin   the button prompt tables (pc, ps, ps-label, xbox, xbox-label: runtime/ui_icons.c), drawn by
+                         tools/make_za_icons.py from the player's own RomFS; needs ooz, so only with --ooz-consent.
+                         A failure here leaves the game's own prompts and does not fail the setup.
   .lumen-ready           written last, only after the build succeeded
 
 The release folder (--root) carries everything this needs: tools/, recomp/, games/, runtime/ (libtotkrt.a and the
@@ -149,6 +152,51 @@ def fetch_ooz(root, out, consent):
         print(f'prepare: ooz not fetched: {e}', file=sys.stderr, flush=True)
 
 
+# Bump with a change to how the tables are drawn that the script's bytes do not show (the stamp hashes the script).
+ICONS_VERSION = 1
+ICONS_STAMP = 'ui-icons.stamp'
+
+
+def icons_stamp(root, romfs):
+    """The drawing script, its version and the RomFS the tables were drawn from: a new release or another dump draws them
+    again, a rebuild with the same ones skips the ~30 s survey."""
+    h = hashlib.sha256(f'{ICONS_VERSION}\0'.encode())
+    h.update((root / 'tools' / 'make_za_icons.py').read_bytes())
+    index = romfs / 'index.json'
+    h.update(index.read_bytes() if index.is_file() else b'-')
+    return h.hexdigest()
+
+
+def make_prompt_icons(root, out, romfs):
+    """The button prompt tables next to romfs-index.bin (out). Never fails the setup: without them the game shows its
+    own prompts, and the F1 menu says the files are missing. Returns True when the tables are there."""
+    import make_za_icons
+    styles = list(make_za_icons.STYLES)
+    stamp_file = out / ICONS_STAMP
+    try:
+        stamp = icons_stamp(root, romfs)
+    except OSError as e:
+        print(f'prepare: warning: button prompts skipped ({e})', file=sys.stderr, flush=True)
+        return False
+    have = all((out / f'ui-icons-{st}.bin').is_file() for st in styles)
+    if have and stamp_file.is_file() and stamp_file.read_text(encoding='ascii').strip() == stamp:
+        return True
+    ooz_dir = out / 'ooz'
+    if not (ooz_dir / 'ooz.pyd').is_file() and not any(ooz_dir.glob('ooz*.so')):
+        print('prepare: no ooz, so no Xbox, PlayStation or keyboard button prompts (the game keeps its own)', flush=True)
+        return False
+    romfs_bin, index_json = romfs / 'romfs.bin', romfs / 'index.json'
+    print('prepare: drawing the button prompts (Xbox, PlayStation, keyboard)...', flush=True)
+    stamp_file.unlink(missing_ok=True)
+    try:
+        make_za_icons.make_all(str(romfs_bin), str(index_json), str(out), str(ooz_dir), styles)
+    except (SystemExit, Exception) as e:   # the game still runs with its own prompts
+        print(f'prepare: warning: the button prompts were not drawn: {no_secrets(e)}', file=sys.stderr, flush=True)
+        return False
+    stamp_file.write_text(stamp + '\n', encoding='ascii')
+    return True
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--root', type=Path, default=HERE.parent, help='the release folder (or the repository)')
@@ -167,6 +215,7 @@ def main(argv=None):
     ap.add_argument('--runtime-lib', type=Path, help='libtotkrt.a (default: runtime/libtotkrt.a of the release)')
     ap.add_argument('--check-only', action='store_true', help='only the version check and the local hash file')
     ap.add_argument('--ooz-consent', action='store_true', help='the player agreed to download ooz (GPLv3, PyPI) for the warm-up')
+    ap.add_argument('--no-prompts', action='store_true', help='skip drawing the Xbox, PlayStation and keyboard prompts')
     a = ap.parse_args(argv)
 
     root = a.root.resolve()
@@ -292,6 +341,10 @@ def main(argv=None):
     if subprocess.run(cmd).returncode != 0:
         print('prepare: build_game.py failed', file=sys.stderr)
         return fail(root, BUILD_FAILED, 'Сборка игры не удалась. Закройте игру, если она запущена, и повторите.')
+
+    # ---- the button prompt tables (after the build: it does not need them, and a failure here costs only the prompts)
+    if not a.no_prompts:
+        make_prompt_icons(root, out, romfs)
 
     # The unpacked NSPs are large and only the extraction needed them.
     if work.is_dir():
