@@ -9,10 +9,15 @@ python\python.exe updater\lumen_updater.py --root <release folder> check      ex
 python\python.exe updater\lumen_updater.py --root <release folder> apply
 python\python.exe updater\lumen_updater.py --root <release folder> rollback
 python\python.exe updater\lumen_updater.py --root <release folder> status
+python\python.exe updater\lumen_updater.py --root <release folder> cleanup    deletes the .lumen-old files
+python\python.exe updater\lumen_updater.py --root <release folder> --wait-pid <pid> --relaunch apply
 ```
 
-Each command prints one JSON line. The launcher button "Проверить обновления" (check, then ask, then apply with the
-launcher closed) is not built yet; today the commands are run by hand.
+Each command prints one JSON line; `apply` and `rollback` also write it to `updates/last-run.json`. The launcher
+button "Проверить обновления" (check, then ask, then apply with the launcher closed) is not built yet; today the
+commands are run by hand. The button is meant to start the updater with `--wait-pid <its own pid> --relaunch apply`
+and quit: the updater waits up to 60 s for the launcher to exit, updates, starts `LumenRecast.exe` again (also after a
+failure) and the launcher reads the outcome from `updates/last-run.json` and `update-state.json`.
 
 ## What it does
 
@@ -26,6 +31,18 @@ launcher closed) is not built yet; today the commands are run by hand.
    the new one does not, writes `installed-manifest.json` and sets the state to `done`.
 5. Any failure, or a run that died half way (found at the next start), restores the backup. `rollback` does the
    same for the last finished update.
+
+## Files in use
+
+Windows refuses to overwrite or delete a running exe or a loaded DLL or `.pyd`, and the updater itself runs from
+`python\python.exe` with `python314.dll` and the `.pyd` of `cryptography` loaded; the launcher, if still open, holds
+`LumenRecast.exe`. Windows does let such a file be renamed. So when replacing or deleting a file fails with "access
+denied", the updater renames it to `<name>.lumen-old` (`.lumen-old.1` and so on when that name is taken), puts the new
+file under the real name and lists the old one under `pending_delete` in `update-state.json`. The program that holds
+it keeps running from the renamed file; the next run of the updater (any command but `status`) deletes what is no
+longer held. A rollback works the same way, so it can also put back the files of the python it runs from. A file that
+cannot even be renamed (opened without delete sharing) still fails the update, which is then rolled back. Manifests
+may not name `.lumen-new` or `.lumen-old` files.
 
 ## Never touched
 
@@ -55,5 +72,6 @@ differs from the installed one: delete the caches). The updater itself changes n
 
 ## Not done
 
-Launcher button; a signing step in a release workflow (there is no release workflow yet); delta updates; a manifest
-for a not-yet-built-game rebuild (`requires_rebuild` is reported only).
+Launcher button (the updater side, `--wait-pid` and `--relaunch`, is ready); a signing step in a release workflow
+(there is no release workflow yet); delta updates; the automatic rebuild after an update (`requires_rebuild` is
+reported only).

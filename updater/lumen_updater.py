@@ -6,10 +6,17 @@ Nothing here runs by itself: the launcher (or the player) starts it with a comma
     lumen_updater.py --root <release folder> apply
     lumen_updater.py --root <release folder> rollback
     lumen_updater.py --root <release folder> status
+    lumen_updater.py --root <release folder> --wait-pid <launcher pid> [--relaunch] apply
 It never touches the player's data (PROTECTED below) and never contacts anything but the release URLs.
 Trust comes from an Ed25519 signature over the raw bytes of update-manifest.json (public key: update-pubkey.txt);
 without a key file the updater refuses to install anything. Exit codes: 0 done / up to date, 10 an update exists
 (check), 1 failure. See docs/updater.md.
+
+Files in use: Windows cannot overwrite or delete a running exe, a loaded DLL or .pyd (the updater itself runs from
+python\\python.exe and loads python314.dll and cryptography's .pyd), but it can rename them. A file that refuses to be
+replaced or deleted is renamed to <name>.lumen-old first (the program that holds it keeps running from the renamed
+file), the new file takes its name, and the .lumen-old files are deleted by the next run of the updater, once nothing
+holds them. --wait-pid lets the launcher start the updater and quit: the update starts when the launcher is gone.
 """
 import argparse
 import base64
@@ -18,6 +25,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import time
 import urllib.request
@@ -31,6 +39,9 @@ ARCHIVE_PREFIX = RELEASES + 'download/'
 MAX_MANIFEST = 4 << 20
 MAX_ARCHIVE = 8 << 30
 UPDATES_DIR = 'updates'
+NEW_SUFFIX = '.lumen-new'   # a file being written, renamed over its target once complete
+OLD_SUFFIX = '.lumen-old'   # a file that was in use, renamed out of the way; deleted by a later run
+LAUNCHER = 'LumenRecast.exe'
 
 # Player data and the locally built game: never replaced, never deleted, never allowed in a manifest.
 PROTECTED_TOP = {'build', 'profile', 'mods', 'logs', 'romfs', 'exefs', 'slots', 'backups', UPDATES_DIR}
@@ -49,14 +60,29 @@ def is_protected(rel):
             or low[-1].endswith(PROTECTED_SUFFIX))
 
 
+def is_updater_temp(name):
+    """<name>.lumen-new and <name>.lumen-old[.N]: the updater's own temporary names, never release files."""
+    return bool(re.search(r'\.lumen-(new|old)(\.\d+)?$', name, re.IGNORECASE))
+
+
 def check_rel(rel):
     if not isinstance(rel, str) or not rel or '\\' in rel or '\0' in rel or ':' in rel:
         raise UpdateError(f'bad path in manifest: {rel!r}')
     p = PurePosixPath(rel)
     if p.is_absolute() or any(x in ('', '.', '..') for x in p.parts) or str(p) != rel:
         raise UpdateError(f'bad path in manifest: {rel!r}')
+    if is_updater_temp(p.name):
+        raise UpdateError(f'manifest names an updater temporary file: {rel}')
     if is_protected(rel):
         raise UpdateError(f'manifest touches protected path: {rel}')
+
+
+def check_rel_aside(rel):
+    """A pending_delete entry of the state file: a .lumen-old name of a release file, nothing else."""
+    base = re.sub(r'\.lumen-old(\.\d+)?$', '', str(rel), flags=re.IGNORECASE)
+    if base == rel:
+        raise UpdateError(f'not an updater .lumen-old file: {rel!r}')
+    check_rel(base)
 
 
 def version_key(v):
@@ -222,6 +248,62 @@ class Updater:
         v = self.root / 'VERSION'
         return v.read_text(encoding='utf-8').strip() if v.is_file() else '0'
 
+    # -- files that are in use (Windows): rename out of the way, delete later
+    def _aside(self, t):
+        """Rename t to a free <name>.lumen-old[.N] beside it and remember it for cleanup_old(). Windows lets a running
+        exe or a loaded DLL be renamed (not overwritten, not deleted); the renamed file stays in use until its program
+        exits. Raises when even the rename is refused (a file opened without delete sharing)."""
+        for n in range(100):
+            aside = t.with_name(t.name + OLD_SUFFIX + (f'.{n}' if n else ''))
+            if not aside.exists():
+                break
+        else:
+            raise UpdateError(f'too many old copies of {t.name}; restart the PC and update again')
+        os.rename(t, aside)
+        rel = aside.relative_to(self.root).as_posix()
+        pending = self.state().get('pending_delete') or []
+        if rel not in pending:
+            self._write_state(pending_delete=pending + [rel])
+        return aside
+
+    def _put(self, src, t):
+        """Copy src to t: through t.lumen-new and a rename; a t in use is renamed aside first."""
+        t.parent.mkdir(parents=True, exist_ok=True)
+        tmp = t.with_name(t.name + NEW_SUFFIX)
+        shutil.copyfile(src, tmp)
+        try:
+            os.replace(tmp, t)
+        except PermissionError:
+            if not t.exists():
+                raise
+            self._aside(t)
+            os.replace(tmp, t)
+
+    def _remove(self, t):
+        """Delete t; a t in use is renamed aside (deleted by a later run)."""
+        try:
+            t.unlink(missing_ok=True)
+        except PermissionError:
+            self._aside(t)
+
+    def cleanup_old(self):
+        """Delete the .lumen-old files earlier runs renamed aside; those still in use stay on the list."""
+        pending = self.state().get('pending_delete') or []
+        if not pending:
+            return 0
+        left = []
+        for rel in pending:
+            # only the updater's own names, inside the release folder and outside the player's data
+            try:
+                check_rel_aside(rel)
+                (self.root / rel).unlink(missing_ok=True)
+            except UpdateError:
+                continue
+            except OSError:
+                left.append(rel)
+        self._write_state(pending_delete=left)
+        return len(pending) - len(left)
+
     def fetch_manifest(self):
         data = self.fetch(self.manifest_url)
         sig = self.fetch(self.manifest_url + '.sig')
@@ -231,6 +313,7 @@ class Updater:
     # -- commands
     def check(self):
         self.recover()
+        self.cleanup_old()
         _, m = self.fetch_manifest()
         cur = self.current_version()
         newer = version_key(m['version']) > version_key(cur)
@@ -240,6 +323,7 @@ class Updater:
 
     def apply(self):
         self.recover()
+        self.cleanup_old()
         data, m = self.fetch_manifest()
         cur = self.current_version()
         if version_key(m['version']) <= version_key(cur):
@@ -322,13 +406,9 @@ class Updater:
         self._write_state(status='applying', from_version=cur, to_version=m['version'], backup=bdir.name)
         try:
             for rel in todo:
-                t = self.root / rel
-                t.parent.mkdir(parents=True, exist_ok=True)
-                tmp = t.with_name(t.name + '.lumen-new')
-                shutil.copyfile(files / rel, tmp)
-                os.replace(tmp, t)
+                self._put(files / rel, self.root / rel)
             for rel in removed:
-                (self.root / rel).unlink(missing_ok=True)
+                self._remove(self.root / rel)
             self.dir.mkdir(exist_ok=True)
             self.installed_path.write_bytes(manifest_bytes)
         except Exception as e:
@@ -342,18 +422,21 @@ class Updater:
                           error=None)
         return {'status': 'updated', 'from': cur, 'to': m['version'], 'changed': len(todo), 'removed': len(removed),
                 'requires_rebuild': bool(m.get('requires_rebuild')),
-                'shader_cache_changed': self.state()['shader_cache_changed']}
+                'shader_cache_changed': self.state()['shader_cache_changed'],
+                'in_use': len(self.state().get('pending_delete') or [])}
 
     def _restore(self, bdir):
         j = json.loads((bdir / 'journal.json').read_text(encoding='utf-8'))
         for e in j['entries']:
             t = self.root / e['path']
+            t.with_name(t.name + NEW_SUFFIX).unlink(missing_ok=True)
             if e['existed']:
-                t.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(bdir / 'files' / e['path'], t)
+                b = bdir / 'files' / e['path']
+                if not (t.is_file() and sha256_file(t) == sha256_file(b)):
+                    self._put(b, t)   # the file now there can be in use too (a rollback run by the new python)
+                    shutil.copystat(b, t)
             else:
-                t.unlink(missing_ok=True)
-            t.with_name(t.name + '.lumen-new').unlink(missing_ok=True)
+                self._remove(t)
         # the installed manifest goes back to the one of the old version when the backup holds it
         prev = bdir / 'installed-manifest.json'
         if prev.is_file():
@@ -372,6 +455,7 @@ class Updater:
 
     def rollback(self):
         self.recover()
+        self.cleanup_old()
         st = self.state()
         if st.get('status') != 'done' or not st.get('backup'):
             raise UpdateError('nothing to roll back')
@@ -384,24 +468,91 @@ class Updater:
         return {'status': 'rolled-back', 'version': j['from']}
 
 
+# ---- running after the launcher ----------------------------------------------------------------------------------
+
+def wait_for_exit(pid, timeout=60.0):
+    """Wait until process pid has exited (the launcher that started this run). False when it is still running."""
+    if pid <= 0 or pid == os.getpid():
+        raise UpdateError('bad --wait-pid')
+    if os.name == 'nt':
+        import ctypes
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.WaitForSingleObject.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
+        k32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        h = k32.OpenProcess(0x00100000, False, pid)   # SYNCHRONIZE
+        if not h:
+            return True   # no such process (or already gone)
+        try:
+            return k32.WaitForSingleObject(h, int(timeout * 1000)) == 0   # WAIT_OBJECT_0
+        finally:
+            k32.CloseHandle(h)
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        except PermissionError:
+            pass   # exists, owned by someone else
+        time.sleep(0.1)
+    return False
+
+
+def relaunch(root):
+    """Start the release's own launcher again, detached from this process. Nothing else is ever started."""
+    exe = Path(root).resolve() / LAUNCHER
+    if not exe.is_file():
+        return False
+    flags = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP) if os.name == 'nt' else 0
+    subprocess.Popen([str(exe)], cwd=str(exe.parent), close_fds=True, creationflags=flags,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return True
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--root', required=True, type=Path, help='the release folder (where LumenRecast.exe is)')
     ap.add_argument('--manifest-url', default=DEFAULT_MANIFEST_URL)
     ap.add_argument('--pubkey', type=Path, help='public key file (default: update-pubkey.txt beside this script)')
-    ap.add_argument('cmd', choices=['check', 'apply', 'rollback', 'status'])
+    ap.add_argument('--wait-pid', type=int, help='apply/rollback: first wait (up to 60 s) for this process to exit; '
+                    'the launcher passes its own pid and quits, so LumenRecast.exe is free')
+    ap.add_argument('--relaunch', action='store_true',
+                    help=f'apply/rollback: start {LAUNCHER} of the release folder again afterwards, also after a failure')
+    ap.add_argument('cmd', choices=['check', 'apply', 'rollback', 'status', 'cleanup'])
     a = ap.parse_args(argv)
+    res, failed, launcher_gone = None, False, True
     try:
+        if a.wait_pid is not None:
+            if a.cmd not in ('apply', 'rollback'):
+                raise UpdateError('--wait-pid goes with apply or rollback')
+            launcher_gone = wait_for_exit(a.wait_pid)
+            if not launcher_gone:
+                raise UpdateError('the launcher is still running; close it and update again')
         u = Updater(a.root, pubkey=load_pubkey(a.pubkey) if a.cmd in ('check', 'apply') else None,
                     manifest_url=a.manifest_url)
         if a.cmd == 'status':
             res = dict(u.state(), version=u.current_version())
+        elif a.cmd == 'cleanup':
+            res = {'deleted': u.cleanup_old(), 'in_use': len(u.state().get('pending_delete') or [])}
         else:
             res = getattr(u, a.cmd)()
     except UpdateError as e:
-        print(json.dumps({'error': str(e)}, ensure_ascii=False))
-        return 1
+        res, failed = {'error': str(e)}, True
+    if a.cmd in ('apply', 'rollback'):
+        # nobody reads stdout of a run the launcher started and left: the relaunched launcher reads this file
+        try:
+            d = a.root.resolve() / UPDATES_DIR
+            d.mkdir(parents=True, exist_ok=True)
+            (d / 'last-run.json').write_text(json.dumps(dict(res, cmd=a.cmd, time=time.strftime('%Y-%m-%dT%H:%M:%S')),
+                                                        ensure_ascii=False, indent=2), encoding='utf-8')
+        except OSError:
+            pass
+        if a.relaunch and launcher_gone:
+            relaunch(a.root)
     print(json.dumps(res, ensure_ascii=False))
+    if failed:
+        return 1
     return 10 if res.get('update_available') else 0
 
 

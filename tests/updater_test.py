@@ -1,10 +1,14 @@
 #!/usr/bin/env python3
 """Synthetic tests of updater/lumen_updater.py: no network, keys made on the fly."""
 import base64
+import errno
 import io
 import json
+import os
+import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 import zipfile
 from pathlib import Path
@@ -155,7 +159,7 @@ class Tests(unittest.TestCase):
         def flaky(a, b):
             calls.append(b)
             if len(calls) == 2:
-                raise PermissionError('locked')
+                raise OSError(errno.ENOSPC, 'disk full')   # not a file in use: renaming aside would not help
             return orig(a, b)
         lu.os.replace = flaky
         try:
@@ -168,6 +172,192 @@ class Tests(unittest.TestCase):
         self.assertFalse((self.w.root / 'new.txt').exists())
         self.assertEqual(u.state()['status'], 'rolled-back')
         self.data_intact()
+
+    # ---- files in use (Windows refuses to overwrite or delete them, but lets them be renamed) ----
+
+    def lock(self, *rels, rename_too=False):
+        """Make os.replace onto, os.unlink of (and with rename_too, os.rename of) these release files fail the way
+        Windows fails on a running exe or a loaded DLL. Returns an undo function."""
+        locked = {os.path.normcase(str(self.w.root / r)) for r in rels}
+        o_replace, o_unlink, o_rename = lu.os.replace, lu.os.unlink, lu.os.rename
+
+        def held(p):
+            return os.path.normcase(str(p)) in locked
+
+        def replace(a, b):
+            if held(b):
+                raise PermissionError(13, 'in use', str(b))
+            return o_replace(a, b)
+
+        def unlink(p, *a, **k):
+            if held(p):
+                raise PermissionError(13, 'in use', str(p))
+            return o_unlink(p, *a, **k)
+
+        def rename(a, b):
+            if rename_too and held(a):
+                raise PermissionError(13, 'in use', str(a))
+            if held(a):   # the renamed file is the one in use now; its old name is free
+                locked.discard(os.path.normcase(str(a)))
+                locked.add(os.path.normcase(str(b)))
+            return o_rename(a, b)
+        lu.os.replace, lu.os.unlink, lu.os.rename = replace, unlink, rename
+        # Path.unlink goes through os.unlink
+
+        def undo():
+            lu.os.replace, lu.os.unlink, lu.os.rename = o_replace, o_unlink, o_rename
+        return undo
+
+    def test_locked_file_is_renamed_aside(self):
+        u = self.w.updater()
+        undo = self.lock('LumenRecast.exe')
+        try:
+            r = u.apply()
+        finally:
+            undo()
+        self.assertEqual(r['status'], 'updated')
+        self.assertEqual(r['in_use'], 1)
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'new-exe')
+        old = self.w.root / 'LumenRecast.exe.lumen-old'
+        self.assertEqual(old.read_text(), 'old-exe')
+        self.assertEqual(u.state()['pending_delete'], ['LumenRecast.exe.lumen-old'])
+        self.data_intact()
+        # the next run deletes it (nothing holds it any more)
+        self.assertFalse(u.check()['update_available'])
+        self.assertFalse(old.exists())
+        self.assertEqual(u.state()['pending_delete'], [])
+
+    def test_locked_aside_still_in_use_stays_listed(self):
+        u = self.w.updater()
+        undo = self.lock('LumenRecast.exe')
+        try:
+            u.apply()
+            self.assertEqual(u.cleanup_old(), 0)   # the renamed file is still held
+            self.assertEqual(u.state()['pending_delete'], ['LumenRecast.exe.lumen-old'])
+        finally:
+            undo()
+        self.assertEqual(u.cleanup_old(), 1)
+
+    def test_locked_removed_file(self):
+        u = self.w.updater()
+        u.apply()
+        self.w.publish('0.3.0', {'LumenRecast.exe': 'v3', 'VERSION': '0.3.0'})
+        undo = self.lock('tools/a.py')
+        try:
+            u.apply()
+        finally:
+            undo()
+        self.assertFalse((self.w.root / 'tools/a.py').exists())
+        self.assertTrue((self.w.root / 'tools/a.py.lumen-old').exists())
+        u.cleanup_old()
+        self.assertFalse((self.w.root / 'tools/a.py.lumen-old').exists())
+
+    def test_rollback_with_new_file_in_use(self):
+        # the rollback runs from the new python: the file it must put back is the one in use
+        u = self.w.updater()
+        u.apply()
+        undo = self.lock('LumenRecast.exe', 'new.txt')
+        try:
+            u.rollback()
+        finally:
+            undo()
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.assertFalse((self.w.root / 'new.txt').exists())
+        self.assertEqual(u.current_version(), '0.1.0')
+        self.assertEqual(sorted(u.state()['pending_delete']), ['LumenRecast.exe.lumen-old', 'new.txt.lumen-old'])
+        u.cleanup_old()
+        self.assertEqual(list(self.w.root.glob('*.lumen-old')), [])
+        self.data_intact()
+
+    def test_locked_and_not_renamable_restores(self):
+        u = self.w.updater()
+        undo = self.lock('tools/a.py', rename_too=True)
+        try:
+            with self.assertRaises(lu.UpdateError):
+                u.apply()
+        finally:
+            undo()
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.assertEqual((self.w.root / 'tools/a.py').read_text(), 'old-a')
+        self.assertFalse((self.w.root / 'new.txt').exists())
+        self.assertEqual(u.state()['status'], 'rolled-back')
+        self.data_intact()
+
+    @unittest.skipUnless(os.name == 'nt', 'a real loaded DLL: Windows only')
+    def test_real_loaded_dll_windows(self):
+        # no simulation: a DLL really loaded by this process, the way python314.dll is held during an update
+        import ctypes
+        src = next((p for p in (Path(sys.base_prefix) / 'python3.dll', Path(sys.executable).parent / 'python3.dll')
+                    if p.is_file()), None)
+        if src is None:
+            self.skipTest('no python3.dll to copy')
+        held = self.w.root / 'held.dll'
+        held.write_bytes(src.read_bytes())
+        h = ctypes.WinDLL(str(held))
+        u = self.w.updater()
+        self.w.publish('0.2.0', {'LumenRecast.exe': 'new-exe', 'VERSION': '0.2.0', 'held.dll': 'new-dll'})
+        try:
+            with self.assertRaises(PermissionError):   # what the old code ran into
+                os.replace(self.w.root / 'VERSION', held)
+            r = u.apply()
+            self.assertEqual(r['status'], 'updated')
+            self.assertEqual(held.read_text(), 'new-dll')
+            self.assertEqual(u.cleanup_old(), 0)   # still loaded under its new name
+        finally:
+            ctypes.windll.kernel32.FreeLibrary.argtypes = (ctypes.c_void_p,)
+            ctypes.windll.kernel32.FreeLibrary(h._handle)
+        self.assertEqual(u.cleanup_old(), 1)
+        self.assertFalse((self.w.root / 'held.dll.lumen-old').exists())
+
+    def test_aside_name_taken(self):
+        (self.w.root / 'LumenRecast.exe.lumen-old').write_text('older, still held')
+        u = self.w.updater()
+        undo = self.lock('LumenRecast.exe')
+        try:
+            u.apply()
+        finally:
+            undo()
+        self.assertEqual((self.w.root / 'LumenRecast.exe.lumen-old.1').read_text(), 'old-exe')
+        self.assertEqual((self.w.root / 'LumenRecast.exe.lumen-old').read_text(), 'older, still held')
+
+    def test_cleanup_ignores_foreign_entries(self):
+        u = self.w.updater()
+        u._write_state(pending_delete=['lumen.ini', 'profile/save/slot0.sav.lumen-old', '../x.lumen-old',
+                                       'LumenRecast.exe'])
+        u.cleanup_old()
+        self.data_intact()
+        self.assertTrue((self.w.root / 'LumenRecast.exe').is_file())
+        self.assertEqual(u.state()['pending_delete'], [])
+
+    def test_temp_names_refused_in_manifest(self):
+        for bad in ('a.lumen-new', 'bin/SDL3.dll.lumen-old', 'x.LUMEN-OLD.3'):
+            with self.assertRaises(lu.UpdateError, msg=bad):
+                lu.check_rel(bad)
+
+    def test_wait_for_exit(self):
+        p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(0.5)'])
+        if os.name != 'nt':   # a child stays a zombie until its parent reaps it; the launcher is no child of ours
+            threading.Thread(target=p.wait, daemon=True).start()
+        self.assertTrue(lu.wait_for_exit(p.pid, timeout=10))
+        p.wait()
+        q = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])
+        try:
+            self.assertFalse(lu.wait_for_exit(q.pid, timeout=0.3))
+        finally:
+            q.kill()
+            q.wait()
+
+    def test_main_wait_pid_writes_last_run(self):
+        out = io.StringIO()
+        old = sys.stdout
+        sys.stdout = out
+        try:
+            code = lu.main(['--root', str(self.w.root), '--wait-pid', '0', 'apply'])
+        finally:
+            sys.stdout = old
+        self.assertEqual(code, 1)
+        last = json.loads((self.w.root / 'updates' / 'last-run.json').read_text(encoding='utf-8'))
+        self.assertIn('error', last)
 
     def test_interrupted_update_recovers(self):
         u = self.w.updater()
