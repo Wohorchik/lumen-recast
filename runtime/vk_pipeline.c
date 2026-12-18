@@ -2020,7 +2020,13 @@ static void keys_open(void) {
     snprintf(slash ? slash + 1 : K.path, sizeof K.path - (size_t)(slash ? slash + 1 - K.path : 0), "pipeline-keys.bin");
     gfx_shader_record_at(K.path);   // shader-answers.bin next to it (gfx_shader.c)
     const char *bid = mods_main_build_id();
-    if (strlen(bid) != 64) bid = "";   // main's build id unknown: no key file of ours matches
+    if (strlen(bid) != 64) {
+        // main's build id unknown: the file may well be this game's, so it is neither read nor rewritten, and no keys
+        // are recorded this run (K.path empty stops keys_note and keys_flush)
+        rt_log("vk_pipeline: game build id unknown: %s left as it is, no pipeline keys this run", K.path);
+        K.path[0] = 0;
+        return;
+    }
     char starter[sizeof K.path];
     snprintf(starter, sizeof starter, "%.*s%s", (int)(slash ? slash + 1 - K.path : 0), K.path, KEYS_STARTER);
     FILE *f = fopen(K.path, "rb");
