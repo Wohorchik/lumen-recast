@@ -37,6 +37,17 @@ static struct {
 // The scene size is decided before the device exists, so NGX cannot be asked yet. NGX loads DLSS from nvngx_dlss.dll
 // next to lumen.exe on Windows, libnvidia-ngx-dlss.so.<version> next to totk on Linux (vk_dlaa.c vk_dlaa_init):
 // without that file DLSS never runs, and a DLSS mode would leave the game's plain scaling at 50..67 % of the output.
+// NGX also needs the NVIDIA driver's own NGX core (vk_dlaa.c: the NGXCore registry key on Windows, the nvidia kernel
+// driver on Linux): with the DLL copied beside the game on an AMD or Intel machine the scene must not shrink either.
+static int ngx_core(void) {
+#ifdef _WIN32
+    char core[1024];
+    return plat_ngx_core_path(core, sizeof core) && plat_file_exists(core);
+#else
+    return plat_file_exists("/proc/driver/nvidia/version");
+#endif
+}
+
 static int dlss_dll(void) {
 #ifdef _WIN32
     char exe[1024], path[1024 + 32];
@@ -86,6 +97,9 @@ static double dlss_share(const char *m) {
                 rt_log("resolution: DLSS %s needs libnvidia-ngx-dlss.so.<version> next to totk, which is missing: the "
                        "scene follows render_scale", m);
 #endif
+            } else if (dll == 1 && !(dll = ngx_core() ? 2 : 0)) {   // 2: both checked
+                rt_log("resolution: DLSS %s needs an NVIDIA GPU and driver (no NGX core found): the scene follows "
+                       "render_scale", m);
             }
             return dll ? dlss[i].k : 0;
         }

@@ -210,10 +210,28 @@ struct Game {
     IniFile ini;
     bool ini_ok = true;
     std::vector<std::string> problems;   // missing files, in Russian, empty when ready
-    bool has_dlss = false;
+    bool has_dlss = false;     // DLSS can run: nvngx_dlss.dll beside the game and an NVIDIA adapter (has_nvidia)
+    bool has_dlss_dll = false; // nvngx_dlss.dll beside the game
+    bool has_nvidia = false;   // an NVIDIA adapter (DXGI VendorId 0x10DE); NGX does not load on AMD or Intel
     bool installed = false;   // lumen.exe, ExeFS, RomFS and its index are in place: the setup has nothing left to do
 };
 static Game g_game;
+
+// Any hardware adapter by NVIDIA (VendorId 0x10DE). The runtime picks its GPU itself (gpu_index), so one is enough;
+// with none, DLSS and DLAA cannot run, whatever DLL lies beside the game.
+static bool nvidia_adapter() {
+    IDXGIFactory1 *f = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&f)) || !f) return false;
+    bool found = false;
+    IDXGIAdapter1 *a = nullptr;
+    for (UINT i = 0; !found && f->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; i++) {
+        DXGI_ADAPTER_DESC1 d;
+        if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && d.VendorId == 0x10DE) found = true;
+        a->Release();
+    }
+    f->Release();
+    return found;
+}
 
 static std::wstring path_setting(const char *key, const wchar_t *def) {
     std::string v;
@@ -258,7 +276,9 @@ static void check_files() {
     if (g.dir.size() >= 13 && g.dir.compare(g.dir.size() - 13, 13, L"lumen-prepare") == 0 &&
         !file_exists(g.dir + L"\\.lumen-ready"))
         g.installed = false;
-    g.has_dlss = file_exists(g.dir + L"\\nvngx_dlss.dll");
+    g.has_dlss_dll = file_exists(g.dir + L"\\nvngx_dlss.dll");
+    g.has_nvidia = nvidia_adapter();
+    g.has_dlss = g.has_dlss_dll && g.has_nvidia;
 }
 
 static bool legacy_xbox_prompts() {
@@ -970,7 +990,8 @@ static void start_status(float x, float wrap) {
     else if (g_game.problems.empty()) pill("файлы игры найдены", C_OK, IM_COL32(32, 69, 47, 230));
     else pill("не хватает файлов", C_WARN, IM_COL32(74, 46, 26, 230));
     ImGui::SameLine();
-    std::string dlaa = !g_game.has_dlss ? "DLAA: нет nvngx_dlss.dll"
+    std::string dlaa = !g_game.has_dlss_dll ? "DLAA: нет nvngx_dlss.dll"
+                       : !g_game.has_nvidia ? "DLAA: нужна видеокарта NVIDIA"
                        : eff(g_items[4]) == "1" ? "DLAA включён" : "DLAA выключен";
     pill(dlaa.c_str(), C_INK, IM_COL32(51, 57, 63, 230));
     if (g_run.finished) {
@@ -1193,7 +1214,8 @@ static void row_widget(Item &it, float s) {
         ImGui::EndDisabled();
         if (dis) {
             ImGui::PushFont(f_small);
-            ImGui::TextColored(ImColor(C_WARN).Value, "нет nvngx_dlss.dll рядом с игрой");
+            ImGui::TextColored(ImColor(C_WARN).Value, !g_game.has_dlss_dll ? "нет nvngx_dlss.dll рядом с игрой"
+                                                                         : "нужна видеокарта NVIDIA RTX");
             ImGui::PopFont();
         }
         break;
@@ -1202,7 +1224,7 @@ static void row_widget(Item &it, float s) {
         const char *preview = cur.c_str();
         for (int i = 0; i < it.n_choices; i++)
             if (cur == it.choices[i].value) preview = it.choices[i].label;
-        bool dis = !strcmp(it.key, "dlss") && !g_game.has_dlss;   // DLSS needs nvngx_dlss.dll beside the game
+        bool dis = !strcmp(it.key, "dlss") && !g_game.has_dlss;   // DLSS needs nvngx_dlss.dll and an NVIDIA adapter
         ImGui::BeginDisabled(dis);
         if (ImGui::BeginCombo("##v", preview)) {
             for (int i = 0; i < it.n_choices; i++) {
