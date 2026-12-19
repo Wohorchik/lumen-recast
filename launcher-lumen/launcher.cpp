@@ -133,6 +133,8 @@ static const Choice kDlss[] = {{"dlaa", "DLAA (рекомендуется)"},
                                {"quality", "DLSS Качество"},
                                {"balanced", "DLSS Баланс"},
                                {"performance", "DLSS Производительность"}};
+// TOTK_FRAMEGEN: 0 off, 2 = two presented frames per rendered one. Needs the sl.*.dll and nvngx_dlssg.dll files (not shipped).
+static const Choice kFramegen[] = {{"0", "Выкл."}, {"2", "2x (DLSS-G)"}};
 static const Choice kPresent[] = {{"mailbox", "Mailbox (по умолчанию)"},
                                   {"fifo", "VSync (fifo)"},
                                   {"immediate", "Без синхронизации (разрывы)"}};
@@ -178,6 +180,9 @@ static Item g_items[] = {
      "В каком размере игра рисует кадр. Выше 1080p чётче, но тяжелее для видеокарты.", CH(kZaRes), 0, 0, ""},
     {"fxaa", "display", P_GFX, K_BOOL, "Сглаживание игры (FXAA)", "С DLAA не нужно.", nullptr, 0, 0, 0,
      "1"},
+    {"framegen", "display", P_GFX, K_CHOICE, "Генерация кадров DLSS (DLSS-G)",
+     "Добавляет кадры для плавности. Нужны RTX 40 и новее и файлы sl.*.dll, nvngx_dlssg.dll рядом с игрой (не входят в поставку). Применяется после перезапуска.",
+     CH(kFramegen), 0, 0, "0"},
     {"perf_overlay", "display", P_GFX, K_CHOICE, "Счётчик кадров", "F10 в игре переключает.",
      CH(kOverlay), 0, 0, "off"},
     {"menu_lang", "language", P_LANG, K_CHOICE, "Язык меню настроек (F1)", "Текст самой игры не меняет.",
