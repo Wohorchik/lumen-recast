@@ -422,10 +422,11 @@ static void maybe_hang_dump() {
     g_run.dumped = true;
     DWORD pid = st.pid > 0 ? (DWORD)st.pid : GetProcessId(g_run.process);
     HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    std::string why;
     bool ok = report::dump_process(proc, g_run.in_job ? g_run.job : nullptr,
-                                   g_run.session + (hang ? L"\\hang.dmp" : L"\\crash.dmp"));
+                                   g_run.session + (hang ? L"\\hang.dmp" : L"\\crash.dmp"), &why);
     if (proc) CloseHandle(proc);
-    report::log_line(g_game.dir, std::string(hang ? "hang" : "stack-overflow") + " dump " + (ok ? "written" : "not written") + " for pid " +
+    report::log_line(g_game.dir, std::string(hang ? "hang" : "stack-overflow") + " dump " + (ok ? "written" : "not written (" + why + ")") + " for pid " +
                                      std::to_string(pid) + " after " + std::to_string(st.hang_ms) + " ms");
 }
 

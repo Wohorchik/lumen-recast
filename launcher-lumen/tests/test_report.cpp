@@ -1,6 +1,7 @@
 // Checks report.cpp: the status.json reading, the decisions to offer a report or take a hang dump, the session folder,
 // the launcher log rotation and the single-instance lock. Build and run from launcher-lumen/:
-//   x86_64-w64-mingw32-clang++ -std=c++17 -static tests/test_report.cpp report.cpp -o test_report.exe
+//   x86_64-w64-mingw32-clang -c ../runtime/platform/minidump_privacy_win.c -o mdp.o
+//   x86_64-w64-mingw32-clang++ -std=c++17 -static tests/test_report.cpp report.cpp mdp.o -o test_report.exe
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>

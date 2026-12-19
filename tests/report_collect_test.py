@@ -116,6 +116,56 @@ def test_binary_with_user_is_dropped(base: Path):
     print('binary with user name dropped ok')
 
 
+def test_binary_encodings(base: Path):
+    """A dump that holds the user name only in a Windows code page, or in another case, is dropped; a clean dump
+    is kept and listed in the manifest. On Windows 'mbcs' must be among the encodings."""
+    if os.name == 'nt':
+        assert 'mbcs' in rc.binary_encodings(), rc.binary_encodings()
+    saved = rc.user_names
+    try:
+        for i, (name, data) in enumerate([
+                (USER, b'MDMP' + b'\x00' * 8 + USER.upper().encode('utf-16-le')),
+                (USER, b'MDMP' + b'\x00' * 8 + USER.lower().encode('utf-8')),
+                ('Вадим', b'MDMP' + b'\x00' * 8 + 'Вадим'.encode('utf-16-le')),
+                ('Вадим', b'MDMP' + b'\x00' * 8 + 'ВАДИМ'.encode('utf-8'))]):
+            rc.user_names = lambda n=name: [n]
+            root, session = make_install(base / f'v{i}')
+            write(session / 'crash.dmp', data)
+            out = base / 'out' / f'enc{i}.zip'
+            res = rc.build(session, root, 'extended', out, None, [], False)
+            assert 'crash.dmp' in res['dropped'], (name, res)
+            assert 'crash.dmp' not in zip_names(out)
+            with zipfile.ZipFile(out) as z:
+                assert 'crash.dmp' not in z.read('manifest.json').decode('utf-8')
+        if 'mbcs' in rc.binary_encodings():
+            import locale
+            name = encoded = None
+            for candidate in ('Вадим', 'Andrés'):   # whichever the runner's ANSI code page can hold
+                try:
+                    name, encoded = candidate, candidate.encode('mbcs')
+                    break
+                except UnicodeEncodeError:
+                    continue
+            assert encoded and encoded != name.encode('utf-8'), (name, encoded)
+            rc.user_names = lambda: [name]
+            root, session = make_install(base / 'mbcs')
+            write(session / 'crash.dmp', b'MDMP' + b'\x00' * 8 + encoded)
+            res = rc.build(session, root, 'extended', base / 'out' / 'mbcs.zip', None, [], False)
+            assert 'crash.dmp' in res['dropped'], (locale.getpreferredencoding(False), res)
+            print(f'ANSI code page dump dropped ok ({locale.getpreferredencoding(False)})')
+        rc.user_names = lambda: [USER]
+        root, session = make_install(base / 'clean')
+        write(session / 'crash.dmp', b'MDMP' + b'\x00' * 100)
+        out = base / 'out' / 'clean.zip'
+        res = rc.build(session, root, 'extended', out, None, [], False)
+        assert 'crash.dmp' in zip_names(out) and 'crash.dmp' not in res['dropped'], res
+        with zipfile.ZipFile(out) as z:
+            assert 'crash.dmp' in z.read('manifest.json').decode('utf-8')
+    finally:
+        rc.user_names = saved
+    print('binary encodings ok')
+
+
 def test_trace_decoding(base: Path):
     import struct
     rec = struct.Struct('<IHHQIIQ')
@@ -210,6 +260,7 @@ if __name__ == '__main__':
         test_allowlist_and_scrub(base / 'a')
         test_config_summary(base / 'b')
         test_binary_with_user_is_dropped(base / 'c')
+        test_binary_encodings(base / 'i')
         test_utf16_log_scrub(base / 'd')
         test_trace_decoding(base / 'h')
         test_refusals(base / 'e')
