@@ -53,6 +53,10 @@ jobs:
         run: |
           CC=gcc python tests/sg_plan_check.py
           CC=clang python tests/sg_plan_check.py
+      - name: Frame generation camera split
+        run: |
+          CC=gcc python tests/fg_camera_check.py
+          CC=clang python tests/fg_camera_check.py
       - name: SPIR-V scan
         run: |
           python tests/spirv_scan_test.py

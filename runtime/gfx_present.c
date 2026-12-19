@@ -27,6 +27,7 @@
 #include "report.h"
 #include "ui/menu.h"
 #include "vk.h"
+#include "vk_fg_inputs.h"
 
 #define FRAMES 2
 #define MAX_IMAGES 16
@@ -719,6 +720,9 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
             sync_barrier(cb, psrc, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, 0,
                          VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0);
     }
+    // TOTK_FG_INPUTS: the HUD-less picture through this same crop, bars and blit (nothing recorded when off)
+    vk_fg_inputs_present(cb, dst, (uint32_t)w, (uint32_t)h, rect, to, g_sc_ext, g_sc_fmt,
+                         graded != VK_NULL_HANDLE || g_sc_hdr || !general, fsr);
     // last: the image's layout, and the stage and access of its last write, as each step leaves it
     VkImageLayout last = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     VkPipelineStageFlags2 last_stage = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
