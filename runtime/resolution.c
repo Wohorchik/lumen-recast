@@ -198,7 +198,7 @@ void res_init(void) {
     za_drs_init();
     decide();
     unsigned zw, zh;
-    if (za_res_screen(&zw, &zh)) rt_log("resolution: the game is asked for a %ux%u screen (TOTK_ZA_RES)", zw, zh);
+    if (za_res_screen(&zw, &zh)) rt_log("resolution: the game is asked for a %ux%u screen (TOTK_ZA_RES / TOTK_ULTRAWIDE)", zw, zh);
     else rt_log("resolution: the game's own (output 1920x1080, scene 1600x900)");
 }
 

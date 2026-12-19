@@ -15,6 +15,7 @@
 // 9365-9488, 9489-9921, 10013-10079 @ b75be8cf (MIT, Copyright (c) 2026 jhaizhou); the uniform-buffer spans, texture and
 // sampler descriptor lookups and the dispatch flow follow LAS Recomp runtime/nvn/vulkan/exec.c:1851-1908, 2300-2516
 // @ da35b83a (MIT, Copyright (c) 2026 Peiikai). The support buffer layout is Ryujinx's SupportBuffer.cs (MIT).
+#include <math.h>
 #include <stdarg.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -992,8 +993,18 @@ static VkDescriptorBufferInfo mo_ovr[2][32];   // [vertex, fragment][slot]; buff
 // one draw the viewport and scissor are the target's and the fragment block's scene-rectangle scale (c3[1].xy) is 1.
 static struct { int on; int has_vp, has_sc; float vp[6]; p_scissor sc; VkBuffer buf; VkDeviceSize off, n; } hdr_ovr;
 
+// TOTK_ULTRAWIDE: one draw of the interface moved into the centred 16:9 box (wide_box, below); undone like hdr_ovr.
+static struct { int on; int has_vp, has_sc; float vp[6]; p_scissor sc; } wide_ovr;
+
 // Also called where the game sets a viewport or scissor, and at the end of a pass: the override lasts for one draw.
 void vk_exec_hdr_restore(VkExec *ex) {
+    if (wide_ovr.on) {
+        wide_ovr.on = 0;
+        ex->has_vp = wide_ovr.has_vp, ex->has_scissor = wide_ovr.has_sc;
+        memcpy(ex->vp[0], wide_ovr.vp, sizeof wide_ovr.vp);
+        ex->scissor = wide_ovr.sc;
+        ex->dirty |= VK_EXEC_DIRTY_VIEWPORT | VK_EXEC_DIRTY_SCISSOR;
+    }
     if (!hdr_ovr.on) return;
     hdr_ovr.on = 0;
     ex->has_vp = hdr_ovr.has_vp, ex->has_scissor = hdr_ovr.has_sc;
@@ -2121,6 +2132,128 @@ static void bind_pipeline(VkExec *ex, VkPipelineBindPoint bp, VkPipeline p) {
     if (!k) B.st_valid = 0;
 }
 
+// ---- ultrawide: the interface in a centred 16:9 box (TOTK_ULTRAWIDE, za_res.c)
+// The screen is wider than 16:9 and the game lays its interface out in 1920 x 1080 over the whole screen: stretched
+// across. Its draws into a presented target (vk_exec_wide_presented) - with a fragment stage and without the depth test
+// (the scene's passes into the same targets have it) - go into the largest 16:9 of the image, centred, instead: the
+// viewport and scissor scaled and moved across, for that draw. Composites keep the whole image: a draw that reads a
+// texture of the target's size (the scene, a post pass), a full-screen fill of a few vertices with no texture (a fade),
+// and an interface pane that covers the whole layout (a fade, a menu's dimming of the world) - read from the layout
+// vertex shader's pane constants. After LZA-Recomp b228d46 and f21fbb3 (MIT).
+int za_wide_box(unsigned *w, unsigned *h);   // za_res.c: 0 unless TOTK_ULTRAWIDE made the screen wider than 16:9
+static VkImage wide_pres[4];                  // the images presented lately (the game's window textures)
+static int wide_state = -1;                   // -1 not looked up, 0 off, 1 on
+static unsigned wide_w, wide_h;
+
+static int wide_on(void) {
+    if (wide_state < 0) wide_state = za_wide_box(&wide_w, &wide_h) ? 1 : 0;
+    return wide_state;
+}
+
+// vk_backend.c present_image: the image the game presents (its window textures rotate: the last four are kept).
+void vk_exec_wide_presented(VkImage image) {
+    if (!wide_on() || !image) return;
+    for (int i = 0; i < 4; i++)
+        if (__atomic_load_n(&wide_pres[i], __ATOMIC_RELAXED) == image) return;
+    static int next;
+    __atomic_store_n(&wide_pres[next], image, __ATOMIC_RELAXED);
+    next = (next + 1) & 3;
+}
+
+// The Legends' interface panes: their layout vertex shader draws a unit quad into the pane - local x = a0.x * c3[0x210]
+// + c3[0x218], y = -a0.y * c3[0x214] + c3[0x21c], times its 3 x 4 matrix (c3[0x40..0x6f]) and the layout's projection
+// (c3[0x00..0x3f]). Known by its first instructions: c3[0x210] / c3[0x214] loaded first, the FFMAs with c3[0x218] /
+// c3[0x21c] soon after (same as LZA-Recomp's za_layout_vs).
+static int wide_layout_vs(VkExec *ex) {
+    const uint8_t *ctl, *code;
+    uint32_t len;
+    if (!find_stage(ex->prog, NVN_STAGE_VS, &ctl, &code, &len) || !code) return 0;
+    static struct { const uint8_t *code; int8_t yes; } cache[256];
+    uint32_t h = (uint32_t)(((uintptr_t)code >> 4) * 0x9E3779B1u) >> 24;
+    if (cache[h].code == code) return cache[h].yes;
+    uint64_t w[16];
+    memcpy(w, code + 0x80, sizeof w);   // after the NVN header (0x30) and the shader program header (0x50)
+#define WIDE_CR(x, op, off) (((x) >> 48) == (op) && (((x) >> 34) & 0x1f) == 3 && (((x) >> 20) & 0x3fff) * 4 == (off))
+    int fx = 0, fy = 0;
+    for (int i = 5; i < 16; i++) fx |= WIDE_CR(w[i], 0x51a0u, 0x218u), fy |= WIDE_CR(w[i], 0x51a1u, 0x21cu);
+    int yes = WIDE_CR(w[1], 0x4c98u, 0x210u) && WIDE_CR(w[3], 0x4c98u, 0x214u) && fx && fy;
+#undef WIDE_CR
+    cache[h].code = code, cache[h].yes = (int8_t)yes;
+    return yes;
+}
+
+// A layout pane that covers the whole layout (in normalised device coordinates, -1..1 both ways). One far bigger than
+// the layout is a picture cut by a mask (Z-A's minimap map, 5120 x 5120 and up, LZA-Recomp f21fbb3): not a fill.
+static int wide_pane_fills(VkExec *ex) {
+    const p_bind_buf *b = &ex->ubo[NVN_STAGE_VS][0];   // the vertex stage's c3
+    float c[136];
+    if (!b->addr || b->size < sizeof c) return 0;
+    const uint8_t *base = vk_usnap_bytes(b->addr, sizeof c);
+    VkMemSpan sp;
+    if (base) memcpy(c, base, sizeof c);
+    else if (vk_mem_resolve(b->addr, sizeof c, &sp)) memcpy(c, (const void *)(uintptr_t)b->addr, sizeof c);
+    else return 0;
+    upd_apply(ex, b->addr, (uint8_t *)c, sizeof c);
+    float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+    for (int k = 0; k < 4; k++) {
+        float lx = (float)(k & 1) * c[132] + c[134], ly = -(float)(k >> 1) * c[133] + c[135];
+        float wx = c[16] * lx + c[17] * ly + c[19], wy = c[20] * lx + c[21] * ly + c[23], wz = c[24] * lx + c[25] * ly + c[27];
+        float cw = c[12] * wx + c[13] * wy + c[14] * wz + c[15];
+        if (!(fabsf(cw) > 1e-6f)) return 0;
+        float nx = (c[0] * wx + c[1] * wy + c[2] * wz + c[3]) / cw, ny = (c[4] * wx + c[5] * wy + c[6] * wz + c[7]) / cw;
+        lo[0] = fminf(lo[0], nx), hi[0] = fmaxf(hi[0], nx), lo[1] = fminf(lo[1], ny), hi[1] = fmaxf(hi[1], ny);
+    }
+    for (int a = 0; a < 2; a++)
+        if (!(lo[a] <= -0.99f && hi[a] >= 0.99f && lo[a] >= -1.5f && hi[a] <= 1.5f)) return 0;
+    return 1;
+}
+
+static void wide_box(VkExec *ex, const VkPipeState *s, const VkPipeInfo *info, int has_fs, int32_t count) {
+    if (!wide_on() || hdr_ovr.on || !has_fs || ex->pass_scale > 1) return;
+    const VkExecTarget *t = &ex->color[0];
+    if (!t->image || t->width != wide_w || t->height != wide_h) return;
+    if (ex->depth.image && s->ds.dt) return;   // the scene
+    int presented = 0;
+    for (int i = 0; i < 4; i++) presented |= __atomic_load_n(&wide_pres[i], __ATOMIC_RELAXED) == t->image;
+    if (!presented) return;
+    int ntex = 0;
+    for (uint32_t i = 0; i < info->n_bindings; i++) {
+        const VkPipeBinding *bd = &info->bindings[i];
+        if (bd->kind != GFX_RES_TEX || bd->stage != GFX_STAGE_FS || !bd->res) continue;
+        int n = bd->count ? bd->count : 1;
+        for (int j = 0; j < n; j++) {
+            int slot = bd->res->slot + j;
+            ntex++;
+            if (slot < 0 || slot >= 128 || !ex->tex[NVN_STAGE_FS][slot]) continue;
+            const VkTexImage *ti = vk_texture_by_id(NVN_HANDLE_TEX(ex->tex[NVN_STAGE_FS][slot]), NULL, NULL);
+            if (ti && !ti->gone && ti->width == t->width && ti->height == t->height) return;   // reads the scene
+        }
+    }
+    float W = (float)t->width, H = (float)t->height;
+    float vx = 0, vy = 0, vw = W, vh = H;
+    if (ex->has_vp) vx = ex->vp[0][0], vy = ex->vp[0][1], vw = ex->vp[0][2], vh = ex->vp[0][3];
+    int whole = vx <= 0 && vy <= 0 && vx + vw >= W && vy + vh >= H;
+    if (wide_layout_vs(ex)) {
+        if (wide_pane_fills(ex)) return;   // a pane as big as the layout: a fade, a dimming
+    } else if (!ntex && whole && count <= 6) {
+        return;                            // a full-screen fill of no layout: a fade
+    }
+    float bw = H * (16.0f / 9.0f), kx = bw / W, ox = (W - bw) * 0.5f;
+    wide_ovr.on = 1, wide_ovr.has_vp = ex->has_vp, wide_ovr.has_sc = ex->has_scissor;
+    memcpy(wide_ovr.vp, ex->vp[0], sizeof wide_ovr.vp);
+    wide_ovr.sc = ex->scissor;
+    if (!ex->has_vp) ex->vp[0][0] = 0, ex->vp[0][1] = 0, ex->vp[0][2] = W, ex->vp[0][3] = H, ex->vp[0][4] = 0, ex->vp[0][5] = 1;
+    ex->has_vp = 1;
+    ex->vp[0][0] = ox + vx * kx, ex->vp[0][2] = vw * kx;
+    if (ex->has_scissor) {
+        float x0 = ox + (float)ex->scissor.x * kx, x1 = ox + (float)(ex->scissor.x + ex->scissor.w) * kx;
+        ex->scissor.x = (int32_t)floorf(x0), ex->scissor.w = (int32_t)ceilf(x1) - ex->scissor.x;
+    }
+    ex->dirty |= VK_EXEC_DIRTY_VIEWPORT | VK_EXEC_DIRTY_SCISSOR;
+    static int said;
+    if (!said++) rt_log("vk_exec: ultrawide: the interface goes into a %.0fx%.0f box in the middle of %ux%u", bw, H, t->width, t->height);
+}
+
 static VkViewport draw_viewport(VkExec *ex) {
     float x = 0, y = 0, w = (float)ex->pass_w, h = (float)ex->pass_h;
     if (ex->has_vp) {
@@ -2460,6 +2593,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     vk_dlaa_draw(ex);
     vk_mvsurvey_draw(ex);
     vk_mvprev_draw(ex);
+    wide_box(ex, &s, info, has_fs, count);   // TOTK_ULTRAWIDE: the interface into the centred 16:9 box
     record_fixed(ex);
     repeat_stats(ex, info);
     bind_resources(ex, info);

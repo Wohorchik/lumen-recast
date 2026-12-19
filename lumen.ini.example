@@ -157,6 +157,12 @@
 # them in their own shape with black bars at the sides or above and below; stretch fills the whole picture, as the game
 # does. Read when a movie starts, so a change takes effect at the next movie.
 # movie_aspect = keep
+# Ultrawide (experimental): 1 on a window wider than 16:9 (in fullscreen: the display), e.g. 2560x1080, 3440x1440 or
+# 5120x1440, makes the game's screen that shape - the same height, the world seen wider at the sides (Hor+) - and keeps
+# the interface in a centred 16:9 box; fades and full-screen dimming still cover the whole picture. 0, the default:
+# 16:9 as before. Read at start (with window_size or the fullscreen display then); a window of 16:9 or narrower changes
+# nothing.
+# ultrawide = 0
 # Anisotropic filtering of surface textures: game (the level the game asks for, as on the Switch) or 2, 4, 8, 16. Keeps
 # ground, roads and walls seen at a shallow angle sharp into the distance. Only filtered, mipmapped textures that tile
 # are raised; shadow maps, data maps and screen-sized buffers keep the game's setting. Read at start.

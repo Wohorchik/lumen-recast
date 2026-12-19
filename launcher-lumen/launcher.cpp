@@ -188,6 +188,8 @@ static Item g_items[] = {
     {"volume", "audio", P_AUDIO, K_INT, "Громкость", "Поверх громкости игры.", nullptr, 0, 0, 100, "100"},
     {"audio_channels", "audio", P_AUDIO, K_CHOICE, "Каналы", "Применяется при запуске.", CH(kChannels), 0, 0,
      "stereo"},
+    {"ultrawide", "display", P_GFX, K_BOOL, "Сверхширокий экран (21:9, 32:9)",
+     "Окно шире 16:9: мир на всю ширину, интерфейс в середине. Экспериментально.", nullptr, 0, 0, 0, "0"},
     {"exefs", "files", P_PATHS, K_PATH, "Папка exefs", "Пусто — рядом с игрой. Нужен main.npdm.", nullptr,
      0, 0, 0, ""},
     {"romfs", "files", P_PATHS, K_PATH, "Папка romfs", "Пусто — рядом с игрой. Нужен romfs.bin.", nullptr,
