@@ -8,7 +8,7 @@
 
 **Только Windows. Linux не поддерживается и не проверялся.**
 
-**Статус: Preview, в разработке. Неофициальный проект, не связан с Nintendo, Game Freak и The Pokémon Company.** В этом репозитории лежат исходники. Лаунчер и установщик (`LumenRecast.exe`, без файлов игры) собирается из них скриптом `tools/make_release.py`; готовые архивы появятся в разделе Releases, когда будут опубликованы.
+**Статус: Preview, в разработке. Неофициальный проект, не связан с Nintendo, Game Freak и The Pokémon Company.** В этом репозитории лежат исходники. Лаунчер и установщик (`LumenRecast.exe`, без файлов игры) собирается из них скриптом `tools/make_release.py`; Preview опубликован в разделе [Releases](https://github.com/wohorchik/lumen-recast/releases) как `v0.3.13-preview` (`LumenRecast-Preview.zip`, помечен как предварительная версия).
 
 ## Возможности
 

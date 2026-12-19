@@ -6,7 +6,7 @@ The setup is `installer/prepare_za.py`. It has no window of its own; the Lumen R
 
 ## What the player does
 
-1. Downloads the release archive from GitHub Releases (none is published yet) and unpacks it anywhere. The release folder holds `LumenRecast.exe` (the launcher, `launcher-lumen/`).
+1. Downloads the release archive from GitHub Releases (`LumenRecast-Preview.zip` of `v0.3.13-preview`, a pre-release) and unpacks it anywhere. The release folder holds `LumenRecast.exe` (the launcher, `launcher-lumen/`).
 2. Starts `LumenRecast.exe`. While the game is not installed, its main button reads "Установить игру" (Install the game) and opens the setup screen (the same screen opens from "Установить заново" later). On it the player picks, with buttons:
    - the base game (NSP, NSZ or XCI, title `0100F43008C44000`) and the 2.0.2 update (NSP or NSZ, title `0100F43008C44800`); an NSZ is unpacked by the setup itself;
    - their `prod.keys` (read by the tools, never printed);

@@ -8,7 +8,7 @@ A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game'
 
 **Windows only. Linux is not supported and has not been tested.**
 
-**Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; prebuilt archives go under Releases when they are published.
+**Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; the Preview is on the [Releases](https://github.com/wohorchik/lumen-recast/releases) page as `v0.3.13-preview` (`LumenRecast-Preview.zip`, marked as a pre-release).
 
 ## Features
 

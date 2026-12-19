@@ -1,13 +1,15 @@
 # Tester guide: running Lumen Recast on your GPU
 
-This guide is for testing the build on a GPU other than the developer's (AMD RX 9070). You build it from source with
+This guide is for testing the build on a GPU other than the developer's (NVIDIA GeForce RTX 5060 Ti). So far only that
+card has been tested; AMD and Intel GPUs are untested, so reports from them are especially useful. You build it from source with
 your own copy of the game and your own console keys. Nothing from the game is in this repository, and nothing you build
 from it may be shared.
 
 ## What you need
 
-- Windows 10 or later, an x86-64 CPU with SSE4.2 (AVX2/FMA recommended: they build the default, faster version), about
-  60 GB free.
+- Windows 11 (the tested version; Windows 10 is untested), an x86-64 CPU with SSE4.2 (AVX2/FMA recommended: they build the
+  default, faster version), and tens of GB free for the work folder (the base project's first game needed about 60 GB;
+  the Z-A figure is not measured yet, see [building.md](building.md)).
 - A GPU with Vulkan 1.3, with a current driver. `VK_EXT_external_memory_host` is recommended: without it the game
   runs on shadow storage, which costs memory and frame rate.
 - *Pokémon Legends: Z-A* base game (title id `0100F43008C44000`) and the 2.0.2 update (`0100F43008C44800`), dumped from your own Switch as NSP or XCI (NSZ and XCZ, compressed by the nsz tool, are unpacked by the tools).
@@ -20,7 +22,8 @@ from it may be shared.
 3. To run the build on another of your machines, package a portable folder ([building.md](building.md), "Portable
    folder"). The folder holds game code: for your own machines only.
 4. The setup ([installer.md](installer.md)) is the other route to a machine without the toolchain: it builds the
-   game there from your own files. No installer release is published yet.
+   game there from your own files. The Preview release (`v0.3.13-preview`, `LumenRecast-Preview.zip`, a pre-release on
+   GitHub Releases) packages this setup.
 
 ## Run and collect the log
 
