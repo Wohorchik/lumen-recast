@@ -14,7 +14,7 @@
 #include "prof.h"
 #include "platform/platform.h"
 
-volatile uint32_t prof_render_tid, prof_main_tid, prof_replay_tid;
+volatile uint32_t prof_render_tid, prof_main_tid, prof_replay_tid, prof_recorder_tid;
 
 __attribute__((weak)) int prof_sampler_start(void) {
     if (cfg_get("TOTK_PROFILE")) rt_log("prof: TOTK_PROFILE: no sampling profiler on this OS");

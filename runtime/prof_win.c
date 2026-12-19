@@ -43,6 +43,7 @@
 #define render_tid prof_render_tid
 #define main_tid prof_main_tid
 #define replay_tid prof_replay_tid
+#define recorder_tid prof_recorder_tid
 
 #define PROF_SLOTS (1u << 18)   // (thread, Rip) hash table, open addressing; a full table drops new Rips (`dropped`)
 #define PROF_THREADS 512
@@ -228,9 +229,9 @@ static void slow_dump(void) {
     FILE *f = dumps < SLOW_DUMPS ? fopen(path, "w") : NULL;
     if (f) {
         dumps++;
-        fprintf(f, "totk-prof 1\nbase %llx\nperiod_us 1000\nframe %llu interval_ms %.1f\nmain %u render %u replay %u\n",
+        fprintf(f, "totk-prof 1\nbase %llx\nperiod_us 1000\nframe %llu interval_ms %.1f\nmain %u render %u replay %u recorder %u\n",
                 (unsigned long long)(uintptr_t)GetModuleHandleW(NULL), (unsigned long long)frame, (hi - lo) / 1e6 - 20,
-                main_tid, render_tid, replay_tid);
+                main_tid, render_tid, replay_tid, recorder_tid);
         write_modules(f);
         uint64_t first = ring_n > SLOW_RING ? ring_n - SLOW_RING : 0;
         for (int pass = 0; pass < 2; pass++)
@@ -369,7 +370,7 @@ void prof_sampler_write(void) {
         fprintf(f, "thread %lu %llu %llu\n", threads[i].tid, (unsigned long long)threads[i].n, (unsigned long long)threads[i].in_exe);
     for (int i = 0; i < n_threads; i++) {
         const ThreadSlot *t = &threads[i];
-        const char *role = t->tid == main_tid ? "main" : t->tid == render_tid ? "render" : t->tid == replay_tid ? "replay"
+        const char *role = t->tid == main_tid ? "main" : t->tid == render_tid ? "render" : t->tid == replay_tid ? "replay" : t->tid == recorder_tid ? "recorder"
                          : t->guest ? "guest" : "host";
         fprintf(f, "tinfo %lu %s %llu %llu %llu\n", t->tid, role, (unsigned long long)t->sys, (unsigned long long)t->c0,
                 (unsigned long long)(t->c0_set ? t->c1 : 0));

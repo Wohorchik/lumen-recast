@@ -15,6 +15,7 @@
 #include "cfg.h"
 #include "gfx.h"
 #include "host.h"
+#include "prof.h"
 #include "vk.h"
 #include "platform/platform.h"
 
@@ -87,6 +88,7 @@ static uint64_t rec_slow_ns;   // TOTK_PERF_SUBMIT_SLOW_MS / 2 with TOTK_TRACE=p
 
 static void rec_main(void *arg) {
     (void)arg;
+    prof_recorder_tid = plat_thread_id();
     if (rt_trace & RT_TRACE_PERF) {
         const char *e = cfg_get("TOTK_PERF_SUBMIT_SLOW_MS");
         rec_slow_ns = (uint64_t)(e && atoi(e) > 0 ? atoi(e) : 8) * 500000ull;
