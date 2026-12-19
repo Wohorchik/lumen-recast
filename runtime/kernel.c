@@ -17,6 +17,7 @@
 #include "kernel.h"
 #include "platform/platform.h"
 #include "report.h"
+#include "prof.h"
 
 #define R_OK 0u
 #define R_TIMEOUT KERN_R_TIMEOUT
@@ -1436,6 +1437,77 @@ static void crit_frame(RtThread *self, uint64_t frame) {
            (unsigned long long)g_crit_hi, g_crit_n >= CRIT_N ? " (buffer full: the last frames are incomplete)" : "");
 }
 
+// CPU time per perf window of the guest main thread and of the worker threads (every guest thread except main, the
+// render thread and the replay thread: prof_render_tid, set by perf_present, and prof_replay_tid), since the last call.
+// The render thread calls it from perf_present, so the static table needs no lock. The tids are copied under G and the
+// OS is asked outside it. Cycles (plat_thread_cycles) become ns with one calibration at the first call: the calling
+// thread spins 50 ms and its cycles are set against plat_now_ns, once: a clock that shows no progress (cyc_per_ns
+// stays 0) is not tried again, so the spin never repeats. A thread's first sight only starts its baseline; a thread
+// that exited between two calls leaves its last slice out. 0 in both when unknown.
+#define CHAIN_N 128
+void kern_chain_cpu(uint64_t *main_ns, uint64_t *workers_ns) {
+    static struct { uint32_t tid; uint64_t last; } tab[CHAIN_N];
+    static double cyc_per_ns;
+    static int calibrated;   // the 50 ms spin runs at most once, whatever it found
+    if (!cyc_per_ns && calibrated) {
+        *main_ns = *workers_ns = 0;
+        return;
+    }
+    if (!cyc_per_ns) {
+        calibrated = 1;
+        uint32_t self = plat_thread_id();
+        uint64_t c0 = plat_thread_cycles(self), t0 = plat_now_ns(), t1;
+        while ((t1 = plat_now_ns()) - t0 < 50000000ull) {}
+        uint64_t c1 = plat_thread_cycles(self);
+        cyc_per_ns = c1 > c0 && t1 > t0 ? (double)(c1 - c0) / (double)(t1 - t0) : 0;
+        if (!cyc_per_ns) {
+            *main_ns = *workers_ns = 0;
+            return;
+        }
+        rt_log("perf: thread cycle clock calibrated: %.3f cycles per ns", cyc_per_ns);
+    }
+    uint32_t tid[CHAIN_N];
+    int is_main[CHAIN_N], n = 0;
+    lock();
+    for (RtThread *t = g_all; t && n < CHAIN_N; t = t->all)
+        if (t->tid) tid[n] = t->tid, is_main[n++] = t->is_main;
+    unlock();
+    uint64_t m = 0, w = 0;
+    for (int i = 0; i < n; i++) {
+        int k = -1, free_slot = -1;
+        for (int j = 0; j < CHAIN_N; j++) {
+            if (tab[j].tid == tid[i]) k = j;
+            else if (!tab[j].tid && free_slot < 0) free_slot = j;
+        }
+        uint64_t c = plat_thread_cycles(tid[i]);
+        if (k < 0) {
+            if (free_slot >= 0) tab[free_slot].tid = tid[i], tab[free_slot].last = c;
+            continue;
+        }
+        uint64_t d = c > tab[k].last ? c - tab[k].last : 0;
+        tab[k].last = c;
+        if (is_main[i]) m += d;
+        else if (tid[i] != prof_render_tid && tid[i] != prof_replay_tid) w += d;
+    }
+    for (int j = 0; j < CHAIN_N; j++) {   // forget the threads that are gone
+        int live = 0;
+        for (int i = 0; i < n && !live; i++) live = tab[j].tid == tid[i];
+        if (tab[j].tid && !live) plat_thread_cycles_forget(tab[j].tid), tab[j].tid = 0;
+    }
+    *main_ns = (uint64_t)(m / cyc_per_ns), *workers_ns = (uint64_t)(w / cyc_per_ns);
+}
+
+// The sampling profiler (prof_win.c) labels a sampled thread as a guest thread with this list; it copies the tids under
+// G from its own thread, between samples, so it never holds G while another thread is suspended.
+int kern_guest_tids(uint32_t *tid, int max) {
+    int n = 0;
+    lock();
+    for (RtThread *t = g_all; t && n < max; t = t->all)
+        if (t->tid) tid[n++] = t->tid;
+    unlock();
+    return n;
+}
+
 void kern_sched_report(uint64_t frame) {
     static uint64_t last;
     typedef struct {
@@ -2596,7 +2668,7 @@ void kern_fiber_switch(Cpu *c) {
     RtThread *t = tcur;
     if (!t) rt_fatal("SwitchToFiber on a host thread");
     // SwitchToFiber(nullptr) goes back to the thread's own context, the one GetCurrentFiber() names nullptr: a job
-    // system saves the current fiber, runs a job on a fiber and switches back to what it saved (Pokémon Legends: Z-A),
+    // system saves the current fiber, runs a job on a fiber and switches back to what it saved (PokГ©mon Legends: Z-A),
     // as a fiber function that returns nullptr does (fiber_main).
     fiber_note(t, FE_SWITCH, t->fiber ? t->fiber->addr : 0, c->x[0], c->x[30]);
     if (!c->x[0]) {

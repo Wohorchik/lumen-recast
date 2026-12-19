@@ -2324,3 +2324,14 @@ int plat_progress_window(const char *title, int (*poll)(void *ctx, int *permille
     DestroyWindow(pw.hwnd);
     return 1;
 }
+
+uint64_t plat_thread_cycles(uint32_t tid) {
+    HANDLE th = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid);
+    ULONG64 cyc = 0;
+    if (!th || !QueryThreadCycleTime(th, &cyc)) cyc = 0;
+    if (th) CloseHandle(th);
+    return (uint64_t)cyc;
+}
+
+void plat_thread_cycles_forget(uint32_t tid) { (void)tid; }
+
