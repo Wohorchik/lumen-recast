@@ -238,7 +238,10 @@ Runtime probes are developer checks that the player's `lumen.exe` does not carry
 adds them (`tests/probes/` and the `LUMEN_PROBES` parts of the runtime), each as a mode of that `lumen.exe`:
 `--probe-cfg`, `--probe-mods`, `--probe-playtime`, `--probe-discord`, `--probe-save`, `--probe-kernel`,
 `--probe-gfx-abi`, `--probe-nvn`, `--probe-nvn-tex`, `--probe-astc` (needs a GPU), `--probe-dpi` and `--probe-window`
-(opens a window). None needs game files.
+(opens a window). None needs game files, except `--probe-libc`: it loads the ExeFS and compares the host versions of
+memcpy, memset, memmove, memcmp, strlen, strcmp and strncmp (`runtime/ov_libc.c`, setting `host_libc`) with the
+sdk's lifted ones on random inputs, then times both; it ends with `probe-libc: passed` when every result, register and
+byte matches.
 
 Shaders: `.venv-py314\Scripts\python tools\shader_census.py --version <ver> --translate` extracts every Maxwell shader
 to `build\<ver>\shaders\` and runs it through the translator and `spirv-val`; failure groups go to `failures.txt`.
