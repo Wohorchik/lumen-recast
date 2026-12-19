@@ -11,7 +11,7 @@
 //   --page start|settings, --section <0-6>, --size <W>x<H>, --scale <1.25>   what the screenshot shows
 //   --set key=value       change a setting as the settings screen would (repeatable; for tests)
 //   --headless save|play  press Save or Play without a window; --result <file> gets one line per step
-//   --base/--update/--keys <file>, --ooz, --autosetup   the setup screen's files; --autosetup starts it, --headless setup runs it
+//   --base/--update/--keys <file>, --dlc <file>, --ooz, --autosetup   the setup screen's files; --autosetup starts it, --headless setup runs it
 //   --demo running|unpack|failed|done   the setup screen in that state (screenshots)
 //   --pos <X>,<Y>         open the window at this screen position (tests keep it off the player's monitor)
 //   --smoke <N>           run the windowed path (Win32 + swap chain) for N frames without showing the window
@@ -1484,6 +1484,7 @@ struct Pick {
     bool ok = false;
 };
 static Pick g_pick[3];   // 0 the base game, 1 the 2.0.2 update, 2 prod.keys
+static std::wstring g_dlc;   // --dlc <file>: the Mega Dimension DLC, passed on to prepare_za.py (no row on the screen yet)
 enum SetupState { SU_IDLE, SU_RUNNING, SU_DONE, SU_FAILED };
 static SetupState g_su = SU_IDLE;
 static PrepareProc g_su_proc;
@@ -1596,6 +1597,7 @@ static void setup_start() {
     std::wstring tail = L" --base \"" + g_pick[0].path + L"\" --update \"" + g_pick[1].path + L"\" --keys \"" +
                         g_pick[2].path + L"\"";
     if (g_su_ooz && !file_exists(ooz_path())) tail += L" --ooz-consent";
+    if (!g_dlc.empty()) tail += L" --dlc \"" + g_dlc + L"\"";   // a DLC failure does not fail the setup
     std::string err;
     int code = 0;
     g_su_proc = PrepareProc();
@@ -2292,6 +2294,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (a == L"--base" && more) g_pick[0].path = argv[++i];
         else if (a == L"--update" && more) g_pick[1].path = argv[++i];
         else if (a == L"--keys" && more) g_pick[2].path = argv[++i];
+        else if (a == L"--dlc" && more) g_dlc = argv[++i];
         else if (a == L"--ooz") g_su_ooz = true;
         else if (a == L"--autosetup") g_autosetup = true;
         else if (a == L"--demo" && more) demo = argv[++i];

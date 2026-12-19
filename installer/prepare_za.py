@@ -1,6 +1,7 @@
 """Headless --prepare for Pokemon Legends: Z-A 2.0.2, called by LumenRecast.exe --prepare (and by RecompLauncher's prepare step).
 
-  python installer/prepare_za.py --base GAME.nsz --update UPDATE.nsz --keys prod.keys [--out DIR]
+  python installer/prepare_za.py --base GAME.nsz --update UPDATE.nsz --keys prod.keys [--dlc DLC.nsp] [--out DIR]
+  python installer/prepare_za.py --dlc-only --dlc DLC.nsp --keys prod.keys [--out DIR]   (DLC added to a ready game)
 
 Steps, each stopping with its own exit code:
   0  ready: the game is built in --out (the folder LumenRecast.exe starts the game from)
@@ -14,10 +15,16 @@ Steps, each stopping with its own exit code:
 Every failure also writes a short Russian explanation to logs/prepare-error.txt of --root, which the launcher shows.
 It is fixed text: never an exception's text, which could quote the player's files or keys.
 
+The Mega Dimension DLC (--dlc, optional) is unpacked by tools/za_dlc.py after the RomFS. Its failure does not fail the
+setup: the game is built without the DLC, and logs/prepare-dlc.txt of --root holds the Russian line for the launcher
+(the line also says when the DLC is in place). With --dlc-only only that step runs, on a game folder that is ready,
+and a failure is exit code 4 with the same line in logs/prepare-error.txt too.
+
 Layout of --out after a successful run (the game folder):
   lumen.exe, totk-*.dll and the runtime's files from build_game.py, romfs-index.bin
   exefs/                 the 2.0.2 ExeFS (main, main.npdm, rtld, sdk)
   romfs/                 romfs.bin and index.json of the base game with the 2.0.2 update merged
+  aoc/0100f43008c45002/  the Mega Dimension DLC's RomFS (keyfile.dat), only with --dlc; aoc/dlc-report.json
   tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader preparation (needs ooz/ooz.pyd, fetched with --ooz-consent)
   pipeline-keys-starter.bin  the starter pipeline key set (280 records)
   ui-icons-<style>.bin   the button prompt tables (pc, ps, ps-label, xbox, xbox-label: runtime/ui_icons.c), drawn by
@@ -65,6 +72,36 @@ def fail(root, code, why):
     except OSError:
         pass   # the launcher then shows the exit code
     return code
+
+
+def dlc_note(root, text):
+    """logs/prepare-dlc.txt: the launcher's line about the DLC (written on success and on failure)."""
+    try:
+        (root / 'logs').mkdir(parents=True, exist_ok=True)
+        (root / 'logs' / 'prepare-dlc.txt').write_text(text, encoding='utf-8')
+    except OSError:
+        pass
+
+
+def add_dlc(root, dlc, keys, out, work):
+    """Unpacks the player's Mega Dimension DLC into out/aoc/; returns None or the player's line on failure."""
+    import za_dlc
+    if za_dlc.installed(out):
+        print(f'prepare: DLC already in {za_dlc.target_folder(out)}; unpacking it again from {dlc.name}')
+    try:
+        za_dlc.extract(dlc, keys, out, work, log=lambda line: print(f'prepare: {line}', flush=True))
+    except za_dlc.DlcError as e:
+        print(f'prepare: DLC not added ({e.kind}): {no_secrets(e)}', file=sys.stderr)
+        dlc_note(root, e.player + ' Игра установлена без DLC.')
+        return e.player
+    except (SystemExit, Exception) as e:   # NSZ unpacking, disk errors: the game itself is not affected
+        print(f'prepare: DLC not added: {no_secrets(e)}', file=sys.stderr)
+        why = ('Не удалось распаковать DLC. Проверьте, что выбран свой дамп DLC Mega Dimension и свой prod.keys. '
+               'Игра установлена без DLC.')
+        dlc_note(root, why)
+        return why
+    dlc_note(root, 'DLC Mega Dimension установлено. На титульном экране игры должно появиться сообщение о готовом DLC.')
+    return None
 
 
 def no_secrets(e):
@@ -216,6 +253,8 @@ def main(argv=None):
     ap.add_argument('--check-only', action='store_true', help='only the version check and the local hash file')
     ap.add_argument('--ooz-consent', action='store_true', help='the player agreed to download ooz (GPLv3, PyPI) for the warm-up')
     ap.add_argument('--no-prompts', action='store_true', help='skip drawing the Xbox, PlayStation and keyboard prompts')
+    ap.add_argument('--dlc', type=Path, help="the player's Mega Dimension DLC NSP/NSZ (data id 0100F43008C45002), optional")
+    ap.add_argument('--dlc-only', action='store_true', help='only unpack --dlc into a game folder that is ready')
     a = ap.parse_args(argv)
 
     root = a.root.resolve()
@@ -234,6 +273,18 @@ def main(argv=None):
         if given and not given.is_file():
             print(f'prepare: {given}: no such file', file=sys.stderr)
             return fail(root, MISSING, f'Файл не найден: {given}')
+    if (a.dlc or a.dlc_only) and not (a.dlc and a.keys):
+        print('prepare: --dlc needs --keys (and --dlc-only needs --dlc)', file=sys.stderr)
+        return fail(root, MISSING, 'Для DLC укажите файл DLC Mega Dimension и prod.keys.')
+    if a.dlc_only:
+        if not a.dlc.is_file():
+            print(f'prepare: {a.dlc}: no such file', file=sys.stderr)
+            return fail(root, MISSING, f'Файл не найден: {a.dlc}')
+        if not (out / READY_MARKER).is_file():
+            print(f'prepare: {out} is not a ready game folder; run the full setup with --dlc', file=sys.stderr)
+            return fail(root, MISSING, 'Сначала установите игру, потом добавляйте DLC.')
+        why = add_dlc(root, a.dlc, a.keys, out, work)
+        return fail(root, EXTRACT_FAILED, why) if why else OK
     if not a.check_only:
         extracted = a.romfs is not None or (out / 'romfs' / 'index.json').is_file()
         why = pc_problem([out, work], SPACE_REBUILD if extracted else SPACE_FULL)
@@ -307,6 +358,10 @@ def main(argv=None):
             if code not in (None, 0):
                 print('prepare: extracting the RomFS failed', file=sys.stderr)
                 return fail(root, EXTRACT_FAILED, extract_hint(''))
+
+    # ---- the Mega Dimension DLC, when given: its failure leaves the game without it, the setup goes on
+    if a.dlc:
+        add_dlc(root, a.dlc, a.keys, out, work)
 
     # ---- lift the 2.0.2 ExeFS to C (recomp/gen.py), unless a lifted folder was given
     gen = a.gen

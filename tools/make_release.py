@@ -123,7 +123,7 @@ TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_co
                'romfs_index.py', 'shader_census.py', 'shader_list.py', 'code_patch.py',
                'exefs_patches.py', 'game_profile.py']
 # Z-A's prepare (installer/prepare_za.py) imports these: NSZ unpacking and the ExeFS and RomFS extraction.
-ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py']
+ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py', 'za_dlc.py']   # za_dlc: the optional DLC step
 # not in the repository (GPL data, see THIRD_PARTY_NOTICES.md): copied when the tree has it, the ultrawide menu layout
 # (make_romfs_patches.py --aspect) needs it
 OPTIONAL_TOOLS_FILES = ['ultrawide_layout.py']
@@ -648,6 +648,7 @@ ZA_BUNDLE = [
     'LumenRecast.exe', 'python/python.exe', 'VERSION', 'THIRD_PARTY_NOTICES.md',
     'installer/prepare_za.py', 'installer/za_check.py',
     'tools/build_game.py', 'tools/game_profile.py', 'tools/za_recon.py', 'tools/extract_game_romfs.py', 'tools/extract.py',
+    'tools/za_dlc.py',
     'tools/ncz.py', 'tools/romfs_index.py', 'tools/vendor/macnativegames/extract_exefs.py',
     'tools/vendor/macnativegames/extract_romfs.py',
     'recomp/gen.py', 'recomp/patches-v202.txt', 'games/za/game.toml', 'games/za/patches-v202.txt',
@@ -668,7 +669,7 @@ def check_bundle_za(out):
         sys.exit('bundle check: missing in the release folder: ' + ', '.join(missing))
     py = out / 'python' / 'python.exe'
     code = ('import sys; sys.path[:0] = ["tools", "installer"]; '
-            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz; print("imports ok")')
+            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz, za_dlc; print("imports ok")')
     r = subprocess.run([py, '-c', code], cwd=out, env=clean_env(out / 'python'), capture_output=True, text=True,
                        timeout=300)
     if r.returncode or 'imports ok' not in r.stdout:

@@ -105,6 +105,7 @@ jobs:
         run: |
           python tests/za_recon_test.py
           python tests/ncz_test.py
+          python tests/za_dlc_test.py
 
   launcher-windows:
     name: Windows launcher build and C++ tests
