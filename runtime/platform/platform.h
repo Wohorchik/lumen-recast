@@ -249,6 +249,12 @@ typedef struct {
     const char *cxx_what;      // and what() when the type derives from std::exception; NULL when unknown
 } PlatCrash;
 void plat_crash_hook(void (*fn)(const PlatCrash *c));
+// Windows: a fault in another module that nothing handled (a GPU driver) goes first to fn, on the faulting thread,
+// before the report. fn returns 1 when it took the fault over: that thread then sleeps for the rest of the process
+// where it is, and no report is made. 0: the crash is reported as usual. Not for a stack overflow. Linux: never called.
+void plat_crash_recover_hook(int (*fn)(const PlatCrash *c));
+// Tests: a read fault inside a system library (ntdll on Windows), not in this executable, as a driver crash would be.
+void plat_test_foreign_fault(void);
 int plat_mem_read(uint64_t addr, void *out, size_t n);    // copies n bytes, 0 instead of faulting on unmapped memory
 int plat_screen_size(int *w, int *h);                    // the primary display's current mode in pixels; 0 unknown
 int plat_mem_readable(uint64_t addr, uint64_t n);         // every page of [addr, addr + n) can be read; no fault

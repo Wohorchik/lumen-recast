@@ -974,6 +974,10 @@ void plat_mem_fault_hook(int (*fn)(uint64_t addr)) {
     fault_install();
 }
 
+// A signal handler cannot take a driver's crash over (platform.h): the crash is reported as before.
+void plat_crash_recover_hook(int (*fn)(const PlatCrash *c)) { (void)fn; }
+void plat_test_foreign_fault(void) {}
+
 void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
     crash_fn = fn;
     fault_install();

@@ -650,6 +650,7 @@ void plat_mem_fault_hook(int (*fn)(uint64_t addr)) {
 }
 
 static void (*crash_fn)(const PlatCrash *c);
+static int (*volatile crash_recover_fn)(const PlatCrash *c);   // plat_crash_recover_hook
 
 static void frames_of(const CONTEXT *at, PlatCrash *x);
 static volatile LONG crash_reporting;
@@ -956,6 +957,11 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
     c.offset = rip - (uintptr_t)base;
     if (!base) c.module = "";
     else if ((uintptr_t)base != exe) c.module = image_name(base);
+    // A GPU driver's shader compiler that crashed on a pipeline worker: that thread stays here, the game goes on
+    // (vk_pipeline.c drv_crash_recover). Not while another thread reports a crash, and not on an exhausted stack.
+    int (*recover)(const PlatCrash *) = crash_recover_fn;
+    if (recover && code != EXCEPTION_STACK_OVERFLOW && (uintptr_t)base != exe && !crash_reporting && recover(&c))
+        for (;;) Sleep(INFINITE);
     crash_begin();
     if (code != EXCEPTION_STACK_OVERFLOW) {
         crash_self_dump(ep);   // a fault in a driver or a DLL reaches only this filter (report.h)
@@ -986,6 +992,16 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
     SetUnhandledExceptionFilter(crash_filter);   // replaces the C runtime's filter; crash_fn never returns
     signal(SIGABRT, abort_signal);
     _set_invalid_parameter_handler(invalid_parameter);
+}
+
+void plat_crash_recover_hook(int (*fn)(const PlatCrash *c)) { crash_recover_fn = fn; }
+
+void plat_test_foreign_fault(void) {
+    typedef SIZE_T(WINAPI * Cmp)(const void *, const void *, SIZE_T);
+    static char probe[16];
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    Cmp cmp = nt ? (Cmp)(void *)GetProcAddress(nt, "RtlCompareMemory") : NULL;
+    if (cmp) cmp((const void *)(uintptr_t)8, probe, sizeof probe);   // reads address 8 inside ntdll
 }
 
 // The game is a console program, but a player never wants a console window: a double click, or a start from the setup
