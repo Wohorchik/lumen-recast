@@ -218,7 +218,8 @@ void vk_dlaa_init(void) {
            driver ? "; the driver needs an update" : "");
 }
 
-int vk_dlaa_available(void) { return vk_dlaa_wanted() && N.available; }
+static int fsr3_scene(void);
+int vk_dlaa_available(void) { return vk_dlaa_wanted() && (N.available || fsr3_scene()); }
 // available, and DLSS has not failed this run: a smaller scene can count on DLSS scaling it up
 
 // ---------------------------------------------------------------- where DLAA runs in TotK's frame
@@ -308,7 +309,7 @@ static struct {
     float cam_blk[64];           // scene_upscaler=fsr3: the whole 256-byte camera block of the frame (projection rows 7-10)
     int cam_blk_ok;
 } D = {.mv_ok = -1, .cfg_seen = ~0u};
-int vk_dlaa_usable(void) { return vk_dlaa_wanted() && N.available && !D.failed; }
+int vk_dlaa_usable(void) { return vk_dlaa_wanted() && (N.available || fsr3_scene()) && !D.failed; }
 
 const VkTexImage *vk_dlaa_swap_img;
 VkImageView vk_dlaa_swap_view;
@@ -318,7 +319,7 @@ VkImageView vk_dlaa_hdr_view;
 // scene_upscaler=fsr3 (cfg.c): FSR 3.1 (vk_fsr3.cpp) takes the scene light, depth, motion vectors and jitter in place of
 // NGX DLSS; it needs no NGX. Off by default.
 static int fsr3_scene(void) {
-    const char *s = cfg_get("SCENE_UPSCALER");
+    const char *s = cfg_get("TOTK_SCENE_UPSCALER");
     return s && !strcmp(s, "fsr3");
 }
 
