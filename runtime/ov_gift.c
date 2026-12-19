@@ -272,9 +272,9 @@ void gift_bcat_file_open(Cpu *c) {
         if ((g->f = fopen(p, "rb"))) via = " via _default/_default";
     }
     if (g->f) {
-        _fseeki64(g->f, 0, SEEK_END);
-        g->size = (int64_t)_ftelli64(g->f);
-        _fseeki64(g->f, 0, SEEK_SET);
+        plat_fseek64(g->f, 0, SEEK_END);
+        g->size = plat_ftell64(g->f);
+        plat_fseek64(g->f, 0, SEEK_SET);
     }
     rt_log("gift: bcat file open %s/%s: %s%s (%lld bytes)", dir, file, g->f ? "found" : "missing", via, (long long)g->size);
     int ok = g->f != NULL;
@@ -294,7 +294,7 @@ void gift_bcat_file_read(Cpu *c) {
     if (buf && off >= 0 && off < g->size) {
         uint64_t want = (uint64_t)(g->size - off);
         if (want > size) want = size;
-        _fseeki64(g->f, off, SEEK_SET);
+        plat_fseek64(g->f, off, SEEK_SET);
         n = fread(buf, 1, (size_t)want, g->f);
     }
     plat_mutex_unlock(&g_lock);

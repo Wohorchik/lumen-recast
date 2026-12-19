@@ -472,7 +472,8 @@ void plat_ipc_close(PlatIpc *p);
 // process. 1 when it started; the caller then exits.
 int plat_restart(void);
 // Starts argv[0] with the arguments argv[1..] (NULL-terminated, UTF-8) in folder cwd, detached from this process: no
-// console, no handle of this one. 1 when it started (the setup window that rebuilds the game, runtime/rebuild.c).
+// console, no handle of this one. A bare argv[0] is looked up on PATH. 1 when it started (the setup window that rebuilds
+// the game, runtime/rebuild.c; the first-start shader preparation, runtime/boot.c).
 int plat_spawn(const char *const *argv, const char *cwd);
 // In a process plat_restart started: waits, at most timeout_ms, until the process that started it has exited. 1 after
 // the wait, -1 on timeout, 0 when there is nothing to wait for (not started by plat_restart, or that process is gone).
@@ -481,5 +482,5 @@ int plat_restart_wait(uint32_t timeout_ms);
 // ---- progress window: a small window with a bar and a line of text, shown while the caller works (first-start shader
 // preparation). Calls poll(ctx, &permille, text, sizeof text) about every 100 ms; poll returns 1 to keep the window and
 // 0 to close it. permille 0..1000 is the bar. Returns 1 when the window ran, 0 when it could not be created (the caller
-// then goes on without it). Windows only; other platforms return 0.
+// then goes on without it). Windows only; platform/linux.c returns 0.
 int plat_progress_window(const char *title, int (*poll)(void *ctx, int *permille, char *text, size_t text_n), void *ctx);

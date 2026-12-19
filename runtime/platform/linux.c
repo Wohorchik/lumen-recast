@@ -1867,10 +1867,21 @@ int plat_spawn(const char *const *argv, const char *cwd) {
     posix_spawnattr_setsigdefault(&at, &all);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID);
     pid_t pid;
-    int e = posix_spawn(&pid, argv[0], &fa, &at, (char *const *)argv, environ);
+    // posix_spawnp: a bare argv[0] ("python3", boot.c's shader preparation) is looked up on PATH, as CreateProcessW
+    // does on Windows; a path with a slash (rebuild.txt) is used as it is.
+    int e = posix_spawnp(&pid, argv[0], &fa, &at, (char *const *)argv, environ);
     posix_spawnattr_destroy(&at);
     posix_spawn_file_actions_destroy(&fa);
     return e == 0;
+}
+
+// The first-start progress window (platform.h) is Win32 only. Without it boot.c waits for the shader preparation
+// itself and logs "prep: no progress window"; an SDL window here would have to stay out of the game window's way.
+int plat_progress_window(const char *title, int (*poll)(void *ctx, int *permille, char *text, size_t text_n), void *ctx) {
+    (void)title;
+    (void)poll;
+    (void)ctx;
+    return 0;
 }
 
 int plat_restart_wait(uint32_t timeout_ms) {

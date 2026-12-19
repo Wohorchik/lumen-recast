@@ -163,6 +163,30 @@ Scripted runs from saves (`tools/run_game.py`) add to the same file. Then:
 writes `build\pgo\pgo-<ver>.profdata` and its record (`.json`: the `recomp/` tree it fits). `make_release.py` ships every
 profile of `build\pgo` in `data\` and warns when a record names another `recomp/` tree than the one released.
 
+## Linux (native build, unverified)
+
+Lumen Recast is played on Windows; on Linux the supported way is Proton (not yet written up). The runtime keeps the
+base project's Linux half: SDL3 for the window, input and menu (`*_sdl.*` in place of `*_win.*`) and
+`runtime/platform/linux.c` for `platform.h`. Status: every `runtime/` file compiles for x86-64 Linux with clang 20 and
+the runtime links except for the symbols the generated `modules.c` supplies. The game itself has not been built or run
+natively.
+
+- clang 19 or later and lld: `runtime/ui/menu.cpp` embeds its font with `#embed`, which clang 18 does not take in C++,
+  and clang 18 also refuses `__builtin_cpu_supports("sha")` in `runtime/sha256.c`.
+- The libraries `build_game.py` links on Linux: Vulkan (loader and headers), SDL3, Opus, libvpx, zstd; the Vulkan
+  Memory Allocator header is fetched into `toolchain/vma/` when the system has none. On Arch, for example:
+
+  ```sh
+  pacman -S --needed clang lld ninja sdl3 opus libvpx zstd vulkan-headers vulkan-icd-loader
+  ```
+
+- A Vulkan 1.3 driver. Linux uses shadow storage by default (`TOTK_SHADOW`), so the GPU's `VK_EXT_external_memory_host`
+  goes unused.
+- Linux 6.7 or later for the write watch (userfaultfd write protection with `PAGEMAP_SCAN`).
+- The first-start shader preparation runs `python3` from PATH (or `LUMEN_PYTHON`) and waits without a progress window,
+  which is Windows only. The setup (`installer/prepare_za.py`) and `tools/prepare_shaders.py` still name Windows files
+  (`SDL3.dll`, `hactool.exe`, `lumen.exe`, `ooz.dll`), so a Linux install from scratch does not work yet.
+
 ## Checks
 
 Before a commit:

@@ -427,9 +427,14 @@ static void prep_splash_start(void) {
     if (plat_file_exists(marker) || !plat_file_exists(script) || !plat_file_exists(list) || !romfs ||
         !plat_file_exists(romfs_bin))
         return;
-    // LUMEN_PYTHON: the Python the launcher bundles (python\python.exe); else whatever "python" is on PATH.
+    // LUMEN_PYTHON: the Python the launcher bundles (python\python.exe); else whatever "python" is on PATH, which on
+    // Linux is "python3" (most distributions ship no "python").
     const char *py = getenv("LUMEN_PYTHON");
+#ifdef _WIN32
     if (!py || !*py) py = "python";
+#else
+    if (!py || !*py) py = "python3";
+#endif
     PrepSplash s;
     memset(&s, 0, sizeof s);
     snprintf(s.progress_file, sizeof s.progress_file, "%s/prep-progress.txt", dir);
