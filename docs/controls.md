@@ -150,4 +150,4 @@ the game must be accepting camera input when the event reaches its camera update
 
 ## RenderDoc capture (blocked)
 
-`TOTK_RDOC=<frame>[,...]` (`runtime/rdoc.c`; `TOTK_RDOC_DIR`, `TOTK_RDOC_DLL`) loads RenderDoc before `vkCreateInstance`. RenderDoc hides `VK_EXT_external_memory_host`, which the back end requires for guest pool imports (`runtime/vk_memory.c`), so device creation fails under it. A capture needs a copy-based pool fallback first.
+`TOTK_RDOC=<frame>[,...]` (`runtime/rdoc.c`; `TOTK_RDOC_DIR`, `TOTK_RDOC_DLL`) loads RenderDoc before `vkCreateInstance`. RenderDoc hides `VK_EXT_external_memory_host` unless its AllowUnsupportedVendorExtensions option is set (`rdoc.c` sets it); guest pool imports need the extension (`runtime/vk_memory.c`). Without it the back end gives CPU-visible pools shadow storage, as on any GPU without the extension (`vk_no_host_import`). Captures on that path are untested.

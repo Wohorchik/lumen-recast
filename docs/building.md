@@ -2,7 +2,8 @@
 
 How to build Lumen Recast, the PC port of Pokémon Legends: Z-A 2.0.2 (game profile `games/za/game.toml`, version name `v202`), from source. The repository grew out of the base project's port of another game, and some tools below still carry that game's versions; each step says which it is.
 
-Windows 10 or later, an x86-64 CPU with SSE4.2, and a GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`. The
+Windows 10 or later, an x86-64 CPU with SSE4.2, and a GPU with Vulkan 1.3; `VK_EXT_external_memory_host` is recommended
+(without it CPU-visible pools get shadow storage, slower and larger, see `vk_no_host_import` in [settings.md](settings.md)). The
 default build targets x86-64-v3 (AVX2/FMA); a CPU without them builds with `--cpu v2` instead and runs slower (see
 "Build"). Allow tens of GB for the work folder: the base project's first game needed about 60 GB, with about 55 GB free while its extraction ran and about 35 GB kept afterwards; Z-A's figures have not been measured here.
 

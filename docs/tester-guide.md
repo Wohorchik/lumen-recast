@@ -8,7 +8,8 @@ from it may be shared.
 
 - Windows 10 or later, an x86-64 CPU with SSE4.2 (AVX2/FMA recommended: they build the default, faster version), about
   60 GB free.
-- A GPU with Vulkan 1.3 and `VK_EXT_external_memory_host`, with a current driver.
+- A GPU with Vulkan 1.3, with a current driver. `VK_EXT_external_memory_host` is recommended: without it the game
+  runs on shadow storage, which costs memory and frame rate.
 - *Pokémon Legends: Z-A* base game (title id `0100F43008C44000`) and the 2.0.2 update (`0100F43008C44800`), dumped from your own Switch as NSP or XCI (NSZ and XCZ, compressed by the nsz tool, are unpacked by the tools).
 - `prod.keys` dumped from your own Switch. Never send it to anyone, and never paste it into a log or an issue.
 
