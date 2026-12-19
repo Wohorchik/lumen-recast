@@ -884,6 +884,10 @@ def main():
                     help='compile the generated code with RT_FPFORM: cheaper exact forms of the FP result check and '
                          'FPCR tests (runtime/simd_fp.h, runtime/simd.h), bit-identical results; on by default, '
                          '--no-fpform builds the plain forms for A/B builds')
+    ap.add_argument('--fpnative', action=argparse.BooleanOptionalAction, default=False,
+                    help='compile the generated code with RT_FPNATIVE: ADD/SUB/MUL/NMUL/DIV/ABD/SQRT/MADD return the host '
+                         'IEEE result without the NaN and smallest-normal check (runtime/simd_fp.h); not bit-exact, '
+                         'directed rounding keeps the check; off by default, --no-fpnative is the explicit default')
     ap.add_argument('--expected', type=Path,
                     help='expected hashes (default games/<game>/expected-v<display version>.json)')
     args = ap.parse_args()
@@ -900,6 +904,8 @@ def main():
         GEN_FLAGS[GEN_FLAGS.index('-O1')] = '-O2'
     if args.fpform:
         GEN_FLAGS.append('-DRT_FPFORM')
+    if args.fpnative:   # generated code only; RT_FLAGS and the runtime are unchanged
+        GEN_FLAGS.append('-DRT_FPNATIVE')
     extracted = None if args.exefs and args.romfs else work_dir() / 'extracted' / args.version
     paths = {'exefs': (args.exefs or extracted / 'exefs').resolve(),
              'romfs': (args.romfs or extracted / 'romfs').resolve(),
