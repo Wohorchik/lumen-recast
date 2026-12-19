@@ -300,26 +300,7 @@ static void ov_show_error(Cpu *c) {
 
 // ==== SDK-internal initialisation (services.c)
 static void ov_diag_startup(Cpu *c) { (void)c; rt_log("diag: host diagnostics"); }
-static void ov_aoc_initialize(Cpu *c) { (void)c; rt_log("aoc: no add-on content"); }
-// 1.4.3's main lists add-on content (MNG services.c host_aoc_list): there is none.
-// int ListAddOnContent(AddOnContentIndex *out, int offset, int count)
-static void ov_aoc_list(Cpu *c) {
-    int offset = (int)arg_x(c, 1), count = (int)arg_x(c, 2);
-    if (offset < 0 || count < 0) rt_fatal("aoc: ListAddOnContent range %d+%d", offset, count);
-    ret_x(c, 0);
-}
-// int CountAddOnContent(): the number of add-on content packages of the running title the user owns and has
-// installed, from aoc:u. Z-A's main counts before listing. The host installs none.
-static void ov_aoc_count(Cpu *c) { ret_x(c, 0); }
-// void GetAddOnContentListChangedEvent(nn::os::SystemEvent *out): aoc:u hands out a readable handle, attached with
-// automatic clear, that the system signals when add-on content is installed or removed while the game runs. Host
-// content never changes, so the event is created and never signalled. nn::os::SystemEvent holds only its
-// SystemEventType, so the object's address is the event's.
-static void ov_aoc_list_changed_event(Cpu *c) {
-    uint64_t ev = arg_x(c, 0);
-    if (!ev) rt_fatal("nn::aoc::GetAddOnContentListChangedEvent: null event");
-    kern_bind_system_event(c, ev, 1);
-}
+// nn::aoc (add-on content): aoc.c
 // void nn::bcat::Initialize(): opens the bcat:u session through which the title reaches its delivery cache, the data
 // Nintendo's servers push to the console (news, event data). The host is an offline console: there is no session to
 // open, and the delivery cache calls answer as for a title whose cache has never been synced. Pokémon Legends: Z-A
@@ -893,11 +874,7 @@ HOST_OVERRIDE("_ZN2nn5album10InitializeEv", ov_album_nop);
 HOST_OVERRIDE("_ZN2nn5album8FinalizeEv", ov_album_nop);
 
 HOST_OVERRIDE("nndiagStartup", ov_diag_startup);
-HOST_OVERRIDE("_ZN2nn3aoc10InitializeEv", ov_aoc_initialize);
-HOST_OVERRIDE("_ZN2nn3aoc16ListAddOnContentEPiii", ov_aoc_list);
-HOST_OVERRIDE("_ZN2nn3aoc17CountAddOnContentEv", ov_aoc_count);
 HOST_OVERRIDE("_ZN2nn4bcat10InitializeEv", ov_bcat_initialize);
-HOST_OVERRIDE("_ZN2nn3aoc31GetAddOnContentListChangedEventEPNS_2os11SystemEventE", ov_aoc_list_changed_event);
 HOST_OVERRIDE("_ZN2nn3err26InitializeContextWriterApiEv", ov_err_context);
 HOST_OVERRIDE("_ZN2nn4pctl10InitializeEv", ov_pctl_initialize);
 HOST_OVERRIDE("_ZN2nn4diag34InitializeApplicationAbortObserverEv", ov_abort_observer);

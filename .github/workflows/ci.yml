@@ -53,6 +53,10 @@ jobs:
         run: |
           CC=gcc python tests/sg_plan_check.py
           CC=clang python tests/sg_plan_check.py
+      - name: Frame generation camera split
+        run: |
+          CC=gcc python tests/fg_camera_check.py
+          CC=clang python tests/fg_camera_check.py
       - name: SPIR-V scan
         run: |
           python tests/spirv_scan_test.py
@@ -81,6 +85,7 @@ jobs:
           python tests/pack_shader_cache_test.py
           python tests/report_collect_test.py
           python tests/updater_test.py
+          python tests/make_za_icons_test.py
 
   python-314:
     name: Python 3.14 tests
@@ -100,6 +105,7 @@ jobs:
         run: |
           python tests/za_recon_test.py
           python tests/ncz_test.py
+          python tests/za_dlc_test.py
 
   launcher-windows:
     name: Windows launcher build and C++ tests

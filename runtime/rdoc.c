@@ -61,7 +61,8 @@ void rdoc_init(void) {
     if (!get_api || get_api(RDOC_API_1_4_1, &a) != 1 || !a) { rt_log("rdoc: RENDERDOC_GetAPI(1.4.1) failed"); return; }
     api = a;
     // Option ids of eRENDERDOC_CaptureOption: 8 RefAllResources, 9 SaveAllInitials, 12 AllowUnsupportedVendorExtensions.
-    // The back end imports guest pages with VK_EXT_external_memory_host, which RenderDoc hides unless 12 is set.
+    // The back end imports guest pages with VK_EXT_external_memory_host, which RenderDoc hides unless 12 is set
+    // (without it the back end falls back to shadow storage, vk_memory.c mirror_mode).
     rt_log("rdoc: AllowUnsupportedVendorExtensions -> %u", api->SetCaptureOptionU32(12, 1));
     api->SetCaptureOptionU32(8, 1);
     api->SetCaptureOptionU32(9, 1);

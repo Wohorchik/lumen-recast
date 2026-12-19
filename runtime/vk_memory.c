@@ -1228,7 +1228,7 @@ static PlatMutex mirror_stat_lock = PLAT_MUTEX_INIT;
 static volatile int64_t m_live_n, m_live_bytes, m_refused_n[MR_N], m_refused_bytes[MR_N];
 static volatile int64_t m_flush_calls, m_flush_bytes, v_pages, v_skipped, v_mismatch;
 
-static void mirror_mode(int discrete) {
+static void mirror_mode(int discrete, int host_import) {
     const char *e = cfg_value("TOTK_MEMORY");
     int mode = discrete ? 1 : 0;   // 0 import, 1 mirror, 2 verify
     const char *why = discrete ? "auto, discrete gpu" : "auto, uma";
@@ -1258,6 +1258,13 @@ static void mirror_mode(int discrete) {
 #else
     shadow_on = !sh || !*sh || strcmp(sh, "0");
 #endif
+    // Without VK_EXT_external_memory_host (or with TOTK_VK_NO_HOST_IMPORT=1) guest memory cannot be imported: every
+    // CPU-visible pool gets shadow storage (import_pool -> shadow_pool), whatever TOTK_SHADOW says (totk f877aae).
+    if (!host_import) {
+        if (!shadow_on) rt_log("mem: no host import (VK_EXT_external_memory_host): shadow storage%s",
+                               sh && *sh ? ", TOTK_SHADOW=0 overridden" : "");
+        shadow_on = 1;
+    }
     if (shadow_on) rt_log("mem: shadow storage: CPU-visible pools are host-visible copies of guest memory, not imports%s",
                           sh && *sh ? " (TOTK_SHADOW)" : "");
     rt_log("mem: mode %s (%s): %s", mode == 2 ? "verify" : mode ? "mirror" : "import", why,
@@ -2083,7 +2090,7 @@ static void vram_log(uint64_t frame) {
 
 // Device class: INTEGRATED -> uma; a discrete GPU with a DEVICE_LOCAL heap of 1 GiB or more beside a
 // heap that is not device-local (host memory) -> discrete; otherwise uma (import everywhere). Sets the mirror mode.
-void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDeviceMemoryProperties *m) {
+void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDeviceMemoryProperties *m, int host_import) {
     int big_local = -1, host_heap = -1;
     for (uint32_t h = 0; h < m->memoryHeapCount; h++) {
         if (m->memoryHeaps[h].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) {
@@ -2119,7 +2126,7 @@ void vk_mem_class_log(const VkPhysicalDeviceProperties *p, const VkPhysicalDevic
                               f & VK_MEMORY_PROPERTY_LAZILY_ALLOCATED_BIT ? " LAZY" : "");
     }
     rt_log("%s", line);
-    mirror_mode(discrete);
+    mirror_mode(discrete, host_import);
 }
 
 // ---------------------------------------------------------------- upload batches and deferred destruction
@@ -2457,7 +2464,13 @@ uint64_t vk_upload_flush(int wait) {
     }
     if (c && wait) {
         while (ninflight && done_seq < seq) {
-            vkWaitForFences(c->device, 1, &inflight[0].fence, VK_TRUE, UINT64_MAX);
+            // retire stops at a fence that is not VK_SUCCESS: a lost device must end here, else this spins forever
+            // with no report (totk-pc-recomp 0fcc728, MIT)
+            VkResult fr = vkWaitForFences(c->device, 1, &inflight[0].fence, VK_TRUE, UINT64_MAX);
+            if (fr != VK_SUCCESS) {
+                vk_device_fault_report(fr);
+                rt_fatal("vk: upload fence wait failed (%d; device lost?)", (int)fr);
+            }
             retire(c, 0);
         }
     }
@@ -2485,8 +2498,13 @@ static void defer(int kind, uint64_t handle, VmaAllocation alloc) {
     // the GPU reached that value, before the submission naming it ran: "write invalid" device faults on NVIDIA. LAS
     // Recomp and Savage Wind Recomp stamp every deferral with the submission being recorded (runtime/nvn/vulkan/
     // textures.c defer: vk_pending_seq).
-    uint64_t tl = tl_noted;
-    if (kind != DEAD_HOST && tl > vk_sync_issued() && tl_noted_here != tl) n_cross_defer++, cross_defer_tl = tl;
+    // Between recordings tl_noted is the last submitted value N, but the present thread submits the blit of N's image
+    // after N with a fence and no timeline signal: an object freed then went at the next collect while the blit could
+    // still read it. The next value's signal follows the blit in queue order: stamp at least that (totk-pc-recomp
+    // f26a928, MIT).
+    uint64_t tl = tl_noted, issued = vk_sync_issued();
+    if (kind != DEAD_HOST && tl > issued && tl_noted_here != tl) n_cross_defer++, cross_defer_tl = tl;
+    if (tl < issued + 1) tl = issued + 1;
     dead[ndead++] = (Dead){kind, handle, alloc, open_active ? open_b.seq : next_seq, tl};
     if (kind != DEAD_HOST)
         rec_check_handle(kind == DEAD_VIEW ? REC_VIEW : kind == DEAD_BUFFER_VMA ? REC_BUFFER : REC_IMAGE, handle, 0, tl,

@@ -92,9 +92,11 @@ int input_pad_layout_pick(const char *setting, int east_labelled_a);
 // LB RB LT RT, Menu, View and a d-pad cross for the other buttons, and the face buttons named by the label of the
 // button the pad layout presses (runtime/romfs.c overlay_init, tools/make_romfs_patches.py --prompts). PC: the key or
 // mouse button the keyboard defaults press each button with, the mouse for the right stick.
-enum { PROMPTS_NINTENDO, PROMPTS_XBOX, PROMPTS_PC, PROMPTS_PS };
-// The prompts for a TOTK_PROMPTS value ("nintendo", "xbox" or "pc", any case). Unset or empty: Xbox while the pad
-// layout setting is "xbox_prompts", else Nintendo.
+// Auto: by the controller (input_prompts_resolve, runtime/input.c): the prompts of the gamepad connected when the game
+// reads them, PC with none.
+enum { PROMPTS_NINTENDO, PROMPTS_XBOX, PROMPTS_PC, PROMPTS_PS, PROMPTS_AUTO };
+// The prompts for a TOTK_PROMPTS value ("nintendo", "xbox", "pc", "ps" or "auto", any case). Unset or empty: Xbox while
+// the pad layout setting is "xbox_prompts", else Nintendo. Pure: auto stays PROMPTS_AUTO here.
 int input_prompts_pick(const char *prompts, const char *pad_layout);
 // The folder next to romfs-index.bin that holds those prompts for a TOTK_PAD_LAYOUT value, NULL for the game's own. The
 // Nintendo layout plays an Xbox pad by position, so its folder names the face buttons the other way round

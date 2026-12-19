@@ -11,7 +11,7 @@
 //   --page start|settings, --section <0-6>, --size <W>x<H>, --scale <1.25>   what the screenshot shows
 //   --set key=value       change a setting as the settings screen would (repeatable; for tests)
 //   --headless save|play  press Save or Play without a window; --result <file> gets one line per step
-//   --base/--update/--keys <file>, --ooz, --autosetup   the setup screen's files; --autosetup starts it, --headless setup runs it
+//   --base/--update/--keys <file>, --dlc <file>, --ooz, --autosetup   the setup screen's files; --autosetup starts it, --headless setup runs it
 //   --demo running|unpack|failed|done   the setup screen in that state (screenshots)
 //   --pos <X>,<Y>         open the window at this screen position (tests keep it off the player's monitor)
 //   --smoke <N>           run the windowed path (Win32 + swap chain) for N frames without showing the window
@@ -121,8 +121,13 @@ static const Choice kRes[] = {{"", "Авто"},
                               {"1920x1080", "1920 × 1080"},
                               {"2560x1440", "2560 × 1440"},
                               {"3840x2160", "3840 × 2160"}};
+static const Choice kZaRes[] = {{"", "Как в игре (1920 × 1080)"},
+                                {"1280x720", "1280 × 720"},
+                                {"1600x900", "1600 × 900"},
+                                {"2560x1440", "2560 × 1440"},
+                                {"3200x1800", "3200 × 1800"},
+                                {"3840x2160", "3840 × 2160"}};
 static const Choice kFps[] = {{"30", "30"}, {"60", "60"}};
-static const Choice kScene[] = {{"off", "Выкл"}, {"fsr3", "FSR 3"}};
 static const Choice kDlss[] = {{"dlaa", "DLAA (рекомендуется)"},
                                {"quality", "DLSS Качество"},
                                {"balanced", "DLSS Баланс"},
@@ -135,7 +140,8 @@ static const Choice kMenuLang[] = {{"", "Как в Windows"}, {"ru", "Русск
 static const Choice kPrompts[] = {{"nintendo", "Nintendo (как в игре)"},
                                   {"xbox", "Xbox"},
                                   {"ps", "PlayStation"},
-                                  {"pc", "Клавиатура и мышь"}};
+                                  {"pc", "Клавиатура и мышь"},
+                                  {"auto", "Авто (по геймпаду)"}};
 static const Choice kChannels[] = {{"stereo", "Стерео"}, {"5.1", "5.1"}, {"auto", "Как в Windows"}};
 
 #define CH(a) a, (int)(sizeof a / sizeof *a)
@@ -158,16 +164,17 @@ static Item g_items[] = {
     {"output_res", "display", P_MAIN, K_CHOICE, "Размер окна",
      "Авто — по размеру экрана. На чёткость 3D не влияет.", CH(kRes), 0, 0, ""},
     {"fullscreen", "display", P_MAIN, K_BOOL, "Полный экран", "F11 в игре тоже переключает.", nullptr, 0, 0, 0, "0"},
-    {"fps_limit", "frame rate", P_MAIN, K_CHOICE, "Лимит кадров", "Выше 60 эта игра не работает.",
+    {"fps_limit", "frame rate", P_MAIN, K_CHOICE, "Лимит кадров",
+     "Выше 60 — экспериментально: za_highfps = 1 в lumen.ini.",
      CH(kFps), 0, 0, "60"},
     {"vk_present", "display", P_MAIN, K_CHOICE, "Вывод кадров", "VSync убирает разрывы кадра.",
      CH(kPresent), 0, 0, "mailbox"},
     {"dlaa", "display", P_GFX, K_BOOL, "DLAA (сглаживание NVIDIA)",
-     "Видеокарты RTX и nvngx_dlss.dll рядом с игрой.", nullptr, 0, 0, 0, "0"},
+     "Видеокарты RTX и nvngx_dlss.dll рядом с игрой.", nullptr, 0, 0, 0, "1"},   // runtime/cfg.c: DLAA defaults to 1
     {"dlss", "display", P_GFX, K_CHOICE, "Режим DLSS", "Кроме DLAA режимы рисуют 3D меньше (новое, проверено мало). Нужен включённый DLAA.",
      CH(kDlss), 0, 0, "dlaa"},
-    {"scene_upscaler", "display", P_GFX, K_CHOICE, "Масштабирование FSR", "Выкл — без FSR. FSR 3 — апскейлер сцены.",
-     CH(kScene), 0, 0, "off"},
+    {"za_res", "display", P_GFX, K_CHOICE, "Внутреннее разрешение",
+     "В каком размере игра рисует кадр. Выше 1080p чётче, но тяжелее для видеокарты.", CH(kZaRes), 0, 0, ""},
     {"fxaa", "display", P_GFX, K_BOOL, "Сглаживание игры (FXAA)", "С DLAA не нужно.", nullptr, 0, 0, 0,
      "1"},
     {"perf_overlay", "display", P_GFX, K_CHOICE, "Счётчик кадров", "F10 в игре переключает.",
@@ -177,10 +184,12 @@ static Item g_items[] = {
     {"mouse_sens", "input", P_INPUT, K_FLOAT, "Чувствительность мыши", "0 выключает камеру мышью.", nullptr, 0, 0, 10,
      "1"},
     {"prompts", "input", P_INPUT, K_CHOICE, "Значки подсказок",
-     "Для клавиатуры — «Клавиатура и мышь». При запуске.", CH(kPrompts), 0, 0, "nintendo"},
+     "Авто — по геймпаду при запуске игры, без него клавиатура.", CH(kPrompts), 0, 0, "nintendo"},
     {"volume", "audio", P_AUDIO, K_INT, "Громкость", "Поверх громкости игры.", nullptr, 0, 0, 100, "100"},
     {"audio_channels", "audio", P_AUDIO, K_CHOICE, "Каналы", "Применяется при запуске.", CH(kChannels), 0, 0,
      "stereo"},
+    {"ultrawide", "display", P_GFX, K_BOOL, "Сверхширокий экран (21:9, 32:9)",
+     "Окно шире 16:9: мир на всю ширину, интерфейс в середине. Экспериментально.", nullptr, 0, 0, 0, "0"},
     {"exefs", "files", P_PATHS, K_PATH, "Папка exefs", "Пусто — рядом с игрой. Нужен main.npdm.", nullptr,
      0, 0, 0, ""},
     {"romfs", "files", P_PATHS, K_PATH, "Папка romfs", "Пусто — рядом с игрой. Нужен romfs.bin.", nullptr,
@@ -204,10 +213,28 @@ struct Game {
     IniFile ini;
     bool ini_ok = true;
     std::vector<std::string> problems;   // missing files, in Russian, empty when ready
-    bool has_dlss = false;
+    bool has_dlss = false;     // DLSS can run: nvngx_dlss.dll beside the game and an NVIDIA adapter (has_nvidia)
+    bool has_dlss_dll = false; // nvngx_dlss.dll beside the game
+    bool has_nvidia = false;   // an NVIDIA adapter (DXGI VendorId 0x10DE); NGX does not load on AMD or Intel
     bool installed = false;   // lumen.exe, ExeFS, RomFS and its index are in place: the setup has nothing left to do
 };
 static Game g_game;
+
+// Any hardware adapter by NVIDIA (VendorId 0x10DE). The runtime picks its GPU itself (gpu_index), so one is enough;
+// with none, DLSS and DLAA cannot run, whatever DLL lies beside the game.
+static bool nvidia_adapter() {
+    IDXGIFactory1 *f = nullptr;
+    if (FAILED(CreateDXGIFactory1(__uuidof(IDXGIFactory1), (void **)&f)) || !f) return false;
+    bool found = false;
+    IDXGIAdapter1 *a = nullptr;
+    for (UINT i = 0; !found && f->EnumAdapters1(i, &a) != DXGI_ERROR_NOT_FOUND; i++) {
+        DXGI_ADAPTER_DESC1 d;
+        if (SUCCEEDED(a->GetDesc1(&d)) && !(d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && d.VendorId == 0x10DE) found = true;
+        a->Release();
+    }
+    f->Release();
+    return found;
+}
 
 static std::wstring path_setting(const char *key, const wchar_t *def) {
     std::string v;
@@ -252,7 +279,9 @@ static void check_files() {
     if (g.dir.size() >= 13 && g.dir.compare(g.dir.size() - 13, 13, L"lumen-prepare") == 0 &&
         !file_exists(g.dir + L"\\.lumen-ready"))
         g.installed = false;
-    g.has_dlss = file_exists(g.dir + L"\\nvngx_dlss.dll");
+    g.has_dlss_dll = file_exists(g.dir + L"\\nvngx_dlss.dll");
+    g.has_nvidia = nvidia_adapter();
+    g.has_dlss = g.has_dlss_dll && g.has_nvidia;
 }
 
 static bool legacy_xbox_prompts() {
@@ -964,8 +993,9 @@ static void start_status(float x, float wrap) {
     else if (g_game.problems.empty()) pill("файлы игры найдены", C_OK, IM_COL32(32, 69, 47, 230));
     else pill("не хватает файлов", C_WARN, IM_COL32(74, 46, 26, 230));
     ImGui::SameLine();
-    std::string dlaa = eff(g_items[4]) == "1" ? (g_game.has_dlss ? "DLAA включён" : "DLAA: нет nvngx_dlss.dll")
-                                              : "DLAA выключен";
+    std::string dlaa = !g_game.has_dlss_dll ? "DLAA: нет nvngx_dlss.dll"
+                       : !g_game.has_nvidia ? "DLAA: нужна видеокарта NVIDIA"
+                       : eff(g_items[4]) == "1" ? "DLAA включён" : "DLAA выключен";
     pill(dlaa.c_str(), C_INK, IM_COL32(51, 57, 63, 230));
     if (g_run.finished) {
         ImGui::SameLine();
@@ -1099,7 +1129,7 @@ static void screen_start_art(ImVec2 size, float s) {
         st += (i ? ", " : " ") + (p.compare(0, 7, "нет ") == 0 ? p.substr(7) : p);
     }
     if (!g_game.installed) st = "Игра не установлена";
-    else if (eff(g_items[4]) == "1") st += g_game.has_dlss ? " · DLAA" : " · DLAA: нет nvngx_dlss.dll";
+    else if (g_game.has_dlss && eff(g_items[4]) == "1") st += " · DLAA";   // DLAA is on by default: no note without it
     if (g_run.finished)
         st += g_run.code == 0 ? " · игра закрыта" : " · игра завершилась с кодом " + std::to_string(g_run.code);
     ImU32 dot = g_game.problems.empty() && (!g_run.finished || g_run.code == 0) ? IM_COL32(126, 200, 150, 255) : C_WARN;
@@ -1187,7 +1217,8 @@ static void row_widget(Item &it, float s) {
         ImGui::EndDisabled();
         if (dis) {
             ImGui::PushFont(f_small);
-            ImGui::TextColored(ImColor(C_WARN).Value, "нет nvngx_dlss.dll рядом с игрой");
+            ImGui::TextColored(ImColor(C_WARN).Value, !g_game.has_dlss_dll ? "нет nvngx_dlss.dll рядом с игрой"
+                                                                         : "нужна видеокарта NVIDIA RTX");
             ImGui::PopFont();
         }
         break;
@@ -1196,7 +1227,7 @@ static void row_widget(Item &it, float s) {
         const char *preview = cur.c_str();
         for (int i = 0; i < it.n_choices; i++)
             if (cur == it.choices[i].value) preview = it.choices[i].label;
-        bool dis = !strcmp(it.key, "dlss") && !g_game.has_dlss;   // DLSS needs nvngx_dlss.dll beside the game
+        bool dis = !strcmp(it.key, "dlss") && !g_game.has_dlss;   // DLSS needs nvngx_dlss.dll and an NVIDIA adapter
         ImGui::BeginDisabled(dis);
         if (ImGui::BeginCombo("##v", preview)) {
             for (int i = 0; i < it.n_choices; i++) {
@@ -1453,6 +1484,7 @@ struct Pick {
     bool ok = false;
 };
 static Pick g_pick[3];   // 0 the base game, 1 the 2.0.2 update, 2 prod.keys
+static std::wstring g_dlc;   // --dlc <file>: the Mega Dimension DLC, passed on to prepare_za.py (no row on the screen yet)
 enum SetupState { SU_IDLE, SU_RUNNING, SU_DONE, SU_FAILED };
 static SetupState g_su = SU_IDLE;
 static PrepareProc g_su_proc;
@@ -1565,6 +1597,7 @@ static void setup_start() {
     std::wstring tail = L" --base \"" + g_pick[0].path + L"\" --update \"" + g_pick[1].path + L"\" --keys \"" +
                         g_pick[2].path + L"\"";
     if (g_su_ooz && !file_exists(ooz_path())) tail += L" --ooz-consent";
+    if (!g_dlc.empty()) tail += L" --dlc \"" + g_dlc + L"\"";   // a DLC failure does not fail the setup
     std::string err;
     int code = 0;
     g_su_proc = PrepareProc();
@@ -2261,6 +2294,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (a == L"--base" && more) g_pick[0].path = argv[++i];
         else if (a == L"--update" && more) g_pick[1].path = argv[++i];
         else if (a == L"--keys" && more) g_pick[2].path = argv[++i];
+        else if (a == L"--dlc" && more) g_dlc = argv[++i];
         else if (a == L"--ooz") g_su_ooz = true;
         else if (a == L"--autosetup") g_autosetup = true;
         else if (a == L"--demo" && more) demo = argv[++i];

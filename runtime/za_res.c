@@ -3,6 +3,11 @@
 //   0x7001b2fc30 (config read): the info struct's output size (+0x10 w, +0x18 h), the docked screen sizes table
 //                0x70031a14e0 and the target size constants (1920x1080 -> w x h, only where they hold 1920x1080).
 //   0x7000f59970 (scene renderer): the scene's resolution scale (+0x24c0) is corrected by 1920 / w and 1080 / h.
+// TOTK_ULTRAWIDE=1 (off by default; read at start): a window wider than 16:9 (fullscreen: the display) makes the screen
+// that shape, Hor+ - the same height (TOTK_ZA_RES's, else 1080), the world seen wider. The scene cameras of the game's
+// 16:9 get the screen's aspect (0x70018cff60, below) and the interface stays in a centred 16:9 box (vk_exec_draw.c
+// wide_box). After LZA-Recomp b228d46 (MIT).
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -18,6 +23,10 @@
 #define ZA_RES_SCALE 0x7000f59970ull
 #define ZA_SCREEN_SIZES 0x70031a14e0ull   // u32: handheld w, docked w, handheld h, docked h (1280, 1920, 720, 1080)
 #define ZA_PAGE 4096ull
+#define ZA_CAM_UPDATE 0x70018cff60ull   // the render camera update (x0 = the camera): +0x19c field of view, +0x1a0 aspect
+
+int gfx_cfg_fullscreen(void);              // (gfx_present.c) TOTK_FULLSCREEN
+void gfx_cfg_window_size(int *w, int *h);  // (gfx_present.c) TOTK_WINDOW_SIZE
 
 static float g_scene_f = 1.0f;
 static uint64_t g_sw = 1920, g_sh = 1080;   // the screen size asked for (TOTK_ZA_RES)
@@ -32,7 +41,7 @@ void za_res_config(uint64_t info) {
     if (g_sw == 1920 && g_sh == 1080) return;
     uint64_t *w = (uint64_t *)(uintptr_t)(info + 0x10), *h = (uint64_t *)(uintptr_t)(info + 0x18);
     *w = g_sw, *h = g_sh;
-    rt_log("[za] screen %llux%llu (TOTK_ZA_RES; the game draws its scene and upscales to it)",
+    rt_log("[za] screen %llux%llu (TOTK_ZA_RES / TOTK_ULTRAWIDE; the game draws its scene and upscales to it)",
            (unsigned long long)g_sw, (unsigned long long)g_sh);
     uint32_t *t = (uint32_t *)(uintptr_t)ZA_SCREEN_SIZES;
     if (t[1] == 1920 && t[3] == 1080 && prot_rw(ZA_SCREEN_SIZES, 16)) {
@@ -64,32 +73,97 @@ static int res_scale_hook(Cpu *c, uint64_t addr) {
     return 1;
 }
 
-// The screen size asked for by TOTK_ZA_RES (the output size resolution.c then works with); 0 when unset.
-int za_res_screen(unsigned *w, unsigned *h) {   // (read from the setting itself: resolution.c asks before res_init)
+// TOTK_ZA_RES as <w>x<h> in range (multiples of 8); 0 when unset or not valid.
+static int za_res_parse(unsigned *w, unsigned *h) {
     const char *r = cfg_get("TOTK_ZA_RES");
     unsigned rw = 0, rh = 0;
     char tail;
     if (!r || !*r || sscanf(r, "%ux%u%c", &rw, &rh, &tail) != 2 || rw < 1280 || rh < 720 || rw > 7680 || rh > 4320) return 0;
-    rw &= ~7u, rh &= ~7u;
+    *w = rw & ~7u, *h = rh & ~7u;
+    return 1;
+}
+
+// TOTK_ULTRAWIDE: the shape the screen takes - the display's when fullscreen, else the window's (TOTK_WINDOW_SIZE), as
+// the game starts (both RESTART: the game makes its targets once). 0 when off or not wider than 16:9 (a taller window
+// keeps 16:9, with bars).
+static double wide_aspect(void) {
+    static int done;
+    static double a;
+    if (done) return a;
+    done = 1;
+    if (!cfg_bool("TOTK_ULTRAWIDE")) return a = 0;
+    int w = 0, h = 0;
+    if (!gfx_cfg_fullscreen() || !plat_screen_size(&w, &h) || w <= 0 || h <= 0) gfx_cfg_window_size(&w, &h);
+    double r = h > 0 ? (double)w / h : 0;
+    if (r <= 16.0 / 9.0 * 1.005) {
+        rt_log("[za] ultrawide: the %s is %dx%d, not wider than 16:9 - 16:9 as before", gfx_cfg_fullscreen() ? "display" : "window", w, h);
+        return a = 0;
+    }
+    return a = r;
+}
+
+// The screen size: TOTK_ZA_RES's (else the game's 1920x1080), made as wide as the window by TOTK_ULTRAWIDE (its
+// height kept; one TOTK_ZA_RES already wider than 16:9 stays). 0 when it is the game's own 1920x1080.
+static int screen_size(unsigned *w, unsigned *h) {
+    unsigned rw = 1920, rh = 1080;
+    za_res_parse(&rw, &rh);
+    double a = wide_aspect();
+    if (a > 0 && (double)rw / rh <= 16.0 / 9.0 * 1.005) {
+        rw = (unsigned)(rh * a + 0.5) & ~7u;
+        if (rw > 7680) rh = (unsigned)(rh * 7680.0 / rw) & ~7u, rw = 7680;
+    }
     if (rw == 1920 && rh == 1080) return 0;
     *w = rw, *h = rh;
     return 1;
 }
 
-// Called from res_init (resolution.c) before the guest runs. Nothing changes unless TOTK_ZA_RES=<w>x<h> or
-// TOTK_RENDER_SCALE=<pct> is valid.
+// The screen size asked for by TOTK_ZA_RES / TOTK_ULTRAWIDE (the output size resolution.c then works with); 0 when unset.
+int za_res_screen(unsigned *w, unsigned *h) {   // (read from the settings themselves: resolution.c asks before res_init)
+    return screen_size(w, h);
+}
+
+// TOTK_ULTRAWIDE on and the screen wider than 16:9: its size (the interface goes into a centred 16:9 box of it); else 0.
+int za_wide_box(unsigned *w, unsigned *h) {
+    static int on = -1;
+    static unsigned bw, bh;
+    if (on < 0) on = wide_aspect() > 0 && screen_size(&bw, &bh) && (double)bw / bh > 16.0 / 9.0 * 1.005;
+    if (on) *w = bw, *h = bh;
+    return on;
+}
+
+// Ultrawide: the render camera update serves every camera of a frame - the scene's, the shadows', reflections' - and
+// builds each one's projection from its vertical field of view and its aspect inside, so the aspect is set before it
+// runs, on the cameras at the game's 16:9 only (a shadow map's or a reflection's of another shape keep theirs). Hor+:
+// the vertical field of view stays, the sides see more.
+static float g_wide_cam;
+static int wide_cam_hook(Cpu *c, uint64_t addr) {
+    (void)addr;
+    float *a = (float *)(uintptr_t)(c->x[0] + 0x1a0);
+    if (fabsf(*a - 16.0f / 9.0f) < 0.002f) {
+        static int said;
+        if (!said++) rt_log("[za] ultrawide: scene camera aspect %.4f -> %.4f (field of view %.1f degrees high)", *a,
+                            g_wide_cam, a[-1] * 57.29578f);
+        *a = g_wide_cam;
+    }
+    return 0;   // the body runs, with the aspect set
+}
+
+// Called from res_init (resolution.c) before the guest runs. Nothing changes unless TOTK_ZA_RES=<w>x<h> is valid or
+// TOTK_ULTRAWIDE=1 with a window wider than 16:9.
 void za_res_init(void) {
     const char *r = cfg_get("TOTK_ZA_RES");
-    if (!r || !*r) return;
     unsigned w = 0, h = 0;
-    char tail;
-    if (sscanf(r, "%ux%u%c", &w, &h, &tail) != 2 || w < 1280 || h < 720 || w > 7680 || h > 4320) {
+    if (r && *r && !za_res_parse(&w, &h))
         rt_log("[za] TOTK_ZA_RES=%s is not <width>x<height> in 1280x720..7680x4320; off", r);
-        return;
-    }
-    g_sw = w & ~7u, g_sh = h & ~7u;
-    if (g_sw == 1920 && g_sh == 1080) return;
+    if (!screen_size(&w, &h)) return;
+    g_sw = w, g_sh = h;
     rt_register_fnhook_at(ZA_RES_SCALE, res_scale_hook);
-    rt_log("[za] TOTK_ZA_RES=%llux%llu: hooks at config read and scene scale", (unsigned long long)g_sw,
-           (unsigned long long)g_sh);
+    rt_log("[za] screen %llux%llu: hooks at config read and scene scale", (unsigned long long)g_sw, (unsigned long long)g_sh);
+    unsigned bw, bh;
+    if (za_wide_box(&bw, &bh)) {
+        g_wide_cam = (float)((double)bw / bh);
+        rt_register_fnhook_at(ZA_CAM_UPDATE, wide_cam_hook);
+        rt_log("[za] ultrawide: screen %ux%u, %.3f x 16:9, scene camera aspect %.4f; interface in a centred 16:9 box", bw,
+               bh, (double)bw / bh / (16.0 / 9.0), (double)g_wide_cam);
+    }
 }

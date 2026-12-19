@@ -481,6 +481,8 @@ uint64_t plat_counter_hz(void) { return 1000000000u; }
 // inherit it from the thread that creates them.
 void plat_timer_1ms(void) { prctl(PR_SET_TIMERSLACK, 1000ul, 0, 0, 0); }
 
+unsigned plat_power_full(void) { return 0; }   // Windows only (EcoQoS)
+
 // clock_nanosleep wakes within the timer slack (50 us by default) of its deadline; the last PLAT_SPIN_NS are spent
 // yielding so the deadline is met closely, as on Windows.
 #define PLAT_SPIN_NS 100000u
@@ -971,6 +973,12 @@ void plat_mem_fault_hook(int (*fn)(uint64_t addr)) {
     fault_hook = fn;
     fault_install();
 }
+
+void plat_null_read_hook(int (*fn)(uintptr_t rip)) { (void)fn; }
+
+// A signal handler cannot take a driver's crash over (platform.h): the crash is reported as before.
+void plat_crash_recover_hook(int (*fn)(const PlatCrash *c)) { (void)fn; }
+void plat_test_foreign_fault(void) {}
 
 void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
     crash_fn = fn;
@@ -1861,10 +1869,21 @@ int plat_spawn(const char *const *argv, const char *cwd) {
     posix_spawnattr_setsigdefault(&at, &all);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID);
     pid_t pid;
-    int e = posix_spawn(&pid, argv[0], &fa, &at, (char *const *)argv, environ);
+    // posix_spawnp: a bare argv[0] ("python3", boot.c's shader preparation) is looked up on PATH, as CreateProcessW
+    // does on Windows; a path with a slash (rebuild.txt) is used as it is.
+    int e = posix_spawnp(&pid, argv[0], &fa, &at, (char *const *)argv, environ);
     posix_spawnattr_destroy(&at);
     posix_spawn_file_actions_destroy(&fa);
     return e == 0;
+}
+
+// The first-start progress window (platform.h) is Win32 only. Without it boot.c waits for the shader preparation
+// itself and logs "prep: no progress window"; an SDL window here would have to stay out of the game window's way.
+int plat_progress_window(const char *title, int (*poll)(void *ctx, int *permille, char *text, size_t text_n), void *ctx) {
+    (void)title;
+    (void)poll;
+    (void)ctx;
+    return 0;
 }
 
 int plat_restart_wait(uint32_t timeout_ms) {

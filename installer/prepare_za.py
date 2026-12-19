@@ -1,6 +1,7 @@
 """Headless --prepare for Pokemon Legends: Z-A 2.0.2, called by LumenRecast.exe --prepare (and by RecompLauncher's prepare step).
 
-  python installer/prepare_za.py --base GAME.nsz --update UPDATE.nsz --keys prod.keys [--out DIR]
+  python installer/prepare_za.py --base GAME.nsz --update UPDATE.nsz --keys prod.keys [--dlc DLC.nsp] [--out DIR]
+  python installer/prepare_za.py --dlc-only --dlc DLC.nsp --keys prod.keys [--out DIR]   (DLC added to a ready game)
 
 Steps, each stopping with its own exit code:
   0  ready: the game is built in --out (the folder LumenRecast.exe starts the game from)
@@ -14,12 +15,21 @@ Steps, each stopping with its own exit code:
 Every failure also writes a short Russian explanation to logs/prepare-error.txt of --root, which the launcher shows.
 It is fixed text: never an exception's text, which could quote the player's files or keys.
 
+The Mega Dimension DLC (--dlc, optional) is unpacked by tools/za_dlc.py after the RomFS. Its failure does not fail the
+setup: the game is built without the DLC, and logs/prepare-dlc.txt of --root holds the Russian line for the launcher
+(the line also says when the DLC is in place). With --dlc-only only that step runs, on a game folder that is ready,
+and a failure is exit code 4 with the same line in logs/prepare-error.txt too.
+
 Layout of --out after a successful run (the game folder):
   lumen.exe, totk-*.dll and the runtime's files from build_game.py, romfs-index.bin
   exefs/                 the 2.0.2 ExeFS (main, main.npdm, rtld, sdk)
   romfs/                 romfs.bin and index.json of the base game with the 2.0.2 update merged
+  aoc/0100f43008c45002/  the Mega Dimension DLC's RomFS (keyfile.dat), only with --dlc; aoc/dlc-report.json
   tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader preparation (needs ooz/ooz.pyd, fetched with --ooz-consent)
   pipeline-keys-starter.bin  the starter pipeline key set (280 records)
+  ui-icons-<style>.bin   the button prompt tables (pc, ps, ps-label, xbox, xbox-label: runtime/ui_icons.c), drawn by
+                         tools/make_za_icons.py from the player's own RomFS; needs ooz, so only with --ooz-consent.
+                         A failure here leaves the game's own prompts and does not fail the setup.
   .lumen-ready           written last, only after the build succeeded
 
 The release folder (--root) carries everything this needs: tools/, recomp/, games/, runtime/ (libtotkrt.a and the
@@ -62,6 +72,36 @@ def fail(root, code, why):
     except OSError:
         pass   # the launcher then shows the exit code
     return code
+
+
+def dlc_note(root, text):
+    """logs/prepare-dlc.txt: the launcher's line about the DLC (written on success and on failure)."""
+    try:
+        (root / 'logs').mkdir(parents=True, exist_ok=True)
+        (root / 'logs' / 'prepare-dlc.txt').write_text(text, encoding='utf-8')
+    except OSError:
+        pass
+
+
+def add_dlc(root, dlc, keys, out, work):
+    """Unpacks the player's Mega Dimension DLC into out/aoc/; returns None or the player's line on failure."""
+    import za_dlc
+    if za_dlc.installed(out):
+        print(f'prepare: DLC already in {za_dlc.target_folder(out)}; unpacking it again from {dlc.name}')
+    try:
+        za_dlc.extract(dlc, keys, out, work, log=lambda line: print(f'prepare: {line}', flush=True))
+    except za_dlc.DlcError as e:
+        print(f'prepare: DLC not added ({e.kind}): {no_secrets(e)}', file=sys.stderr)
+        dlc_note(root, e.player + ' Игра установлена без DLC.')
+        return e.player
+    except (SystemExit, Exception) as e:   # NSZ unpacking, disk errors: the game itself is not affected
+        print(f'prepare: DLC not added: {no_secrets(e)}', file=sys.stderr)
+        why = ('Не удалось распаковать DLC. Проверьте, что выбран свой дамп DLC Mega Dimension и свой prod.keys. '
+               'Игра установлена без DLC.')
+        dlc_note(root, why)
+        return why
+    dlc_note(root, 'DLC Mega Dimension установлено. На титульном экране игры должно появиться сообщение о готовом DLC.')
+    return None
 
 
 def no_secrets(e):
@@ -149,6 +189,51 @@ def fetch_ooz(root, out, consent):
         print(f'prepare: ooz not fetched: {e}', file=sys.stderr, flush=True)
 
 
+# Bump with a change to how the tables are drawn that the script's bytes do not show (the stamp hashes the script).
+ICONS_VERSION = 1
+ICONS_STAMP = 'ui-icons.stamp'
+
+
+def icons_stamp(root, romfs):
+    """The drawing script, its version and the RomFS the tables were drawn from: a new release or another dump draws them
+    again, a rebuild with the same ones skips the ~30 s survey."""
+    h = hashlib.sha256(f'{ICONS_VERSION}\0'.encode())
+    h.update((root / 'tools' / 'make_za_icons.py').read_bytes())
+    index = romfs / 'index.json'
+    h.update(index.read_bytes() if index.is_file() else b'-')
+    return h.hexdigest()
+
+
+def make_prompt_icons(root, out, romfs):
+    """The button prompt tables next to romfs-index.bin (out). Never fails the setup: without them the game shows its
+    own prompts, and the F1 menu says the files are missing. Returns True when the tables are there."""
+    import make_za_icons
+    styles = list(make_za_icons.STYLES)
+    stamp_file = out / ICONS_STAMP
+    try:
+        stamp = icons_stamp(root, romfs)
+    except OSError as e:
+        print(f'prepare: warning: button prompts skipped ({e})', file=sys.stderr, flush=True)
+        return False
+    have = all((out / f'ui-icons-{st}.bin').is_file() for st in styles)
+    if have and stamp_file.is_file() and stamp_file.read_text(encoding='ascii').strip() == stamp:
+        return True
+    ooz_dir = out / 'ooz'
+    if not (ooz_dir / 'ooz.pyd').is_file() and not any(ooz_dir.glob('ooz*.so')):
+        print('prepare: no ooz, so no Xbox, PlayStation or keyboard button prompts (the game keeps its own)', flush=True)
+        return False
+    romfs_bin, index_json = romfs / 'romfs.bin', romfs / 'index.json'
+    print('prepare: drawing the button prompts (Xbox, PlayStation, keyboard)...', flush=True)
+    stamp_file.unlink(missing_ok=True)
+    try:
+        make_za_icons.make_all(str(romfs_bin), str(index_json), str(out), str(ooz_dir), styles)
+    except (SystemExit, Exception) as e:   # the game still runs with its own prompts
+        print(f'prepare: warning: the button prompts were not drawn: {no_secrets(e)}', file=sys.stderr, flush=True)
+        return False
+    stamp_file.write_text(stamp + '\n', encoding='ascii')
+    return True
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--root', type=Path, default=HERE.parent, help='the release folder (or the repository)')
@@ -167,6 +252,9 @@ def main(argv=None):
     ap.add_argument('--runtime-lib', type=Path, help='libtotkrt.a (default: runtime/libtotkrt.a of the release)')
     ap.add_argument('--check-only', action='store_true', help='only the version check and the local hash file')
     ap.add_argument('--ooz-consent', action='store_true', help='the player agreed to download ooz (GPLv3, PyPI) for the warm-up')
+    ap.add_argument('--no-prompts', action='store_true', help='skip drawing the Xbox, PlayStation and keyboard prompts')
+    ap.add_argument('--dlc', type=Path, help="the player's Mega Dimension DLC NSP/NSZ (data id 0100F43008C45002), optional")
+    ap.add_argument('--dlc-only', action='store_true', help='only unpack --dlc into a game folder that is ready')
     a = ap.parse_args(argv)
 
     root = a.root.resolve()
@@ -185,6 +273,18 @@ def main(argv=None):
         if given and not given.is_file():
             print(f'prepare: {given}: no such file', file=sys.stderr)
             return fail(root, MISSING, f'Файл не найден: {given}')
+    if (a.dlc or a.dlc_only) and not (a.dlc and a.keys):
+        print('prepare: --dlc needs --keys (and --dlc-only needs --dlc)', file=sys.stderr)
+        return fail(root, MISSING, 'Для DLC укажите файл DLC Mega Dimension и prod.keys.')
+    if a.dlc_only:
+        if not a.dlc.is_file():
+            print(f'prepare: {a.dlc}: no such file', file=sys.stderr)
+            return fail(root, MISSING, f'Файл не найден: {a.dlc}')
+        if not (out / READY_MARKER).is_file():
+            print(f'prepare: {out} is not a ready game folder; run the full setup with --dlc', file=sys.stderr)
+            return fail(root, MISSING, 'Сначала установите игру, потом добавляйте DLC.')
+        why = add_dlc(root, a.dlc, a.keys, out, work)
+        return fail(root, EXTRACT_FAILED, why) if why else OK
     if not a.check_only:
         extracted = a.romfs is not None or (out / 'romfs' / 'index.json').is_file()
         why = pc_problem([out, work], SPACE_REBUILD if extracted else SPACE_FULL)
@@ -259,6 +359,10 @@ def main(argv=None):
                 print('prepare: extracting the RomFS failed', file=sys.stderr)
                 return fail(root, EXTRACT_FAILED, extract_hint(''))
 
+    # ---- the Mega Dimension DLC, when given: its failure leaves the game without it, the setup goes on
+    if a.dlc:
+        add_dlc(root, a.dlc, a.keys, out, work)
+
     # ---- lift the 2.0.2 ExeFS to C (recomp/gen.py), unless a lifted folder was given
     gen = a.gen
     if gen is None:
@@ -292,6 +396,10 @@ def main(argv=None):
     if subprocess.run(cmd).returncode != 0:
         print('prepare: build_game.py failed', file=sys.stderr)
         return fail(root, BUILD_FAILED, 'Сборка игры не удалась. Закройте игру, если она запущена, и повторите.')
+
+    # ---- the button prompt tables (after the build: it does not need them, and a failure here costs only the prompts)
+    if not a.no_prompts:
+        make_prompt_icons(root, out, romfs)
 
     # The unpacked NSPs are large and only the extraction needed them.
     if work.is_dir():

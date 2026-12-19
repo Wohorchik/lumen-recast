@@ -17,6 +17,7 @@
 #include "nvn_api.h"
 #include "nvn_hmap.h"
 #include "nvn_tex.h"
+#include "vk.h"   // vk_sync_issued, vk_sync_fence_wait (69e79dd)
 #include "platform/platform.h"
 
 // ---------- Descriptor pools
@@ -465,6 +466,31 @@ NVN_API(nvnProgramFinalize) {
     prog_release(o);
     o->magic = 0;
 }
+// Scarlet and Violet create a program well before its first draw: a battle's move effects at the battle's start, an
+// area's at its load. Their vertex and fragment shaders are queued for translation then, with the default answers
+// (every texture a 2D texture, float inputs and outputs: the bind state of most draws, as tools/prepare_shaders.py
+// prepares TotK's), behind every draw's own translation (gfx_shader_ahead). Without it a move's first use translated
+// its effect's shaders while the effect played, and the effect's draws were skipped until then: the move looked
+// invisible the first time. The first draw still translates a variant with other answers. From Tera-recomp e919eb3
+// (MIT), where it is on for Scarlet and Violet; here off by default, TOTK_SHADER_AHEAD=1 turns it on (not yet tried on
+// Z-A, whose shaders are also prepared at setup, tools/prepare_shaders.py).
+static void prog_ahead(const prog_t *o) {
+    static int on = -1;
+    if (on < 0) on = rt_knob("SHADER_AHEAD", "0");
+    if (!RT_KNOB_ON(on)) return;
+    for (uint32_t i = 0; i < o->nstage && i < 6; i++) {
+        const uint8_t *ctl = o->sd[i].control;
+        if (!ctl || !o->sd[i].data) continue;
+        uint32_t st, len;
+        memcpy(&st, ctl + 0x714, 4), memcpy(&len, ctl + 0x704, 4);
+        if (st != 0 && st != 1) continue;                  // NVN vertex and fragment stages; compute stays at its dispatch
+        GfxShaderAnswers a;
+        memset(&a, 0, sizeof a);
+        memset(a.tex_type, GFX_TEX_2D, sizeof a.tex_type);
+        gfx_shader_ahead(st ? GFX_STAGE_FS : GFX_STAGE_VS, ctl, (const uint8_t *)(uintptr_t)o->sd[i].data, len, &a);
+    }
+}
+
 static int prog_set_shaders(prog_t *o, int n, const NVNshaderData *sd) {
     if (n < 0 || n > 6 || (n && !sd)) {
         rt_log("nvn: ProgramSetShaders with %d stages at %p", n, (const void *)sd);
@@ -475,6 +501,7 @@ static int prog_set_shaders(prog_t *o, int n, const NVNshaderData *sd) {
     if (n) memcpy(o->sd, sd, (size_t)n * sizeof *sd);
     o->serial = nvn_new_serial();
     NVN_LOG("ProgramSetShaders %p n=%d data0=%#llx", (void *)o, n, n ? (unsigned long long)sd[0].data : 0ull);
+    prog_ahead(o);
     return 1;
 }
 // NVNboolean nvnProgramSetShaders(NVNprogram *p, int n, const NVNshaderData *sd)
@@ -735,6 +762,15 @@ NVN_API(nvnWindowAcquireTexture) {
     NVN_BLOCKING();
     int idx = o->active ? o->next++ % o->active : 0;
     *out = idx;
+    // 69e79dd (Hexveil): TOTK_ACQUIRE_WAIT=n (default 0 = off) waits for the GPU to finish the frame presented n presents
+    // ago before the game draws the next one. Stops the culling counts from running ahead of the GPU's indirect draws.
+    const char *aw = cfg_get("TOTK_ACQUIRE_WAIT");
+    int aw_n = aw && *aw ? atoi(aw) : 0;
+    if (aw_n > 0 && o->presents >= (uint64_t)aw_n) {
+        uint64_t pw = perf_begin();
+        vk_sync_fence_wait(o->gpu_mark[(o->presents - (uint64_t)aw_n) % 8], 2000000000ull);
+        perf_end(PERF_PACE, pw);
+    }
     uint64_t at = idx < 4 ? o->avail[idx] : 0;
     if (at) {
         uint64_t p0 = perf_begin();
@@ -763,6 +799,7 @@ NVN_API(nvnQueuePresentTexture) {
     if (o->magic != NVN_WIN_MAGIC || idx < 0 || idx >= o->ntex || idx >= 4 || !o->tex[idx])
         rt_fatal("nvn: QueuePresentTexture of image %d on window %p", idx, (void *)o);
     o->presents++;
+    o->gpu_mark[o->presents % 8] = vk_sync_issued();   // GPU work submitted up to this present
     const tex_t *t = (const tex_t *)o->tex[idx];
     uint64_t period = present_period(o), now = kern_now_ns();
     uint64_t slot = now + pace(&o->pace, now, period);

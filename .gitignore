@@ -22,6 +22,9 @@ shader-cache/
 *.bffnt
 *.bfttf
 
+# Signing keys (the update key is an Actions secret, docs/updater.md)
+*.pem
+
 # Local configuration and personal paths
 config.local.toml
 totk.ini

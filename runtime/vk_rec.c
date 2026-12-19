@@ -180,7 +180,7 @@ static void *put(uint32_t op, size_t bytes) {
 static void pub_now(void) {
     Q.pub_h = Q.put_h;
     __atomic_store_n(&Q.head, Q.put_h, __ATOMIC_RELEASE);
-    if (__atomic_load_n(&Q.sleeping, __ATOMIC_RELAXED)) plat_event_set(&wake_ev);
+    wake();   // the full fence orders the head store before the sleeping load (StoreLoad), totk 1ada4a7
 }
 
 static void pub(void) {

@@ -22,6 +22,8 @@ void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));   // "[
 // error instead of stopping the game. rt_unknown returns 1 when the caller should go on, 0 when it should stop as before.
 int rt_unknown(const char *kind, const char *name, const char *at);
 int rt_unknown_tolerated(void);
+int vk_pipeline_in_library(void);   // this thread is in the driver building a pipeline library (vk_pipeline.c)
+void vk_caps_gpl_crash(void);       // the crash reporter: keep libraries off on this GPU and driver (vk_caps.c)
 void rt_unknown_report(void);    // the list so far, to the log (rt_fatal, ExitProcess, the end of --boot)
 int rt_unknown_count(void);
 // The log is stderr plus, in a game run whose stderr is not a file, logs\totk.log next to lumen.exe (main.c log_open).
@@ -198,6 +200,8 @@ const RtLoaded *ldr_module(int i);                         // order: main, subsd
 int ldr_sdk_version(void);                                 // NintendoSDK of the sdk module: 190311 for 19.3.11, 0 unknown
 uint64_t ldr_symbol(const char *name);                     // exported definition, 0 if none
 uint64_t ldr_plt_stub(const char *module, const char *name); // PLT stub whose GOT slot holds name, 0 if none
+int ldr_jump_slots(const char *name, uint64_t *out, int max); // JUMP_SLOT GOT words naming name, every module: their
+                                                           // count; the first max addresses go to out
 const char *ldr_describe(uint64_t a, char *buf, int n);    // "main+0x1234 (symbol+0x10)", "host <name>", or the address
 uint8_t *ldr_read_verified(const char *dir, const char *file, size_t *len);   // whole file, SHA-256 checked against
                                                            // modules.c (fatal on mismatch); free() it
@@ -327,5 +331,12 @@ int playtime_get(uint64_t *total_s, uint64_t *session_s); // playtime.c: all run
 int probe_cfg(void), probe_mods(void), probe_playtime(void), probe_discord(void), probe_kernel(void), probe_save(void);
 int probe_gfx_abi(void), probe_nvn(void), probe_nvn_tex(void), probe_window(void), probe_astc(void);
 int probe_dpi(void);                                       // Windows only
+int probe_libc(void);                                      // tests/probes/libc_probe.c: needs the ExeFS
+// ov_libc.c: host versions of the sdk's memset, memmove, memcmp, strlen, strcmp, strncmp (and memcpy), host_libc.
+void libc_init(void);                                      // boot.c, before ldr_load: binds them per host_libc
+void libc_loaded(void);                                    // boot.c, after ldr_load: the sdk's definitions, the log line
+void libc_frame(uint64_t frame);                           // perf.c perf_present: host_libc = ab's switch, check's counts
+void libc_bind_all(void);                                  // probes: bind all six regardless of host_libc
+GuestFn libc_host_fn(const char *name);                    // probes: the host function, NULL if none
 int vk_pipeline_prepare_shaders(void);                     // vk_pipeline.c: --prepare-shaders (tools/prepare_shaders.py)
 int vk_pipeline_warm_shaders(void);                        // vk_pipeline.c: --warm-shaders (tools/build_game.py)

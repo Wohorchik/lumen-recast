@@ -102,10 +102,12 @@
 # vk_validation = 0
 # A thread of its own makes the Vulkan calls of each frame, 0 or 1. Default: on, except on AMD GPUs.
 # vk_recorder = 1
-# Dynamic vertex input, 0 or 1. Default: on, except on Intel's older integrated GPU drivers (Vulkan 1.3.215 and older).
+# Dynamic vertex input, 0 or 1. Default: on, except on Intel's older integrated GPU drivers (Vulkan 1.3.215 and older)
+# and on any Intel integrated GPU under Windows (black patches on current UHD and Iris Xe drivers).
 # vk_dyn_vertex = 1
 # Dynamic alpha to coverage, 0 or 1. Default: on, except on AMD's driver for RDNA 2 and older (RX 400 to RX 6000),
-# which applies alpha to coverage while the dynamic state says off and draws the characters black.
+# which applies alpha to coverage while the dynamic state says off and draws the characters black, and on Intel
+# integrated GPUs under Windows (coloured noise on foliage).
 # vk_dyn_a2c = 1
 # Pin the shader subgroup size to 32 when the GPU allows it.
 # vk_subgroup_pin = 1
@@ -132,23 +134,16 @@
 # Which GPU to use: its index in the log, or part of its name. Default: the first discrete GPU with Vulkan 1.3.
 # gpu_index = 0
 # gpu_name = NVIDIA
-# Does not change the picture in Z-A yet, so not in the F1 menu.
-# Game resolution: the size the game draws its picture and interface in (1280x720 to 7680x4320). Above 1920x1080 the
-# game's texture heap and memory pool grow with it. Another shape than 16:9, such as 3440x1440 on a 21:9 monitor or
-# the Steam Deck's 1280x800 (16:10), gives the camera's view that shape and lays the HUD out for it. The installer
-# prepares the UI layout for fifteen sizes: 2560x1080, 3440x1440, 3840x1600, 5120x2160 (21:9), 3840x1080, 5120x1440
-# (32:9), 1280x800, 1680x1050, 1920x1200, 2560x1600 (16:10), 1920x1280, 2160x1440, 2256x1504, 2880x1920 and 3000x2000
-# (3:2). For any other size, or a source build that has not made the layout, the game draws the largest 16:9 size that
-# fits inside it (3440x1080 gives 1920x1080) and the present adds bars; build the layout with
-# tools/make_romfs_patches.py --aspect WxH to use the full shape. Read at start. Default: 1920x1080, or on a primary
-# display of one of those shapes the smallest of its sizes at least 1080 high that fits the display (1920x1280 on a 3:2
-# laptop, 2560x1080 on a 21:9 monitor), so the picture fills the screen without black bars; with prompts = xbox or pc it
-# stays 1920x1080, the only shape the setup builds those prompts for.
+# output_res and render_scale are settings of the earlier game this runtime comes from. They do not change the picture
+# in Z-A, which draws at 1920x1080 and scales that to the window; they are not in the F1 menu. The launcher's window
+# size writes output_res next to window_size, which does nothing more.
 # output_res = 1920x1080
-# No effect on Z-A yet, so not in the F1 menu.
-# 3D render scale: the scene's size relative to the game resolution, game (5/6, the game's own 1600x900 at 1080p) or
-# a percentage (25 to 400, at most 4096 pixels a side); above 100 supersamples the scene (anti-aliasing). Read at start.
 # render_scale = game
+# Internal resolution: the size Z-A draws its frame at (screen, render targets and scene), then scaled to the window.
+# Empty or 1920x1080 = the game's own. <width>x<height> from 1280x720 to 7680x4320, rounded down to multiples of 8. Above
+# 1920x1080 the picture is sharper and needs more GPU time and memory; DLSS modes draw the 3D smaller inside it. In the
+# F1 menu (Screen > Graphics) and the launcher. Read at start.
+# za_res = 1920x1080
 # Scaling to the window when it is larger than the game resolution: fsr (AMD FSR 1) or bilinear, and FSR's sharpening
 # from 0 (off) to 100. Changes while the game runs take effect at once.
 # upscaler = fsr
@@ -162,6 +157,12 @@
 # them in their own shape with black bars at the sides or above and below; stretch fills the whole picture, as the game
 # does. Read when a movie starts, so a change takes effect at the next movie.
 # movie_aspect = keep
+# Ultrawide (experimental): 1 on a window wider than 16:9 (in fullscreen: the display), e.g. 2560x1080, 3440x1440 or
+# 5120x1440, makes the game's screen that shape - the same height, the world seen wider at the sides (Hor+) - and keeps
+# the interface in a centred 16:9 box; fades and full-screen dimming still cover the whole picture. 0, the default:
+# 16:9 as before. Read at start (with window_size or the fullscreen display then); a window of 16:9 or narrower changes
+# nothing.
+# ultrawide = 0
 # Anisotropic filtering of surface textures: game (the level the game asks for, as on the Switch) or 2, 4, 8, 16. Keeps
 # ground, roads and walls seen at a shallow angle sharp into the distance. Only filtered, mipmapped textures that tile
 # are raised; shadow maps, data maps and screen-sized buffers keep the game's setting. Read at start.
@@ -281,7 +282,9 @@
 # and A B X Y as labelled on the button pad_layout presses: with nintendo, A shows as B and X as Y). Read at start
 # (docs/controls.md, "Xbox button prompts"). pc: the key or mouse button the keyboard defaults press each button with
 # (E, Shift, Space, left click, Q, R, right click, F, Tab, M, 1 to 4, W A S D, Ctrl, C) and the mouse for the right
-# stick, whatever pad_layout (docs/controls.md, "PC button prompts").
+# stick, whatever pad_layout (docs/controls.md, "PC button prompts"). ps: a PlayStation pad's. auto: the controller
+# connected when the game starts, by the label of its bottom button (Cross: ps, B: nintendo, A or none: xbox), pc
+# without one. For Z-A the xbox, ps and pc prompts are tables the setup draws (ui-icons-*.bin next to romfs-index.bin).
 # prompts = nintendo
 # Gamepad stick dead zone in percent of full deflection (0 to 50). Raise it for a stick that drifts: inside the circle
 # the stick reads centred, and the rest of its travel is scaled to start there.
@@ -347,6 +350,10 @@
 # Folder with the Switch shared fonts (BFTTF files, tools/extract_fonts.py output), for Chinese and Korean text.
 # Default: shared-fonts next to lumen.exe. TOTK_SHARED_FONTS overrides it.
 # shared_fonts =
+# Mystery Gift (Link Play > Mystery Gift) from a folder instead of Nintendo's servers: 1 on, 0 off (default). The
+# cards go into <profile>/mystery_gift/bcat/normal (tools/za_gifts.py fills it). The environment variable
+# ZA_MYSTERY_GIFT=1 still works too. Read at start.
+# mystery_gift = 0
 
 [diagnostics]
 # Extra lines in the log, comma separated: svc, host, ipc, fs, gfx, perf, sched, audio, present or all. The menu's

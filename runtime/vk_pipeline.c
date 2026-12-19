@@ -110,6 +110,183 @@ static struct {
 // boot's pipeline builds (#681). Nothing is taken while it is held.
 static PlatMutex cache_use = PLAT_MUTEX_INIT;
 
+// ---- driver compiler crashes during play (TOTK_PIPE_CRASH_GUARD: on by default, 0 turns it off)
+// The driver's shader compiler can crash inside vkCreateGraphicsPipelines on one pipeline: NVIDIA 621.01 on an RTX 5060 Ti
+// in nvgpucomp64.dll, always on the same shaders and also with DISABLE_OPTIMIZATION (PokeZ-ARecomp #93); AMD 22.6.1 in
+// amdvlk64.dll (#251). The preparation journal below covers the boot's library builds only; this covers the builds of
+// play. Each build names itself on its thread (drv_enter, t_drv) for as long as the driver has it. A fault in another
+// module that nothing handled while a build is named (plat_crash_recover_hook, Windows) is the driver's (drv_crash_recover):
+// - the build goes in <dir>/pipeline-crash-skip.txt with this GPU and driver (gpu_key), and into DCR at once, so its other
+//   variants queued behind it are not handed to the driver either. A listed build fails at once, as a failed build does:
+//   its draws are skipped, and a failed optimised build keeps the fast-linked pipeline (pipe_worker);
+// - on a pipeline worker the job ends as failed, a new worker takes the slot and the crashed thread stays asleep inside
+//   the driver for the rest of the process: the game goes on;
+// - on any other thread (the drawing thread's fast link, a library it builds itself, a synchronous build, the boot's
+//   library prebuild) the crash is reported as before, and the next start skips that build.
+// A listed build: "pipe" the optimised (monolithic) build of vs+fs, "link" the fast link of vs+fs, "vlib" the vertex
+// shader library of vs, "flib" the fragment shader library of fs; shaders by gfx_shader_input_id. Another driver version
+// builds them again, and so does deleting the file. TOTK_TEST_DRIVER_CRASH=<kind>:<n> (kind pipe, link, vlib, flib) makes
+// the n-th build of that kind fault in a system library, as the driver would (plat_test_foreign_fault).
+// Adapted from PokeZ-ARecomp runtime/nvn/vulkan/device.c, exec.c and platform/windows.c @ 79c0676, 87b5575, 876bb55 (MIT,
+// Copyright (c) 2026 Peiikai): the list per driver and the parked build thread; written anew for this file's builds.
+enum { DC_PIPE, DC_LINK, DC_VLIB, DC_FLIB };
+static const char *const dc_kind[4] = {"pipe", "link", "vlib", "flib"};
+#define DC_MAX 256
+typedef struct { uint8_t vs[32], fs[32]; int kind; } DcEnt;
+static struct {
+    PlatMutex lock;                    // loading and adding
+    volatile int32_t loaded;           // dc_init ran
+    volatile int32_t n;                // entries in e[], published after they are written
+    volatile int32_t skips;            // listed builds refused this run (the first ones are logged)
+    int off;                           // TOTK_PIPE_CRASH_GUARD=0
+    int have_file;                     // the file exists (dc_add writes its header otherwise)
+    int test_kind;                     // TOTK_TEST_DRIVER_CRASH: kind, -1 none
+    volatile int32_t test_left;        // builds of that kind before the faulting one
+    char gpu[32];                      // gpu_key
+    char path[PLAT_PATH_MAX * 2 + 32]; // empty: no cache folder, the list lives for this process only
+    DcEnt e[DC_MAX];
+} DCR = {.lock = PLAT_MUTEX_INIT, .test_kind = -1};
+// The build this thread has handed the driver (drv_enter .. drv_leave); cache: it holds cache_use shared
+typedef struct { int on, kind, cache; const GfxShader *vs, *fs; } DrvCall;
+static _Thread_local DrvCall t_drv;
+static void gpu_key(char *out, size_t n);
+static int drv_crash_recover(const PlatCrash *c);
+
+static void dc_ids(int kind, const GfxShader *vs, const GfxShader *fs, uint8_t ov[32], uint8_t of[32]) {
+    memset(ov, 0, 32), memset(of, 0, 32);
+    if (vs && kind != DC_FLIB) memcpy(ov, gfx_shader_input_id(vs), 32);
+    if (fs && kind != DC_VLIB) memcpy(of, gfx_shader_input_id(fs), 32);
+}
+
+static int dc_find(int kind, const uint8_t *v, const uint8_t *f) {
+    int32_t n = __atomic_load_n(&DCR.n, __ATOMIC_ACQUIRE);
+    for (int32_t i = 0; i < n; i++)
+        if (DCR.e[i].kind == kind && !memcmp(DCR.e[i].vs, v, 32) && !memcmp(DCR.e[i].fs, f, 32)) return 1;
+    return 0;
+}
+
+static void dc_hex(char *out, const uint8_t *id) {
+    for (int i = 0; i < 32; i++) snprintf(out + 2 * i, 3, "%02x", id[i]);
+}
+
+static int dc_unhex(const char *s, uint8_t *id) {
+    memset(id, 0, 32);
+    if (!strcmp(s, "-")) return 1;
+    if (strlen(s) != 64) return 0;
+    for (int i = 0; i < 32; i++) {
+        unsigned v;
+        if (sscanf(s + 2 * i, "%2x", &v) != 1) return 0;
+        id[i] = (uint8_t)v;
+    }
+    return 1;
+}
+
+// Reads this GPU and driver's entries. From ensure_init, once the device and P.cache_path are known.
+static void dc_init(void) {
+    plat_mutex_lock(&DCR.lock);
+    if (DCR.loaded) {
+        plat_mutex_unlock(&DCR.lock);
+        return;
+    }
+    const char *g = cfg_get("TOTK_PIPE_CRASH_GUARD");
+    DCR.off = g && !strcmp(g, "0");
+    const char *t = cfg_get("TOTK_TEST_DRIVER_CRASH");
+    if (t && *t) {
+        for (int k = 0; k < 4; k++) {
+            size_t l = strlen(dc_kind[k]);
+            if (!strncmp(t, dc_kind[k], l) && (t[l] == ':' || !t[l])) DCR.test_kind = k, DCR.test_left = t[l] ? atoi(t + l + 1) : 1;
+        }
+        if (DCR.test_kind < 0 || DCR.test_left < 1) DCR.test_kind = -1;
+        else rt_log("vk_pipeline: test: %s build %d faults as a driver crash would", dc_kind[DCR.test_kind], (int)DCR.test_left);
+    }
+    gpu_key(DCR.gpu, sizeof DCR.gpu);
+    char dir[sizeof P.cache_path];
+    snprintf(dir, sizeof dir, "%s", P.cache_path);
+    char *cut = P.cache_path[0] ? plat_last_sep(dir) : NULL;
+    if (cut) {
+        *cut = 0;
+        snprintf(DCR.path, sizeof DCR.path, "%s/pipeline-crash-skip.txt", dir);
+    }
+    FILE *f = DCR.path[0] ? fopen(DCR.path, "r") : NULL;
+    int n = 0, other = 0;
+    if (f) {
+        DCR.have_file = 1;
+        char line[256];
+        while (fgets(line, sizeof line, f)) {
+            char kind[8], v[72], fs[72], gpu[40];
+            if (line[0] == '#' || sscanf(line, "%7s %71s %71s %39s", kind, v, fs, gpu) != 4) continue;
+            int k = -1;
+            for (int i = 0; i < 4; i++)
+                if (!strcmp(kind, dc_kind[i])) k = i;
+            if (k < 0 || strcmp(gpu, DCR.gpu)) {
+                other++;
+                continue;
+            }
+            if (n < DC_MAX && dc_unhex(v, DCR.e[n].vs) && dc_unhex(fs, DCR.e[n].fs)) DCR.e[n].kind = k, n++;
+        }
+        fclose(f);
+    }
+    __atomic_store_n(&DCR.n, n, __ATOMIC_RELEASE);
+    plat_xchg32(&DCR.loaded, 1);
+    plat_mutex_unlock(&DCR.lock);
+    if (!DCR.off) plat_crash_recover_hook(drv_crash_recover);
+    if (DCR.off) rt_log("vk_pipeline: driver compiler crash guard off (TOTK_PIPE_CRASH_GUARD=0)");
+    else if (n || other)
+        rt_log("vk_pipeline: %d pipeline build(s) skipped: this driver's shader compiler crashed on them (%s; %d entries for "
+               "other GPUs or drivers)", n, DCR.path, other);
+}
+
+// Lists a build the driver crashed on, in memory and in the file. Any thread, once.
+static void dc_add(int kind, const GfxShader *vs, const GfxShader *fs) {
+    uint8_t v[32], f[32];
+    dc_ids(kind, vs, fs, v, f);
+    static const uint8_t none[32];
+    if (!memcmp(v, none, 32) && !memcmp(f, none, 32)) return;   // the runtime's own shaders: nothing to name
+    plat_mutex_lock(&DCR.lock);
+    int32_t n = DCR.n;
+    if (!dc_find(kind, v, f) && n < DC_MAX) {
+        memcpy(DCR.e[n].vs, v, 32), memcpy(DCR.e[n].fs, f, 32), DCR.e[n].kind = kind;
+        __atomic_store_n(&DCR.n, n + 1, __ATOMIC_RELEASE);
+        FILE *o = DCR.path[0] ? fopen(DCR.path, "a") : NULL;
+        if (o) {
+            if (!DCR.have_file)
+                fputs("# Pipeline builds the graphics driver's shader compiler crashed on during play (runtime/vk_pipeline.c,\n"
+                      "# TOTK_PIPE_CRASH_GUARD): kind, vertex and fragment shader input ids, GPU vendor:device:driver version.\n"
+                      "# The game skips them on that GPU and driver. Delete this file to build them again.\n", o);
+            char hv[65] = "-", hf[65] = "-";
+            if (memcmp(v, none, 32)) dc_hex(hv, v);
+            if (memcmp(f, none, 32)) dc_hex(hf, f);
+            fprintf(o, "%s %s %s %s\n", dc_kind[kind], hv, hf, DCR.gpu);
+            DCR.have_file = fclose(o) == 0 || DCR.have_file;
+        }
+    }
+    plat_mutex_unlock(&DCR.lock);
+}
+
+// Before a build is handed to the driver: 0 when the list has it (the caller fails the build), else the build is named
+// on this thread until drv_leave. Call drv_armed after taking cache_use, right before the driver call.
+static int drv_enter(int kind, const GfxShader *vs, const GfxShader *fs) {
+    if (!DCR.loaded || DCR.off) return 1;
+    if (__atomic_load_n(&DCR.n, __ATOMIC_ACQUIRE)) {
+        uint8_t v[32], f[32];
+        dc_ids(kind, vs, fs, v, f);
+        if (dc_find(kind, v, f)) {
+            if (plat_inc32(&DCR.skips) <= 8)
+                rt_log("vk_pipeline: %s build skipped: the driver's shader compiler crashed on it before", dc_kind[kind]);
+            return 0;
+        }
+    }
+    t_drv = (DrvCall){1, kind, 0, vs, fs};
+    return 1;
+}
+
+static void drv_armed(int cache) {
+    t_drv.cache = cache;
+    if (DCR.test_kind == t_drv.kind && t_drv.on && plat_dec32(&DCR.test_left) == 0) plat_test_foreign_fault();
+}
+
+static void drv_leave(void) { t_drv.on = 0, t_drv.cache = 0; }
+
 typedef struct Layout {
     struct Layout *next;
     uint64_t hash;
@@ -278,13 +455,22 @@ static int ensure_init(void) {
     }
     // TOTK_VK_DYN_VERTEX=0/1 forces dynamic vertex input off or on. Default off on Intel's frozen Windows driver for its
     // older integrated GPUs (UHD 630, Ice Lake: Vulkan 1.3.215 and older), which draws nothing with it; LAS Recomp
-    // turns it off there for the same reason.
+    // turns it off there for the same reason. Also off by default on any Intel integrated GPU under Windows: the current
+    // UHD and Iris Xe drivers leave black patches with it (totk-pc-recomp 905e2e7, not reproduced here). Arc cards and
+    // Mesa on Linux keep it.
     const char *dv = cfg_get("TOTK_VK_DYN_VERTEX");   // no fixed default: it depends on the GPU, see above
     int intel_legacy = c->props.vendorID == 0x8086 && c->props.apiVersion <= VK_MAKE_API_VERSION(0, 1, 3, 215);
-    int dv_on = dv && *dv ? strcmp(dv, "0") != 0 : !intel_legacy;
+#ifdef _WIN32
+    int intel_igpu_win = c->props.vendorID == 0x8086 && c->props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+#else
+    int intel_igpu_win = 0;
+#endif
+    int dv_on = dv && *dv ? strcmp(dv, "0") != 0 : !intel_legacy && !intel_igpu_win;
     P.dyn_vi = dv_on && c->has_vertex_input_dynamic_state && PROC(set_vi, "vkCmdSetVertexInputEXT");
     if (!dv_on && c->has_vertex_input_dynamic_state)
-        rt_log("vk_pipeline: dynamic vertex input off (%s)", dv && *dv ? "TOTK_VK_DYN_VERTEX=0" : "Intel's older Windows driver draws nothing with it");
+        rt_log("vk_pipeline: dynamic vertex input off (%s)", dv && *dv ? "TOTK_VK_DYN_VERTEX=0"
+                                                             : intel_legacy ? "Intel's older Windows driver draws nothing with it"
+                                                                            : "Intel integrated GPU on Windows");
     if (c->has_eds3) {
         P.dyn_clamp = e3.extendedDynamicState3DepthClampEnable && P.f_depth_clamp && PROC(set_clamp, "vkCmdSetDepthClampEnableEXT");
         P.dyn_poly = e3.extendedDynamicState3PolygonMode && PROC(set_poly, "vkCmdSetPolygonModeEXT");
@@ -297,12 +483,15 @@ static int ensure_init(void) {
     // RDNA 2 and older (vk_caps.amd_sc), which applies alpha to coverage while the dynamic state says off: on an RX 590
     // (24.9.1) TotK, which never turns it on, drew Link and the NPCs with depth but no colour (black silhouettes) and
     // dithered other surfaces into checkerboards (issue #67, RX 470/570/580). Taken out of the dynamic state, it goes
-    // into the pipeline key and the characters draw.
+    // into the pipeline key and the characters draw. Also off by default on Intel integrated GPUs under Windows, whose
+    // driver turns foliage into coloured noise with it (totk-pc-recomp 905e2e7).
     const char *da = cfg_get("TOTK_VK_DYN_A2C");   // no fixed default: it depends on the driver, see above
-    int da_on = da && *da ? strcmp(da, "0") != 0 : !vk_caps.amd_sc;
+    int da_on = da && *da ? strcmp(da, "0") != 0 : !vk_caps.amd_sc && !intel_igpu_win;
     if (!da_on && P.dyn_a2c) {
         P.dyn_a2c = 0;
-        rt_log("vk_pipeline: dynamic alpha to coverage off (%s)", da && *da ? "TOTK_VK_DYN_A2C=0" : "AMD's driver for RDNA 2 and older");
+        rt_log("vk_pipeline: dynamic alpha to coverage off (%s)", da && *da ? "TOTK_VK_DYN_A2C=0"
+                                                                : vk_caps.amd_sc ? "AMD's driver for RDNA 2 and older"
+                                                                                 : "Intel integrated GPU on Windows");
     }
 #undef PROC
     static const VkDynamicState core[] = {
@@ -340,6 +529,7 @@ static int ensure_init(void) {
            P.max_push, P.dyn_vi, P.dyn_clamp, P.dyn_poly, P.dyn_blend_en, P.dyn_blend_eq, P.dyn_wmask, P.dyn_a2c,
            P.cache_path[0] ? P.cache_path : "<memory only>");
     keys_open();
+    dc_init();
     plat_xchg32(&P.ready, 1);
     plat_mutex_unlock(&P.lock);
     prebuild_start();
@@ -930,6 +1120,78 @@ static uint32_t *spirv_mark(const uint32_t *w, uint64_t n, uint64_t *out_n) {
     return m;
 }
 
+// Discard with demote semantics (docs/maxwell.md 3.5). Maxwell's KIL keeps the fragment running as a helper, so the
+// derivatives its 2x2 quad takes afterwards stay defined; the translator emits OpKill, which ends the invocation, and
+// what the quad's other fragments then get from an implicit derivative (OpImageQueryLod, implicit-LOD samples, dFdx) is
+// undefined. Mesa keeps computing after a discard; AMD's Windows compiler does not, and TotK's cloud shader, which
+// discards where the scene is in front and then takes OpImageQueryLod for its noise textures, lost fog in the pixels
+// sharing a quad with a discarded one: a light fringe round every silhouette against clouds (issue #164).
+// Each OpKill whose block is a direct target of a selection header becomes OpDemoteToHelperInvocation plus a branch to
+// that selection's merge block, so the fragment goes on computing and writes nothing. An OpKill anywhere else (the end
+// of a function, a switch case) stays. NULL: nothing to change.
+// Off by default in Lumen Recast (the totk-pc-recomp default is on for AMD's own drivers, fc87618/7b5265d, MIT; not
+// yet tried on Z-A shaders). TOTK_DEMOTE=1 turns it on for any driver that enables shaderDemoteToHelperInvocation (vk_caps.demote,
+// set in vk_device.c create_device); without the feature the module keeps OpKill, since the capability would be invalid.
+static uint32_t *spirv_demote(const uint32_t *w, uint64_t n, uint64_t *out_n) {
+    enum { OP_EXTENSION = 10, OP_CAPABILITY = 17, OP_SELECTION_MERGE = 247, OP_LABEL = 248, OP_BRANCH = 249,
+           OP_BRANCH_CONDITIONAL = 250, OP_KILL = 252, OP_DEMOTE = 5380, CAP_DEMOTE = 5379 };
+    static const char ext_name[36] = "SPV_EXT_demote_to_helper_invocation";   // 35 characters and the terminator: 9 words
+    static int on = -1;
+    if (on < 0) {
+        on = vk_caps.demote && rt_knob("DEMOTE", "0");
+        rt_log("vk_pipeline: discard as demote: %s (shaderDemoteToHelperInvocation %d, TOTK_DEMOTE)", on ? "on" : "off",
+               vk_caps.demote);
+    }
+    if (!on || n < 5) return NULL;
+    uint64_t kills = 0;
+    for (uint64_t i = 5; i < n;) {
+        uint32_t op = w[i] & 0xffff, l = w[i] >> 16;
+        if (!l || i + l > n) return NULL;
+        if (op == OP_KILL) kills++;
+        if (op == OP_CAPABILITY && l >= 2 && w[i + 1] == CAP_DEMOTE) return NULL;   // already demotes
+        i += l;
+    }
+    if (!kills) return NULL;
+    uint32_t bound = w[3] < (1u << 22) ? w[3] : (1u << 22);
+    uint32_t *merge_of = calloc(bound ? bound : 1, sizeof *merge_of);   // label -> merge block of the selection that branches to it
+    uint32_t *o = malloc((n + 12 + 2 * kills) * 4);
+    if (!merge_of || !o) { free(merge_of), free(o); return NULL; }
+    uint64_t on_w = 5, changed = 0;
+    uint32_t cur = 0, pending = 0;
+    int declared = 0;
+    memcpy(o, w, 5 * 4);
+    for (uint64_t i = 5; i < n;) {
+        uint32_t op = w[i] & 0xffff, l = w[i] >> 16;
+        const uint32_t *a = w + i + 1;
+        if (!declared && op != OP_CAPABILITY) {   // capabilities come first, extensions right after them
+            o[on_w++] = 2u << 16 | OP_CAPABILITY, o[on_w++] = CAP_DEMOTE;
+            o[on_w++] = 10u << 16 | OP_EXTENSION;
+            memcpy(o + on_w, ext_name, sizeof ext_name), on_w += 9;
+            declared = 1;
+        }
+        if (op == OP_LABEL && l >= 2) cur = a[0];
+        if (op == OP_BRANCH_CONDITIONAL && l >= 4 && pending) {
+            // The true and the false block lie directly in the selection; a target that is the merge block itself does not.
+            for (int k = 1; k <= 2; k++)
+                if (a[k] < bound && a[k] != pending) merge_of[a[k]] = merge_of[a[k]] ? ~0u : pending;   // two headers: leave it
+        }
+        pending = op == OP_SELECTION_MERGE && l >= 3 ? a[0] : 0;
+        uint32_t m = op == OP_KILL && cur < bound ? merge_of[cur] : 0;
+        if (m && m != ~0u && m != cur) {
+            o[on_w++] = 1u << 16 | OP_DEMOTE;
+            o[on_w++] = 2u << 16 | OP_BRANCH, o[on_w++] = m;
+            changed++;
+        } else {
+            memcpy(o + on_w, w + i, l * 4), on_w += l;
+        }
+        i += l;
+    }
+    free(merge_of);
+    if (!changed) { free(o); return NULL; }
+    *out_n = on_w;
+    return o;
+}
+
 static VkShaderModule make_module(const uint32_t *w, uint64_t words) {
     uint64_t fixed_n = 0;
     uint32_t *fixed = spirv_fixup(w, words, &fixed_n);
@@ -937,6 +1199,9 @@ static VkShaderModule make_module(const uint32_t *w, uint64_t words) {
     uint64_t marked_n = 0;
     uint32_t *marked = spirv_mark(w, words, &marked_n);
     if (marked) free(fixed), fixed = marked, w = marked, words = marked_n;
+    uint64_t demoted_n = 0;
+    uint32_t *demoted = spirv_demote(w, words, &demoted_n);
+    if (demoted) free(fixed), fixed = demoted, w = demoted, words = demoted_n;
     VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = (size_t)words * 4, .pCode = w};
     VkShaderModule m = VK_NULL_HANDLE;
     VkResult r = vkCreateShaderModule(P.device, &ci, NULL, &m);
@@ -1495,10 +1760,13 @@ static VkPipeline create_graphics(const VkPipeState *s, const GKey *k, const Lay
                                        .pDynamicState = &dy, .layout = l->layout};
     if (k->fbl & 1) pi.flags |= VK_PIPELINE_CREATE_COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
     if (k->fbl & 2) pi.flags |= VK_PIPELINE_CREATE_DEPTH_STENCIL_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
+    if (!drv_enter(DC_PIPE, s->vs, s->fs)) goto out;   // the driver crashed on it before
     uint64_t p0 = perf_begin();
     plat_mutex_lock_shared(&cache_use);
+    drv_armed(1);
     VkResult r = vkCreateGraphicsPipelines(P.device, P.cache, 1, &pi, NULL, &pipe);
     plat_mutex_unlock_shared(&cache_use);
+    drv_leave();
     perf_end(PERF_PIPE, p0);   // counts on the render thread only, so background builds stay out of it
     if (r != VK_SUCCESS) {
         rt_log("vk_pipeline: vkCreateGraphicsPipelines failed (%d)", (int)r);
@@ -1552,6 +1820,12 @@ static VkPipelineLayout half_layout(Layout *l, int h) {
 }
 
 // Builds one library from the pipeline's state; key is the library's key (PrKey: fin holds the added outputs).
+// Set while this thread is in the driver building a graphics pipeline library or fast-linking libraries: a crash
+// there turns libraries off on this GPU and driver for the next runs (main.c crash_handler, vk_caps.c
+// vk_caps_gpl_crash). From Tera-recomp 7797459 (MIT).
+static _Thread_local int in_library;
+int vk_pipeline_in_library(void) { return in_library; }
+
 static VkPipeline lib_create(int kind, const VkPipeState *s, const GKey *k, VkPipelineLayout lay, const void *key) {
     static const VkGraphicsPipelineLibraryFlagsEXT part[4] = {
         VK_GRAPHICS_PIPELINE_LIBRARY_VERTEX_INPUT_INTERFACE_BIT_EXT, VK_GRAPHICS_PIPELINE_LIBRARY_PRE_RASTERIZATION_SHADERS_BIT_EXT,
@@ -1649,9 +1923,16 @@ static VkPipeline lib_create(int kind, const VkPipeState *s, const GKey *k, VkPi
         ri.depthAttachmentFormat = (VkFormat)k->depth, ri.stencilAttachmentFormat = (VkFormat)k->stencil;
         pi.pColorBlendState = &cb, pi.pMultisampleState = &ms;
     }
+    // shader libraries only: the vertex input and fragment output ones hold no shader
+    int named = kind == LIB_PR || kind == LIB_FS;
+    if (named && !drv_enter(kind == LIB_PR ? DC_VLIB : DC_FLIB, s->vs, s->fs)) goto out;   // the driver crashed on it before
     plat_mutex_lock_shared(&cache_use);
+    in_library = 1;
+    if (named) drv_armed(1);
     if (vkCreateGraphicsPipelines(P.device, P.cache, 1, &pi, NULL, &pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
+    in_library = 0;
     plat_mutex_unlock_shared(&cache_use);
+    if (named) drv_leave();
 out:
     if (m) vkDestroyShaderModule(P.device, m, NULL);
     free(patched);
@@ -1711,6 +1992,14 @@ static Lib *lib_new(uint64_t h, const void *key, uint32_t size) {
     return b;
 }
 
+// What a pipeline worker is building, for drv_crash_recover: its slot, the job it took (and from which queue), the
+// library job it took, the library entry it builds
+static _Thread_local int t_worker = -1;
+static _Thread_local struct Job *t_job;
+static _Thread_local int t_lowrun;
+static _Thread_local LibJob *t_libjob;
+static _Thread_local Lib *t_lib;
+
 // Builds b (building, not queued) with P.lock released and publishes it; a failed build is entered as VK_NULL_HANDLE.
 static VkPipeline lib_build(Lib *b, int kind, const VkPipeState *s, const GKey *k, Layout *l) {
     VkPipelineLayout lay = kind == LIB_PR ? half_layout(l, 0) : kind == LIB_FS ? half_layout(l, 1) : VK_NULL_HANDLE;
@@ -1718,7 +2007,10 @@ static VkPipeline lib_build(Lib *b, int kind, const VkPipeState *s, const GKey *
     if (lay || kind == LIB_VI || kind == LIB_FO) {
         plat_mutex_unlock(&P.lock);
         uint64_t t0 = qpc();
+        Lib *outer = t_lib;
+        t_lib = b;
         pipe = lib_create(kind, s, k, lay, b->key);
+        t_lib = outer;
         double ms = ms_since(t0);
         plat_mutex_lock(&P.lock);
         P.g.lib_n[kind]++, P.g.lib_ms[kind] += ms;
@@ -1825,14 +2117,18 @@ static VkPipeline gpl_link(const VkPipeState *s, const GKey *k, const Layout *lc
     lib[0] = lib_get(LIB_VI, s, k, l, &vk_, sizeof vk_, 1, &miss);
     lib[3] = lib_get(LIB_FO, s, k, l, &ok, sizeof ok, 1, &miss);
     VkPipeline pipe = VK_NULL_HANDLE;
-    if (lib[0] && lib[1] && lib[2] && lib[3]) {
+    if (lib[0] && lib[1] && lib[2] && lib[3] && drv_enter(DC_LINK, s->vs, s->fs)) {   // (listed: as a failed link)
         VkPipelineLibraryCreateInfoKHR li = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LIBRARY_CREATE_INFO_KHR, .libraryCount = 4,
                                              .pLibraries = lib};
         VkGraphicsPipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO, .pNext = &li,
                                            .layout = l->layout};
         if (build) plat_mutex_unlock(&P.lock);
         uint64_t t1 = qpc();
+        in_library = 1;
+        drv_armed(0);
         if (vkCreateGraphicsPipelines(P.device, VK_NULL_HANDLE, 1, &pi, NULL, &pipe) != VK_SUCCESS) pipe = VK_NULL_HANDLE;
+        in_library = 0;
+        drv_leave();
         double ms = ms_since(t1);   // the link alone: library builds are counted apart
         if (build) plat_mutex_lock(&P.lock);
         P.g.link_ms += ms;
@@ -2020,7 +2316,13 @@ static void keys_open(void) {
     snprintf(slash ? slash + 1 : K.path, sizeof K.path - (size_t)(slash ? slash + 1 - K.path : 0), "pipeline-keys.bin");
     gfx_shader_record_at(K.path);   // shader-answers.bin next to it (gfx_shader.c)
     const char *bid = mods_main_build_id();
-    if (strlen(bid) != 64) bid = "";   // main's build id unknown: no key file of ours matches
+    if (strlen(bid) != 64) {
+        // main's build id unknown: the file may well be this game's, so it is neither read nor rewritten, and no keys
+        // are recorded this run (K.path empty stops keys_note and keys_flush)
+        rt_log("vk_pipeline: game build id unknown: %s left as it is, no pipeline keys this run", K.path);
+        K.path[0] = 0;
+        return;
+    }
     char starter[sizeof K.path];
     snprintf(starter, sizeof starter, "%.*s%s", (int)(slash ? slash + 1 - K.path : 0), K.path, KEYS_STARTER);
     FILE *f = fopen(K.path, "rb");
@@ -2059,8 +2361,36 @@ static void prebuild_report(void) {
            "ready", K.built, K.failed, K.promoted, now_ms() - K.t0);
 }
 
+// The end of job j taken from the queues (lowrun: from the low queue): pipe is the optimised build or VK_NULL_HANDLE.
+// Caller holds P.lock.
+static void job_end(Job *j, VkPipeline pipe, int lowrun) {
+    if (pipe || !j->p->fast) j->p->info.pipeline = pipe;   // a failed optimised build keeps the fast-linked one
+    if (pipe && j->p->fast) P.g.swaps++;
+    j->p->building = 0;
+    j->p->job = NULL;
+    if (pipe) {
+        P.stats.graphics++, P.stats.async_built++;
+        if (!j->prebuild) keys_note(&j->s);
+    } else {
+        P.stats.failures++;
+        rt_log("vk_pipeline: graphics pipeline not built: pipeline creation failed");
+    }
+    if (j->prebuild) {
+        if (pipe) K.built++;
+        else K.failed++;
+        K.promoted += j->demanded;
+        if (!--K.left && !K.loading) prebuild_report();
+    }
+    A.low_running -= lowrun;
+    if (!--A.inflight) plat_cond_broadcast(&A.idle);
+    plat_cond_broadcast(&done_cv);
+    if (pipe && (!j->prebuild || j->demanded)) perf_count(PERF_CNT_PIPE_ASYNC);   // a draw waited for it
+    free(j);
+}
+
 static void pipe_worker(void *arg) {
     int me = (int)(intptr_t)arg;
+    t_worker = me;
     plat_mutex_lock(&P.lock);
     for (;;) {
         // With 3 or more workers one never takes low-queue work, so a waiting draw's library starts at once
@@ -2076,7 +2406,9 @@ static void pipe_worker(void *arg) {
             lj->b->job = NULL;
             if (A.prio_low[me]) A.prio_low[me] = 0, plat_thread_priority(PLAT_PRIO_NORMAL);
             U.by_worker++, U.running++;
+            t_libjob = lj;
             lib_build(lj->b, lj->kind, &lj->s, &lj->k, lj->l);   // releases P.lock while building
+            t_libjob = NULL;
             U.running--;
             free(lj);
             continue;
@@ -2093,6 +2425,7 @@ static void pipe_worker(void *arg) {
         }
         j->next = j->prev = NULL;
         j->worker = me;
+        t_job = j, t_lowrun = lowrun;
         if (j->low != A.prio_low[me]) {   // under P.lock, so a draw raising this thread (promote) is not undone
             A.prio_low[me] = j->low;
             plat_thread_priority(j->low ? PLAT_PRIO_BELOW_NORMAL : PLAT_PRIO_NORMAL);
@@ -2112,6 +2445,7 @@ static void pipe_worker(void *arg) {
                 else A.low_tail = j;
                 A.low = j;
                 A.low_running -= lowrun;
+                t_job = NULL;
                 continue;
             } else if (f) {
                 vkDestroyPipeline(P.device, f, NULL);
@@ -2120,30 +2454,64 @@ static void pipe_worker(void *arg) {
         plat_mutex_unlock(&P.lock);
         VkPipeline pipe = create_graphics(&j->s, &j->k, j->l, j->fs_off);
         plat_mutex_lock(&P.lock);
-        if (pipe || !j->p->fast) j->p->info.pipeline = pipe;   // a failed optimised build keeps the fast-linked one
-        if (pipe && j->p->fast) P.g.swaps++;
-        j->p->building = 0;
-        j->p->job = NULL;
-        if (pipe) {
-            P.stats.graphics++, P.stats.async_built++;
-            if (!j->prebuild) keys_note(&j->s);
-        } else {
-            P.stats.failures++;
-            rt_log("vk_pipeline: graphics pipeline not built: pipeline creation failed");
-        }
-        if (j->prebuild) {
-            if (pipe) K.built++;
-            else K.failed++;
-            K.promoted += j->demanded;
-            if (!--K.left && !K.loading) prebuild_report();
-        }
-        A.low_running -= lowrun;
-        if (!--A.inflight) plat_cond_broadcast(&A.idle);
-        plat_cond_broadcast(&done_cv);
-        if (pipe && (!j->prebuild || j->demanded)) perf_count(PERF_CNT_PIPE_ASYNC);   // a draw waited for it
-        free(j);
+        t_job = NULL;
+        job_end(j, pipe, lowrun);
     }
     return;
+}
+
+// plat_crash_recover_hook, on the faulting thread: a fault in another module while this thread had a build named with
+// the driver (drv_enter). The build is listed. On a pipeline worker what it was building ends as failed, a new worker
+// takes its slot and 1 is returned: the thread then sleeps for good where it is and the game goes on without that
+// pipeline. The driver gets no further call from this thread; what the driver itself holds is left as it is. 0 on any
+// other thread: the crash report follows, and the next start skips the build.
+static int drv_crash_recover(const PlatCrash *c) {
+    if (!t_drv.on || DCR.off) return 0;
+    DrvCall d = t_drv;
+    drv_leave();
+    char where[160];
+    snprintf(where, sizeof where, "%s accessing %#llx at %s+%#llx", c->what, (unsigned long long)c->addr,
+             c->module && *c->module ? c->module : "?", (unsigned long long)c->offset);
+    dc_add(d.kind, d.vs, d.fs);
+    if (t_worker < 0) {
+        rt_log("vk_pipeline: the graphics driver's shader compiler crashed (%s) on a %s build, not on a pipeline worker: "
+               "the game cannot go on; the next start skips that build (%s)", where, dc_kind[d.kind],
+               DCR.path[0] ? DCR.path : "not saved");
+        return 0;
+    }
+    if (d.cache) plat_mutex_unlock_shared(&cache_use);   // taken shared by this thread around the call (SRW: its owner)
+    int me = t_worker;
+    t_worker = -1;
+    plat_mutex_lock(&P.lock);
+    if (t_lib && t_lib->building) {   // the library it built: failed, so a thread waiting for it goes on
+        t_lib->pipe = VK_NULL_HANDLE, t_lib->building = 0;
+        P.g.lib_fail++;
+    }
+    if (t_libjob) U.running--, free(t_libjob);
+    if (t_job && d.kind != DC_PIPE) {   // step 1 (a library or the fast link): the optimised build is still to try, by
+        Job *j = t_job;                 // another worker, as after a failed fast link (pipe_worker)
+        j->p->fast_tried = 1;
+        j->low = 1, j->worker = -1, P.g.requeued++;
+        j->prev = NULL, j->next = A.low;
+        if (A.low) A.low->prev = j;
+        else A.low_tail = j;
+        A.low = j;
+        A.low_running -= t_lowrun;
+        plat_cond_signal(&work_cv);
+    } else if (t_job) {
+        t_job->p->fast_tried = 1;
+        job_end(t_job, VK_NULL_HANDLE, t_lowrun);
+    }
+    t_lib = NULL, t_libjob = NULL, t_job = NULL;
+    plat_cond_broadcast(&done_cv);
+    A.prio_low[me] = 0;
+    PlatThread *t = plat_thread_new(pipe_worker, (void *)(intptr_t)me, "pipe worker");
+    if (t) A.thread[me] = t;   // (promote() raises A.thread[me]; the asleep thread's handle is left)
+    plat_mutex_unlock(&P.lock);
+    rt_log("vk_pipeline: the graphics driver's shader compiler crashed (%s) on a %s build on pipeline worker %d: the game "
+           "goes on without that pipeline%s; listed in %s", where, dc_kind[d.kind], me,
+           t ? "" : " (no new worker could be started)", DCR.path[0] ? DCR.path : "memory only");
+    return 1;
 }
 
 // Starts the pool on first use: a quarter of the logical processors, 2 to 4. Caller holds P.lock.

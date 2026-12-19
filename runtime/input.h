@@ -33,6 +33,12 @@ int input_pad_stick_percent(double pct[2]);
 enum { PAD_LABEL_NONE, PAD_LABEL_A, PAD_LABEL_B, PAD_LABEL_X, PAD_LABEL_Y, PAD_LABEL_CROSS, PAD_LABEL_CIRCLE,
        PAD_LABEL_SQUARE, PAD_LABEL_TRIANGLE };
 int input_pad_label(int pad);
+// PROMPTS_* (input_map.h) for a value of input_prompts_pick: PROMPTS_AUTO becomes the prompts of the gamepad connected
+// now, by the label SDL gives its bottom face button: Cross is PlayStation, B a Nintendo pad (the game's own prompts),
+// A or none Xbox (SDL lays out a pad it does not know as its standard, Xbox, gamepad: Steam Controller, 8BitDo...);
+// PC with no gamepad or TOTK_INPUT=none. Starts the input (SDL's gamepad subsystem, the first scan) when nothing has yet,
+// so it answers before the game's first poll. Other values come back as they are. Any thread.
+int input_prompts_resolve(int prompts);
 // The menu's remapping rows (Controls tab). input_map_snapshot copies the tables in effect (after any changed TOTK_BIND_* line).
 // input_capture polls the keys, the mouse buttons and the gamepad for a press: reset 1 takes what is held now as the
 // start (a held key counts once released and pressed again) and returns NONE; then it returns KEY or PAD with *id the

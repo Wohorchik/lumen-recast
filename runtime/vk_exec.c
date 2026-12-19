@@ -633,6 +633,9 @@ void vk_exec_pass_begin(VkExec *ex) {
         want[nwant] = t->image, wasp[nwant++] = i < 8 ? VK_IMAGE_ASPECT_COLOR_BIT : t->img->aspect;
     }
     barrier_to(ex, want, wasp, nwant);   // passes, clears, copies and dispatches see each other's results
+    // Read-back occlusion slots go back to the pool here, outside the instance opened below (astral-chain-pc-recomp
+    // bacf922, MIT; vk_exec_xfer.c)
+    vk_exec_oq_resets(ex);
     ex->fbl_mask = fbl;
     ex->fb_dirty = 0;
     ex->pass_serial++;

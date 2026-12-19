@@ -237,6 +237,24 @@ static uint64_t lifted_function(uintptr_t rip) {
     return lo ? fn_rev[lo - 1].guest : 0;
 }
 
+// Z-A 2.0.2 with the DLC (Hexveil404 PokeZ-ARecomp 5a0926b, MIT; #274): f_70009e198c copies three vectors from an object's
+// +0xc0 and some callers take the object from a handle without checking it; in the first DLC mission's battle the object
+// was gone and the game crashed reading 0xc0. A null-page read inside it gives the caller zeros (v0-v2) instead.
+// TOTK_NULL_GETTER=0 turns it off.
+static int null_getter_recover(uintptr_t rip) {
+    static int on = -1;
+    if (on < 0) on = rt_knob("NULL_GETTER", "1");
+    Cpu *c = kern_cpu();
+    if (!on || !c || lifted_function(rip) != 0x70009e198cull) return 0;
+    c->v[0] = c->v[1] = c->v[2] = 0;
+    static int n;
+    int k = ++n;
+    if (k <= 10 || !(k & (k - 1)))
+        rt_log("guard: f_70009e198c read an object that isn't there: zeros given back (%d so far, guest lr %llx)", k,
+               (unsigned long long)c->x[30]);
+    return 1;
+}
+
 static int readable(uint64_t a, uint64_t n) { return plat_mem_readable(a, n); }
 
 static void crash_handler(const PlatCrash *x) {
@@ -256,6 +274,7 @@ static void crash_handler(const PlatCrash *x) {
     rt_log_raw("\n", 1);
     if (x->cxx_type)
         rt_logf("  C++ type %s%s%s\n", x->cxx_type, x->cxx_what ? ", what(): " : "", x->cxx_what ? x->cxx_what : "");
+    if (vk_pipeline_in_library()) vk_caps_gpl_crash();
     uint64_t f = x->module ? 0 : lifted_function(rip);
     if (f) rt_logf("  in lifted function f_%llx = %s\n", (unsigned long long)f, ldr_describe(f, d, sizeof d));
     // abort and invalid parameter: where the host code called it; a fault in another module: the driver code and the
@@ -542,6 +561,14 @@ static void portable_paths(RtConfig *c) {
     c->profile = portable_path(exe, "TOTK_PROFILE_DIR", "profile", NULL, pp_profile, sizeof pp_profile, c->profile);
 }
 
+#ifdef _WIN32
+// Hybrid-graphics laptops: the NVIDIA (Optimus) and AMD (PowerXpress) drivers read these exports from the executable
+// and run it on the discrete GPU instead of the integrated one (totk 320a41e). vk_device.c prefers a discrete GPU too,
+// but the driver decides which GPU the window's surface lives on.
+__declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+#endif
+
 int main(int argc, char **argv) {
     plat_console_policy();   // no console window for the player (LUMEN_CONSOLE=1 keeps it)
     mem_init();   // first: claim the guest address space before anything else can land there; reads lumen.ini
@@ -555,11 +582,14 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IONBF, 0);
     setvbuf(stderr, NULL, _IONBF, 0);
     plat_crash_hook(crash_handler);
+    plat_null_read_hook(null_getter_recover);
     parse_trace();
     prof_start();
     // Timed guest waits (kernel.c block_inner) sleep in whole milliseconds; at the default 15.6 ms tick a 1 ms wait
     // costs a full tick. TOTK_TIMER_1MS=0 keeps the default for comparison.
     if (cfg_bool("TOTK_TIMER_1MS")) plat_timer_1ms();
+    unsigned power_err = plat_power_full();   // full speed even when Windows sees the game as in the background
+    if (power_err) rt_log("platform: power throttling opt-out failed (error %u)", power_err);
     cfg = (RtConfig){.exefs = rt_default_exefs, .romfs = rt_default_romfs, .profile = rt_default_profile,
                      .gpu = cfg_get("TOTK_GPU")};
     portable_paths(&cfg);   // command-line paths below still win
@@ -618,6 +648,7 @@ int main(int argc, char **argv) {
     if (!strcmp(mode, "--probe-nvn-tex")) return probe_nvn_tex();
     if (!strcmp(mode, "--probe-window")) return probe_window();
     if (!strcmp(mode, "--probe-astc")) return probe_astc();
+    if (!strcmp(mode, "--probe-libc")) return probe_libc();
 #endif
     if (!strcmp(mode, "--prepare-shaders")) return vk_pipeline_prepare_shaders();
     if (!strcmp(mode, "--warm-shaders")) return vk_pipeline_warm_shaders();

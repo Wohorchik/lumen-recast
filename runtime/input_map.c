@@ -307,7 +307,7 @@ int input_pad_layout_pick(const char *setting, int east_labelled_a) {
 int input_prompts_pick(const char *prompts, const char *pad_layout) {
     if (prompts && *prompts)
         return !strcasecmp(prompts, "xbox") ? PROMPTS_XBOX : !strcasecmp(prompts, "pc") ? PROMPTS_PC
-               : !strcasecmp(prompts, "ps") ? PROMPTS_PS : PROMPTS_NINTENDO;
+               : !strcasecmp(prompts, "ps") ? PROMPTS_PS : !strcasecmp(prompts, "auto") ? PROMPTS_AUTO : PROMPTS_NINTENDO;
     return pad_layout && !strcasecmp(pad_layout, "xbox_prompts") ? PROMPTS_XBOX : PROMPTS_NINTENDO;
 }
 

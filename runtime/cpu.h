@@ -62,6 +62,9 @@ uint64_t rt_ticks(void);
 // setjmp call sites (recomp/gen.py, runtime/sjlj.c): rt_sj_enter registers the site and returns its host save;
 // rt_sj_save is plat_jmp_save under another name, so it returns twice in the lifted function that calls it.
 void *rt_sj_enter(Cpu *c, void *frame);
+// Drops every setjmp entry of c: called before a guest thread's or fiber's Cpu is freed, so a later Cpu at the same
+// address does not inherit them (runtime/kernel.c thr_free, kern_fiber_finalize).
+void rt_sj_forget(const Cpu *c);
 #ifdef _WIN32
 int rt_sj_save(void *j) __attribute__((returns_twice, nothrow));
 #else

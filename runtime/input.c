@@ -42,6 +42,7 @@ static SDL_Gamepad *pad;
 static uint64_t next_scan;
 static int pad_rumble;               // the open gamepad has rumble motors
 static volatile int32_t pad_labels[4];  // ... and the labels of its south, east, west, north buttons (PAD_LABEL_*), any thread
+static volatile int32_t pad_open;    // a gamepad is open (input_prompts_resolve), any thread
 static int pad_east_a;               // ... and labels its east face button A (Nintendo layout under TOTK_PAD_LAYOUT=auto)
 static int pad_layout = -1;          // PAD_LAYOUT_* in effect for the open gamepad, -1 to pick again; live (cfg_version)
 static unsigned pad_layout_seen;
@@ -442,6 +443,7 @@ static void scan_pads(void) {
         SDL_CloseGamepad(pad); pad = NULL; sensor_pad = 0; sensor_ok = 0;
         plat_xchg32(&pad_layout_shown, -1);
         for (int i = 0; i < 4; i++) plat_xchg32(&pad_labels[i], PAD_LABEL_NONE);
+        plat_xchg32(&pad_open, 0);
         rt_log("input: gamepad disconnected");
     }
     int n = 0;
@@ -463,6 +465,7 @@ static void scan_pads(void) {
                                             : lb == SDL_GAMEPAD_BUTTON_LABEL_TRIANGLE ? PAD_LABEL_TRIANGLE
                                                                                       : PAD_LABEL_NONE);
     }
+    plat_xchg32(&pad_open, 1);
     pad_layout = -1;
     int motion = SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) && SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL);
     rt_log("input: gamepad \"%s\" (%s, %s, east button %s)", SDL_GetGamepadName(pad), pad_rumble ? "rumble" : "no rumble",
@@ -730,9 +733,13 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
     // Minus and Plus held together (gamepad or keys) open or close the menu and never reach the game
     static int combo_held;
     int32_t st[4] = {sl[0], sl[1], sr[0], sr[1]};
-    int toggle = input_menu_gate(&combo_held, menu_is_open(), &b, st);
-    static int overlay_held;   // L3+R3 step the performance overlay (F10)
-    int overlay = input_overlay_gate(&overlay_held, &b);
+    // L3+R3 step the performance overlay (F10). Its latch is read before the menu gate clears the buttons: with the
+    // menu open it still follows the clicks, so L3+R3 held while the menu closes is not a new press (totk ec60c44).
+    // A press with the menu open does nothing.
+    static int overlay_held;
+    int menu_open = menu_is_open();
+    int overlay = input_overlay_gate(&overlay_held, &b) && !menu_open;
+    int toggle = input_menu_gate(&combo_held, menu_open, &b, st);
     sl[0] = st[0], sl[1] = st[1], sr[0] = st[2], sr[1] = st[3];
     plat_mutex_unlock(&lock);
     if (toggle) menu_toggle();
@@ -830,6 +837,16 @@ int input_pad_layout(void) {
 int input_pad_label(int pad_id) {
     if (pad_id < PAD_SOUTH || pad_id > PAD_NORTH) return PAD_LABEL_NONE;
     return (int)plat_cas32(&pad_labels[pad_id - PAD_SOUTH], 0, 0);
+}
+
+int input_prompts_resolve(int prompts) {
+    if (prompts != PROMPTS_AUTO) return prompts;
+    plat_mutex_lock(&lock);
+    if (!state) start();   // the first scan opens a gamepad that is already connected
+    plat_mutex_unlock(&lock);
+    if (!plat_cas32(&pad_open, 0, 0)) return PROMPTS_PC;
+    int south = input_pad_label(PAD_SOUTH);
+    return south == PAD_LABEL_CROSS ? PROMPTS_PS : south == PAD_LABEL_B ? PROMPTS_NINTENDO : PROMPTS_XBOX;
 }
 
 void input_map_snapshot(InputMap *m) {

@@ -33,7 +33,8 @@
 #define NMOUNTS 16
 #define PATH_CAP 1100
 
-enum { M_FREE, M_SAVE, M_TEMP, M_CACHE, M_SAVE_RO };   // M_SAVE: the working copy; M_SAVE_RO: the committed save
+enum { M_FREE, M_SAVE, M_TEMP, M_CACHE, M_SAVE_RO, M_AOC };   // M_SAVE: the working copy; M_SAVE_RO: the committed save;
+                                                               // M_AOC: an add-on content RomFS folder (read-only)
 
 typedef struct { int kind; char name[32]; char root[1024]; } Mount;
 typedef struct { PlatFile *h; int mode, save; } File;   // h NULL = free; save: on a save-data mount
@@ -170,6 +171,7 @@ static int remove_tree(const char *path) {
 // remove_tree, tried again every 50 ms for up to 2 s while another process (the previous run still exiting, a virus
 // scanner, a sync client) holds a file in the tree. The failing path and its OS error stay in remove_failed.
 #define MOVE_TRIES 40   // 2 s, also move_dir's
+#define STAGING_TRIES 200   // 10 s for the staging copy's rename: antivirus and Explorer scans can hold it (PokiNative f2a91fb, MIT)
 static int remove_tree_retry(const char *path) {
     for (int i = 0;; i++) {
         *remove_failed = 0;
@@ -527,8 +529,11 @@ static uint32_t save_commit_locked(void) {
     }
     char ready[1100];
     snprintf(ready, sizeof ready, "%s/ready-%010u", tx_root, ready_seq + 1);
-    if (move_dir(new_root, ready, MOVE_TRIES)) {
-        rt_log("fs: save commit: cannot finish the staging copy; the newest save is unchanged");
+    if (move_dir(new_root, ready, STAGING_TRIES)) {
+        char why[512] = "";
+        plat_fs_busy_reason(tx_root, why, sizeof why);
+        rt_log("fs: save commit: cannot finish the staging copy (%s); the newest save is unchanged",
+               *why ? why : "the staging directory stays locked");
         remove_tree(new_root);
         return FS_R_INVALID_ARGUMENT;
     }
@@ -705,7 +710,7 @@ static uint32_t host_path(const char *path, char *out, size_t cap) { return host
 static uint32_t save_change_path(const char *path, char *out, size_t cap) {
     int kind = M_FREE;
     uint32_t r = host_path_kind(path, out, cap, &kind);
-    if (!r && kind == M_SAVE_RO) return FS_R_UNSUPPORTED_OPEN;
+    if (!r && (kind == M_SAVE_RO || kind == M_AOC)) return FS_R_UNSUPPORTED_OPEN;
     if (!r && kind == M_SAVE) save_touched();
     return r;
 }
@@ -748,6 +753,12 @@ static uint8_t save_exists(uint64_t application, const uint64_t *uid) {
 static uint32_t mount_save_ro(const char *name, uint64_t application, const uint64_t *uid) {
     if (!save_exists(application, uid)) return FS_R_TARGET_NOT_FOUND;
     return mount_add(name, M_SAVE_RO, save_root);
+}
+
+// nn::fs::MountAddOnContent (aoc.c): the add-on content's RomFS, unpacked by the installer into a host folder.
+uint32_t fs_mount_aoc(const char *name, const char *root) {
+    if (!root || !*root) return FS_R_TARGET_NOT_FOUND;
+    return mount_add(name, M_AOC, root);
 }
 
 static uint32_t mount_temp(const char *name) {
@@ -886,7 +897,7 @@ static uint32_t open_file(uint64_t *out, const char *path, int mode) {
     uint32_t r = host_path_kind(path, p, sizeof p, &kind);
     if (r) return r;
     if (plat_fs_kind(p) != PLAT_FS_FILE) return FS_R_PATH_NOT_FOUND;
-    if (kind == M_SAVE_RO && (mode & FS_OPEN_WRITE)) return FS_R_UNSUPPORTED_OPEN;
+    if ((kind == M_SAVE_RO || kind == M_AOC) && (mode & FS_OPEN_WRITE)) return FS_R_UNSUPPORTED_OPEN;
     int save_writer = kind == M_SAVE && (mode & FS_OPEN_WRITE);
     int err = 0;
     PlatFile *f = plat_fs_open(p, (mode & FS_OPEN_WRITE) != 0, &err);

@@ -1,6 +1,6 @@
 // Offline answers for the nn:: services that Pokémon Legends: Z-A reaches and TotK does not (time zone, account
-// network service, nifm, album, web, ec, nsd, bcat delivery cache, add-on content mount). The host is a console with no
-// network, no Nintendo Account and no installed add-on content, so each call answers as such a console would; nothing
+// network service, nifm, album, web, ec, nsd, bcat delivery cache; the add-on content mount is in aoc.c). The host is a console with no
+// network and no Nintendo Account, so each call answers as such a console would; nothing
 // here talks to a Horizon service. Each name is from main's import list (imports-nn.txt).
 //
 // Results are nn::Result values: module | description << 9. Failure values the game only tests for "not success" are
@@ -108,14 +108,7 @@ static void ov_nsd_resolve(Cpu *c) {
     ret_x(c, 0);
 }
 
-// ==== fs add-on content: none is installed (CountAddOnContent reports 0).
-// Result MountAddOnContent(const char *name, ContentIndex, void *buf, size_t); Result QueryMountAddOnContentCacheSize(size_t *, ContentIndex)
-static void ov_fs_aoc_mount(Cpu *c) { ret_x(c, R_FS_TARGET_NOT_FOUND); }
-static void ov_fs_aoc_cache_size(Cpu *c) {
-    uint64_t *n = arg_p(c, 0);
-    if (n) *n = 0;
-    ret_x(c, R_FS_TARGET_NOT_FOUND);
-}
+// ==== fs add-on content (MountAddOnContent, QueryMountAddOnContentCacheSize): aoc.c
 
 // ==== bcat delivery cache: never synced. The storage mounts and is empty; a directory or file named by the game is
 // not found. Sync requests succeed and finish at once with no content.
@@ -162,8 +155,6 @@ HOST_OVERRIDE("_ZN2nn3web11ShowWebPageEPNS0_18WebPageReturnValueERKNS0_14ShowWeb
 HOST_OVERRIDE("_ZN2nn2ec24ShowShopAddOnContentListERKNS_7account10UserHandleE", ov_ec_shop);
 HOST_OVERRIDE("_ZN2nn3nsd24GetEnvironmentIdentifierEPNS0_21EnvironmentIdentifierE", ov_nsd_env);
 HOST_OVERRIDE("_ZN2nn3nsd9ResolveExEPNS0_4FqdnERKS1_", ov_nsd_resolve);
-HOST_OVERRIDE("_ZN2nn2fs17MountAddOnContentEPKciPvm", ov_fs_aoc_mount);
-HOST_OVERRIDE("_ZN2nn2fs31QueryMountAddOnContentCacheSizeEPmi", ov_fs_aoc_cache_size);
 HOST_OVERRIDE("_ZN2nn4bcat25MountDeliveryCacheStorageEv", ov_ok);
 HOST_OVERRIDE("_ZN2nn4bcat27UnmountDeliveryCacheStorageEv", ov_void);
 HOST_OVERRIDE("_ZN2nn4bcat31EnumerateDeliveryCacheDirectoryEPiPNS0_13DirectoryNameEi", ov_bcat_enum);

@@ -8,7 +8,8 @@
 // asks for, the result codes, and the findings of the 0x2C8-byte card format, the BCAT directory name "normal" and
 // the login request's state byte (+0x50: 2 is done). Credit: Hexveil404/PokeZ-ARecomp, MIT (THIRD_PARTY_NOTICES.md).
 //
-// ZA_MYSTERY_GIFT=1 switches it on. Default off: ov_offline.c and ov_system.c then answer as an offline console.
+// mystery_gift = 1 in lumen.ini (TOTK_MYSTERY_GIFT) or ZA_MYSTERY_GIFT=1 switches it on. Default off: ov_offline.c and
+// ov_system.c then answer as an offline console.
 //
 // Delivery cache: <profile>/mystery_gift/bcat/<directory>/<file>, read as it is. A file is the cards one after another,
 // 0x2C8 bytes each (a WA9, the parser of the game refuses any other size). A directory or file the game asks for that is
@@ -24,6 +25,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "cfg.h"
 #include "dispatch.h"
 #include "host.h"
 #include "ov_gift.h"
@@ -41,7 +43,8 @@ extern const int rt_game_version;
 int za_gift_on(void) {
     static int on = -1;
     if (on < 0) {
-        const char *e = getenv("ZA_MYSTERY_GIFT");
+        const char *e = getenv("ZA_MYSTERY_GIFT");   // the older switch, kept
+        if (!e || !*e) e = cfg_get("TOTK_MYSTERY_GIFT");
         on = e && *e && *e != '0';
     }
     return on;
@@ -269,9 +272,9 @@ void gift_bcat_file_open(Cpu *c) {
         if ((g->f = fopen(p, "rb"))) via = " via _default/_default";
     }
     if (g->f) {
-        _fseeki64(g->f, 0, SEEK_END);
-        g->size = (int64_t)_ftelli64(g->f);
-        _fseeki64(g->f, 0, SEEK_SET);
+        plat_fseek64(g->f, 0, SEEK_END);
+        g->size = plat_ftell64(g->f);
+        plat_fseek64(g->f, 0, SEEK_SET);
     }
     rt_log("gift: bcat file open %s/%s: %s%s (%lld bytes)", dir, file, g->f ? "found" : "missing", via, (long long)g->size);
     int ok = g->f != NULL;
@@ -291,7 +294,7 @@ void gift_bcat_file_read(Cpu *c) {
     if (buf && off >= 0 && off < g->size) {
         uint64_t want = (uint64_t)(g->size - off);
         if (want > size) want = size;
-        _fseeki64(g->f, off, SEEK_SET);
+        plat_fseek64(g->f, off, SEEK_SET);
         n = fread(buf, 1, (size_t)want, g->f);
     }
     plat_mutex_unlock(&g_lock);
