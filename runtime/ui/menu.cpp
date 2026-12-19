@@ -516,6 +516,15 @@ static void row_shadow_scale(void) {
     opt_choice_list("TOTK_SHADOW_SCALE", UI_MENU_SHADOW_SCALE, vals, names, 4, UI_MENU_SHADOW_SCALE_DESC);
 }
 
+// The size the game itself draws at (za_res.c); "" is the game's own 1920x1080. A size set in lumen.ini that is not
+// listed shows as written.
+static void row_za_res(void) {
+    static const char *const vals[] = {"", "1280x720", "1600x900", "2560x1440", "3200x1800", "3840x2160"};
+    const char *names[] = {menu_text(UI_MENU_ZA_RES_GAME), "1280 × 720", "1600 × 900", "2560 × 1440", "3200 × 1800",
+                           "3840 × 2160"};   // U+00D7, as the window sizes
+    opt_choice_list("TOTK_ZA_RES", UI_MENU_ZA_RES, vals, names, 6, UI_MENU_ZA_RES_DESC);
+}
+
 static void row_gpu(void) {
     const char *vals[MAX_GPUS + 1], *names[MAX_GPUS + 1];
     char idx[MAX_GPUS][4];
@@ -622,6 +631,7 @@ static void tab_screen(float scale) {
     static const UiTextId perf[] = {UI_MENU_PERF_OFF, UI_MENU_PERF_FPS, UI_MENU_PERF_FULL};
     opt_choice("TOTK_PERF_OVERLAY", UI_MENU_PERF_OVERLAY, perf, 3, UI_MENU_PERF_OVERLAY_DESC);
     opt_group(UI_MENU_GRAPHICS);
+    row_za_res();
     static const UiTextId up[] = {UI_MENU_UPSCALER_FSR, UI_MENU_UPSCALER_BILINEAR};
     opt_choice("TOTK_UPSCALER", UI_MENU_UPSCALER, up, 2, UI_MENU_UPSCALER_DESC);
     opt_slider("TOTK_SHARPNESS", UI_MENU_SHARPNESS, 0, 100, UI_MENU_SHARPNESS_DESC, 5, "%.0f %%");
@@ -629,6 +639,7 @@ static void tab_screen(float scale) {
     opt_choice("TOTK_ASPECT", UI_MENU_ASPECT, aspect, 2, UI_MENU_ASPECT_DESC);
     static const UiTextId movie_aspect[] = {UI_MENU_MOVIE_ASPECT_KEEP, UI_MENU_MOVIE_ASPECT_STRETCH};
     opt_choice("TOTK_MOVIE_ASPECT", UI_MENU_MOVIE_ASPECT, movie_aspect, 2, UI_MENU_MOVIE_ASPECT_DESC);
+    opt_toggle("TOTK_ULTRAWIDE", UI_MENU_ULTRAWIDE, UI_MENU_ULTRAWIDE_DESC);
     static const char *const aniso[] = {"game", "2", "4", "8", "16"};
     const char *aniso_names[] = {menu_text(UI_MENU_ANISO_GAME), "2x", "4x", "8x", "16x"};
     opt_choice_list("TOTK_ANISO", UI_MENU_ANISO, aniso, aniso_names, 5, UI_MENU_ANISO_DESC);
@@ -748,9 +759,12 @@ static const char *prompts_note(bool *restart) {
     // table is read once at start.
     {
         const char *icon_style = ui_icons_style_for(cfg_get("TOTK_PROMPTS"), layout), *active = ui_icons_active();
-        // Prompt images exist for this style: the port's own (Z-A); else the RomFS folders below (TotK) answer, and
-        // PlayStation has none of those.
-        if (icon_style && (ui_icons_ready(icon_style) || !strcmp(icon_style, "ps") || !strcmp(icon_style, "ps-label"))) {
+        // Prompt images exist for this style: the port's own (Z-A); else the RomFS folders below (TotK) answer.
+        // PlayStation has none of those, and Xbox only where the setup wrote its folder (TotK).
+        bool images_only = icon_style && (!strncmp(icon_style, "ps", 2) ||
+                                          (!strncmp(icon_style, "xbox", 4) &&
+                                           !romfs_prompts_ready(input_prompts_folder(PROMPTS_XBOX, layout))));
+        if (icon_style && (ui_icons_ready(icon_style) || images_only)) {
             if (!ui_icons_ready(icon_style)) return menu_text(UI_MENU_PROMPTS_MISSING);
             if (ui_icons_failed() && !active) return menu_text(UI_MENU_PROMPTS_FAILED);
             if (!active || strcmp(active, icon_style)) return *restart = true, menu_text(UI_MENU_PROMPTS_RESTART);
@@ -758,7 +772,7 @@ static const char *prompts_note(bool *restart) {
         }
         if (active) return *restart = true, menu_text(UI_MENU_PROMPTS_RESTART);
     }
-    const char *want = input_prompts_folder(input_prompts_pick(cfg_get("TOTK_PROMPTS"), layout), layout);
+    const char *want = input_prompts_folder(input_prompts_resolve(input_prompts_pick(cfg_get("TOTK_PROMPTS"), layout)), layout);
     if (want == used || (want && used && !strcmp(want, used))) return nullptr;
     // A game resolution of another shape needs a folder of its own for the PC prompts (romfs-patches-pc-<w>x<h>), which
     // the setup does not write: the shape is the reason then, not the setup.
@@ -818,10 +832,10 @@ static void tab_controls(float scale) {
     static const UiTextId layout[] = {UI_MENU_PAD_LAYOUT_AUTO, UI_MENU_PAD_LAYOUT_NINTENDO, UI_MENU_PAD_LAYOUT_XBOX};
     opt_choice("TOTK_PAD_LAYOUT", UI_MENU_PAD_LAYOUT, layout, 3, UI_MENU_PAD_LAYOUT_DESC, pad_layout_note());
     static const UiTextId prompts[] = {UI_MENU_PROMPTS_NINTENDO, UI_MENU_PROMPTS_XBOX, UI_MENU_PROMPTS_PC,
-                                       UI_MENU_PROMPTS_PS};
+                                       UI_MENU_PROMPTS_PS, UI_MENU_PROMPTS_AUTO};
     bool restart;
     const char *note = prompts_note(&restart);
-    opt_choice("TOTK_PROMPTS", UI_MENU_PROMPTS, prompts, 4, UI_MENU_PROMPTS_DESC, note);
+    opt_choice("TOTK_PROMPTS", UI_MENU_PROMPTS, prompts, 5, UI_MENU_PROMPTS_DESC, note);
     bool ask = restart && opt_button("##restart", UI_MENU_RESTART, UI_MENU_RESTART_DESC);
     opt_toggle("TOTK_MOTION", UI_MENU_MOTION, UI_MENU_MOTION_DESC);
     opt_slider("TOTK_RUMBLE_STRENGTH", UI_MENU_RUMBLE_STRENGTH, 0, 300, UI_MENU_RUMBLE_STRENGTH_DESC, 10, "%.0f %%");
@@ -1506,7 +1520,7 @@ static void kbd_del(void) {
 // The button names on screen: the pad's confirm (A) / back (B) / OK buttons by the prompt style, its shoulder buttons.
 struct KbdPad { const char *confirm, *back, *ok, *l, *r; };
 static KbdPad kbd_pad(void) {
-    int style = input_prompts_pick(cfg_value("TOTK_PROMPTS"), cfg_value("TOTK_PAD_LAYOUT"));
+    int style = input_prompts_resolve(input_prompts_pick(cfg_value("TOTK_PROMPTS"), cfg_value("TOTK_PAD_LAYOUT")));
     int layout = input_pad_layout();
     if (style == PROMPTS_PC) {   // the pad's own labels: the south / east button that the game's A / B are on
         int a = layout == PAD_LAYOUT_NINTENDO ? PAD_EAST : PAD_SOUTH;

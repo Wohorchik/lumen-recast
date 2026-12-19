@@ -30,10 +30,12 @@
 #include "vk_exec.h"
 #include "platform/platform.h"
 #include "vk_dlaa.h"
+#include "vk_fg_inputs.h"
 
 #define WEAK __attribute__((weak))
 
-typedef struct { VkImage image; VkFormat format; int w, h, has_crop, crop[4]; uint64_t frame, at, queued, value; } PresentJob;
+// fg: the frame generation inputs' slot of this frame (vk_fg_inputs.c), -1 for none
+typedef struct { VkImage image; VkFormat format; int w, h, has_crop, crop[4], fg; uint64_t frame, at, queued, value; } PresentJob;
 
 static PlatMutex pl = PLAT_MUTEX_INIT;
 static PlatCond pcv = PLAT_COND_INIT;   // job queued, job taken, job submitted
@@ -59,6 +61,7 @@ static void present_main(void *arg) {
         plat_cond_broadcast(&pcv);
         plat_mutex_unlock(&pl);
         if (flight_on) vk_thumbs_frame(j.frame);
+        vk_fg_inputs_present_slot(j.fg, j.frame);
         vk_present_blit(j.image, VK_IMAGE_LAYOUT_GENERAL, j.format, j.w, j.h, j.has_crop ? j.crop : NULL);
         uint64_t f = vk_sync_submit(NULL, 0);   // a timeline value after the blit: deferred destruction waits for the blit too
         if (j.value && f != j.value)
@@ -101,6 +104,7 @@ static void present_image(const tex_t *t, const int crop[4], uint64_t at_ns, uin
                           uint64_t value) {
     static volatile int32_t n_skipped;
     vk_exec_frame_log(t, frame);
+    int fg = vk_fg_inputs_frame_end();   // (before vk_dlaa_frame starts the next frame)
     vk_dlaa_frame();
     vk_mvsurvey_frame();
     vk_mvprev_frame();
@@ -120,11 +124,13 @@ static void present_image(const tex_t *t, const int crop[4], uint64_t at_ns, uin
     }
     PresentJob j = {.image = img->image, .format = img->format, .w = (int)img->width, .h = (int)img->height, .frame = frame,
                     .at = at_ns, .queued = queued, .value = value};
+    vk_exec_wide_presented(img->image);   // TOTK_ULTRAWIDE: its interface draws go into the 16:9 box
     vk_hdr_present_source(img, &j.image, &j.format);   // TOTK_HDR: the float picture the game copied into it, same size
     if (crop) {
         j.has_crop = 1;
         for (int i = 0; i < 4; i++) j.crop[i] = crop[i];
     }
+    j.fg = fg;
     vk_upload_flush(0);   // an upload vk_texture_get just recorded goes before the blit
     plat_mutex_lock(&pl);
     if (!present_thread) {

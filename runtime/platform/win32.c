@@ -324,6 +324,26 @@ uint64_t plat_counter_hz(void) { return qpc_freq(); }
 // The default timer tick is 15.6 ms; a 1 ms wait would cost a full tick.
 void plat_timer_1ms(void) { timeBeginPeriod(1); }
 
+// Windows 11 may run a process it sees as background at EcoQoS (efficiency cores, lower clocks) and, while its window
+// is hidden or minimised, ignore its timeBeginPeriod(1). Both slow the game's paced waits; the process opts out of
+// both (totk 320a41e). Windows 10 before 1709 has no ProcessPowerThrottling: the error code goes back, main logs it.
+#ifndef PROCESS_POWER_THROTTLING_CURRENT_VERSION
+#define PROCESS_POWER_THROTTLING_CURRENT_VERSION 1
+#endif
+#ifndef PROCESS_POWER_THROTTLING_EXECUTION_SPEED
+#define PROCESS_POWER_THROTTLING_EXECUTION_SPEED 0x1
+#endif
+#ifndef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+#define PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x4
+#endif
+unsigned plat_power_full(void) {
+    PROCESS_POWER_THROTTLING_STATE st = {
+        .Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        .ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        .StateMask = 0};   // controlled and off: never EcoQoS, the timer resolution always honoured
+    return SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &st, sizeof st) ? 0 : (unsigned)GetLastError();
+}
+
 static PlatScale qpc_ns;   // set before main, so no thread reads it half written
 
 __attribute__((constructor)) static void qpc_ns_init(void) { qpc_ns = plat_scale(1000000000u, qpc_freq()); }
@@ -657,6 +677,7 @@ void plat_mem_fault_hook(int (*fn)(uint64_t addr)) {
 }
 
 static void (*crash_fn)(const PlatCrash *c);
+static int (*volatile crash_recover_fn)(const PlatCrash *c);   // plat_crash_recover_hook
 
 static void frames_of(const CONTEXT *at, PlatCrash *x);
 static volatile LONG crash_reporting;   // the id of the thread writing the report, 0 none
@@ -969,6 +990,11 @@ static LONG WINAPI crash_filter(EXCEPTION_POINTERS *ep) {
     c.offset = rip - (uintptr_t)base;
     if (!base) c.module = "";
     else if ((uintptr_t)base != exe) c.module = image_name(base);
+    // A GPU driver's shader compiler that crashed on a pipeline worker: that thread stays here, the game goes on
+    // (vk_pipeline.c drv_crash_recover). Not while another thread reports a crash, and not on an exhausted stack.
+    int (*recover)(const PlatCrash *) = crash_recover_fn;
+    if (recover && code != EXCEPTION_STACK_OVERFLOW && (uintptr_t)base != exe && !crash_reporting && recover(&c))
+        for (;;) Sleep(INFINITE);
     crash_begin();
     if (code != EXCEPTION_STACK_OVERFLOW) {
         crash_self_dump(ep);   // a fault in a driver or a DLL reaches only this filter (report.h)
@@ -999,6 +1025,16 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
     SetUnhandledExceptionFilter(crash_filter);   // replaces the C runtime's filter; crash_fn never returns
     signal(SIGABRT, abort_signal);
     _set_invalid_parameter_handler(invalid_parameter);
+}
+
+void plat_crash_recover_hook(int (*fn)(const PlatCrash *c)) { crash_recover_fn = fn; }
+
+void plat_test_foreign_fault(void) {
+    typedef SIZE_T(WINAPI * Cmp)(const void *, const void *, SIZE_T);
+    static char probe[16];
+    HMODULE nt = GetModuleHandleW(L"ntdll.dll");
+    Cmp cmp = nt ? (Cmp)(void *)GetProcAddress(nt, "RtlCompareMemory") : NULL;
+    if (cmp) cmp((const void *)(uintptr_t)8, probe, sizeof probe);   // reads address 8 inside ntdll
 }
 
 // The game is a console program, but a player never wants a console window: a double click, or a start from the setup

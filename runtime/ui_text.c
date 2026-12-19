@@ -84,6 +84,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_MOVIE_ASPECT_DESC] = "When the game resolution is not 16:9, keep the cutscene movies' own shape with black "
                                   "bars, or stretch them over the whole picture. Applies from the next movie.",
     [UI_MENU_MOVIE_ASPECT_KEEP] = "Black bars", [UI_MENU_MOVIE_ASPECT_STRETCH] = "Stretch",
+    [UI_MENU_ULTRAWIDE] = "Ultrawide",
+    [UI_MENU_ULTRAWIDE_DESC] = "On a window wider than 16:9 (fullscreen: the display), the world fills it and is seen "
+                               "wider at the sides; the interface stays in the middle 16:9. Experimental. Takes effect "
+                               "after a restart.",
     [UI_MENU_FOV] = "Field of view",
     [UI_MENU_FOV_DESC] = "How much of the world the camera shows, in percent of the game's own. Game version 1.4.3 only.",
     [UI_MENU_SHADOW_RES] = "Shadow map size",
@@ -130,6 +134,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_SHADOW_SCALE] = "Shadow resolution",
     [UI_MENU_SHADOW_SCALE_DESC] = "Draws the sun's shadow maps this many times larger on each side than the game's 960x960: "
                                   "sharper shadow edges and leaf shadows. Takes effect at the next start.",
+    [UI_MENU_ZA_RES] = "Internal resolution",
+    [UI_MENU_ZA_RES_DESC] = "The size the game draws its frame at before it is scaled to the window. Above 1920 x 1080 "
+                            "the picture is sharper and the GPU works harder; DLSS modes then draw the 3D smaller "
+                            "inside it. Takes effect at the next start.",
+    [UI_MENU_ZA_RES_GAME] = "Game (1920 × 1080)",
     [UI_MENU_PCSS] = "Soft shadows",
     [UI_MENU_PCSS_DESC] = "Sun shadows sharp where an object meets the ground and softer the further the shadow falls "
                           "(PCSS). 0 keeps the game's filter. Takes effect at the next start.",
@@ -248,8 +257,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                              "prompts for A show B). PC: the keys and mouse buttons of the keyboard's default layout "
                              "(E, Shift, Space, left click...) and the mouse for the camera. The game reads its prompts "
                              "at start, so they change after a restart. They are part of the game's files, so a button "
-                             "you remap in Controls keeps its old prompt on screen.",
+                             "you remap in Controls keeps its old prompt on screen. Automatic: the prompts of the "
+                             "controller connected when the game starts (Xbox, PlayStation or Nintendo), PC without one.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PROMPTS_XBOX] = "Xbox", [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
+    [UI_MENU_PROMPTS_AUTO] = "Automatic",
     [UI_MENU_PROMPTS_MISSING] = "prompt files missing: run the setup again",
     [UI_MENU_PROMPTS_FAILED] = "prompt files damaged: run the setup again",
     [UI_MENU_PROMPTS_RESTART] = "prompts change after restart",
@@ -491,6 +502,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_MOVIE_ASPECT_DESC] = "Когда разрешение игры не 16:9: сохранить форму роликов с чёрными полосами или "
                                   "растянуть их на всю картинку. Действует со следующего ролика.",
     [UI_MENU_MOVIE_ASPECT_KEEP] = "Чёрные полосы", [UI_MENU_MOVIE_ASPECT_STRETCH] = "Растянуть",
+    [UI_MENU_ULTRAWIDE] = "Сверхширокий экран",
+    [UI_MENU_ULTRAWIDE_DESC] = "Если окно шире 16:9 (в полноэкранном режиме — экран), мир заполняет его и по бокам "
+                               "видно больше; интерфейс остаётся в середине 16:9. Экспериментально. Действует после "
+                               "перезапуска.",
     [UI_MENU_FOV] = "Поле зрения",
     [UI_MENU_FOV_DESC] = "Сколько мира показывает камера, в процентах от игрового. Только для версии игры 1.4.3.",
     [UI_MENU_SHADOW_RES] = "Размер карты теней",
@@ -538,6 +553,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SHADOW_SCALE] = "Разрешение теней",
     [UI_MENU_SHADOW_SCALE_DESC] = "Карты теней от солнца рисуются во столько раз больше по каждой стороне, чем 960x960 "
                                   "самой игры: края теней и тени листвы чётче. Действует после перезапуска.",
+    [UI_MENU_ZA_RES] = "Внутреннее разрешение",
+    [UI_MENU_ZA_RES_DESC] = "Размер, в котором игра рисует кадр до масштабирования под окно. Выше 1920 × 1080 картинка "
+                            "чётче, а видеокарта нагружена сильнее; режимы DLSS рисуют 3D меньше внутри этого размера. "
+                            "Действует после перезапуска.",
+    [UI_MENU_ZA_RES_GAME] = "Как в игре (1920 × 1080)",
     [UI_MENU_PCSS] = "Мягкие тени",
     [UI_MENU_PCSS_DESC] = "Тени от солнца резкие там, где предмет касается земли, и мягче, чем дальше падает тень "
                           "(PCSS). 0 оставляет фильтр игры. Действует после перезапуска.",
@@ -653,8 +673,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                              "подсказки A показывают B). PC: клавиши и кнопки мыши стандартной раскладки клавиатуры "
                              "(E, Shift, пробел, левый клик...) и мышь для камеры. Игра читает подсказки при запуске, "
                              "так что они меняются после перезапуска. Подсказки записаны в файлах игры, поэтому у "
-                             "кнопки, переназначенной на вкладке управления, на экране остаётся прежняя подсказка.",
+                             "кнопки, переназначенной на вкладке управления, на экране остаётся прежняя подсказка. "
+                             "Автоматически: подсказки контроллера, подключённого при запуске игры (Xbox, PlayStation "
+                             "или Nintendo), без него PC.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PROMPTS_XBOX] = "Xbox", [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
+    [UI_MENU_PROMPTS_AUTO] = "Автоматически",
     [UI_MENU_PROMPTS_MISSING] = "нет файлов подсказок: запустите установку снова",
     [UI_MENU_PROMPTS_FAILED] = "файлы подсказок повреждены: запустите установку снова",
     [UI_MENU_PROMPTS_RESTART] = "подсказки сменятся после перезапуска",
@@ -935,6 +958,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_MOVIE_ASPECT_DESC] = "Quando a resolução do jogo não é 16:9: manter o formato dos vídeos das cenas com "
                                   "barras pretas ou esticá-los sobre a imagem toda. Vale a partir do próximo vídeo.",
     [UI_MENU_MOVIE_ASPECT_KEEP] = "Barras pretas", [UI_MENU_MOVIE_ASPECT_STRETCH] = "Esticar",
+    [UI_MENU_ULTRAWIDE] = "Ultrawide",
+    [UI_MENU_ULTRAWIDE_DESC] = "Numa janela mais larga que 16:9 (em tela cheia: a tela), o mundo a preenche e se vê "
+                               "mais dos lados; a interface fica no meio, em 16:9. Experimental. Vale após reiniciar.",
     [UI_MENU_SHARPNESS] = "Nitidez do FSR",
     [UI_MENU_SHARPNESS_DESC] = "Aumento de nitidez após a ampliação do FSR; 0 desliga.",
 
@@ -1218,6 +1244,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
+    [UI_MENU_PROMPTS_AUTO] = "Automático",
     [UI_MENU_PROMPTS_MISSING] = "faltam os arquivos dos ícones: execute a instalação de novo",
     [UI_MENU_PROMPTS_FAILED] = "arquivos dos ícones danificados: execute a instalação de novo",
     [UI_MENU_PROMPTS_RESTART] = "os ícones mudam após reiniciar",
@@ -1389,6 +1416,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
                                   "从下一段视频起生效。",
     [UI_MENU_MOVIE_ASPECT_KEEP] = "黑边",
     [UI_MENU_MOVIE_ASPECT_STRETCH] = "拉伸",
+    [UI_MENU_ULTRAWIDE] = "超宽屏",
+    [UI_MENU_ULTRAWIDE_DESC] = "窗口比 16:9 更宽时（全屏时为显示器），画面铺满窗口，两侧能看到更多；界面保持在中间的 16:9 区域。"
+                               "实验性功能。重启后生效。",
     [UI_MENU_FOV] = "视野",
     [UI_MENU_FOV_DESC] = "镜头能看到多大范围，以游戏自身视野的百分比表示。"
                           "仅限游戏版本 1.4.3。",
@@ -1766,6 +1796,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
+    [UI_MENU_PROMPTS_AUTO] = "自动",
     [UI_MENU_PROMPTS_MISSING] = "缺少按键提示文件：请重新运行安装程序",
     [UI_MENU_PROMPTS_FAILED] = "按键提示文件已损坏：请重新运行安装程序",
     [UI_MENU_PROMPTS_RESTART] = "按键提示重启后生效",

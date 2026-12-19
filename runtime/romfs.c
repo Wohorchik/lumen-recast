@@ -34,6 +34,7 @@
 #include "cfg.h"
 #include "fs.h"
 #include "host.h"
+#include "input.h"
 #include "input_map.h"
 #include "mods.h"
 #include "romfs_config.h"
@@ -42,6 +43,7 @@
 #include "restbl.h"
 #include "trpfd_merge.h"
 #include "sha256.h"
+#include "ui_icons.h"
 
 #include <zstd.h>
 
@@ -1062,9 +1064,13 @@ static void overlay_init(void) {
             snprintf(path, sizeof path, "%s/%s/manifest.tsv", index_dir, dir) < (int)sizeof path && plat_file_exists(path);
     }
     const char *layout = cfg_value("TOTK_PAD_LAYOUT");
-    int pick = input_prompts_pick(cfg_get("TOTK_PROMPTS"), layout), shaped = wide && pick == PROMPTS_PC;
+    // prompts = auto: the gamepad connected now (input_prompts_resolve), as ui_icons.c decides for Z-A's images
+    int pick = input_prompts_resolve(input_prompts_pick(cfg_get("TOTK_PROMPTS"), layout)), shaped = wide && pick == PROMPTS_PC;
     const char *style = pick == PROMPTS_PC ? "keyboard and mouse" : "Xbox";
     prompts_wanted = input_prompts_folder(pick, layout);
+    // Z-A's prompts are images swapped at texture upload (ui_icons.c), not RomFS files: with their table there, no
+    // RomFS prompts folder is wanted, and the log does not call the folder missing.
+    if (prompts_wanted && ui_icons_ready(ui_icons_style_for(cfg_get("TOTK_PROMPTS"), layout))) prompts_wanted = NULL;
     prompts_off = !prompts_wanted                         ? ROMFS_PROMPTS_OK
                   : wide && !shaped                       ? ROMFS_PROMPTS_SHAPE
                   : patches && !wide                      ? ROMFS_PROMPTS_PATCHES

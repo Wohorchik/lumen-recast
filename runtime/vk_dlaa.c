@@ -22,6 +22,7 @@
 #include "platform/platform.h"
 #include "vk.h"
 #include "vk_dlaa.h"
+#include "vk_fg_inputs.h"
 #include "vk_exec.h"
 #include "vk_rec.h"
 #include "dlaa_mv_spv.h"
@@ -668,6 +669,7 @@ static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float j
         }
     }
     int s = D.cam_slot, had_prev = D.cam_prev_ok;
+    vk_fg_inputs_camera(cr ? cur_vp : NULL, cr && had_prev ? D.cam_prev : NULL);   // (frame generation's camera)
     if (!D.cam_za) {   // (the per-object pass reads the block from camb; Z-A's has none)
         VkBufferCopy bc = {cam.offset, (VkDeviceSize)s * CAM_SLOT, cam_bytes};
         vkCmdCopyBuffer(cb, cam.buffer, D.camb, 1, &bc);
@@ -1223,6 +1225,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     p_setf(p, "Jitter.Offset.Y", jy);
     p_setf(p, "Sharpness", 0.0f);
     p_seti(p, "Reset", D.reset);
+    int was_reset = D.reset;   // (frame generation's inputs, below)
     // One bias mask: the reactive one (TOTK_DLSS_REACTIVE, a test) where it ran, else the characters' (mv_pass), else
     // none. The parameter object is reused, so it is cleared explicitly.
     NgxResourceVK rk = mk ? res_image(mk->mask_view, mk->mask, VK_FORMAT_R8_UNORM, w, h, VK_IMAGE_ASPECT_COLOR_BIT, 0)
@@ -1250,6 +1253,10 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     D.reset = 0;
     D.last = e, e->used = D.evals + 1;
     full_barrier(cb);
+    if (vk_fg_inputs_on()) {   // TOTK_FG_INPUTS: the depth and vectors DLSS just read, for frame generation (reversed depth)
+        FgSrc zs = {z->image, z->format, z->level, z->base_layer, z->width, z->height};
+        ex->recorded += 4 * vk_fg_inputs_scene(cb, &zs, e->mv, w, h, rw, rh, jx, jy, was_reset, 1);
+    }
     vk_mvcheck_output(cb, e->out, ow, oh);   // TOTK_MV_CHECK (test)
     // the result into the scene target (DLAA: the bloom, the post passes and the HUD read it and draw over it) or into
     // the scaling pass's target (the HUD draws over it)
@@ -1279,6 +1286,10 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     vkCmdBlitImage(cb, mvdebug ? e->mv : maskdebug && mk ? mk->mask : e->out, VK_IMAGE_LAYOUT_GENERAL, dst->image, VK_IMAGE_LAYOUT_GENERAL, 1, &b,
                    VK_FILTER_NEAREST);
     full_barrier(cb);
+    if (sub == 1 && vk_fg_inputs_on()) {   // Z-A's DLSS upscale: DLSS's picture is the target's until the HUD draws over it
+        FgSrc hs = {dst->image, dst->format, dst->level, dst->base_layer, ow, oh};
+        ex->recorded += 2 * vk_fg_inputs_hudless_now(cb, &hs);
+    }
     if (dst != t && !sub) vk_dlaa_swap_img = t->img, vk_dlaa_swap_view = e->out_view;   // the scaling draw reads DLSS's picture
     ex->recorded += 4;
     vk_exec_draw_new_cb();   // NGX bound pipelines and descriptor sets of its own: the next draw binds everything again
@@ -1311,6 +1322,7 @@ static struct { VkExecTarget prev, cur; int have_cur; VkExecTarget src; int pend
 static void zaaa_pass(VkExec *ex) {
     const VkExecTarget *c = &ex->color[0];
     if (!c->image || c->format != VK_FORMAT_R8G8B8A8_UNORM || c->width < DLAA_SCENE_MIN_W || c->samples > 1 || c->is3d) return;
+    int copied = 0;
     if (ZA.pending) {
         ZA.pending = 0;
         const VkExecTarget *s = &ZA.src;
@@ -1322,7 +1334,15 @@ static void zaaa_pass(VkExec *ex) {
             vkCmdCopyImage(ex->cb, s->image, VK_IMAGE_LAYOUT_GENERAL, c->image, VK_IMAGE_LAYOUT_GENERAL, 1, &cp);
             full_barrier(ex->cb);
             ex->recorded += 2;
+            copied = 1;
             if (ZA.logged++ == 0) rt_log("dlaa: TOTK_FXAA=0: Z-A's anti-aliasing pass replaced by a copy (%ux%u)", c->width, c->height);
+        }
+    }
+    if (vk_fg_inputs_on()) {   // TOTK_FG_INPUTS: the HUD's pass, at its start: its target is the picture without the HUD
+        FgSrc hs = {c->image, c->format, c->level, c->base_layer, c->width, c->height};
+        if (vk_fg_inputs_hud_wanted(&hs, copied)) {
+            vk_exec_barrier(ex);
+            ex->recorded += 2 * vk_fg_inputs_hudless_now(ex->cb, &hs);
         }
     }
     ZA.prev = ZA.cur, ZA.cur = *c, ZA.have_cur = 1;
@@ -1604,6 +1624,7 @@ int vk_dlaa_skip_draw(VkExec *ex, const GfxShader *fs) {
     if (D.hdrup && D.hdr_ready && D.hdr_tm && fs) {   // HDR input: DLSS's picture went through the tonemap into the target; the game's AA and upscale would overwrite it
         uint64_t hh = spirv_hash(fs);
         if (hh == ZA_UPSCALE_FS || hh == ZA_AA_FS) {
+            if (hh == ZA_AA_FS) vk_fg_inputs_aa_draw(NULL);   // (no HUD-less picture on this path)
             static int said;
             if (!said++) rt_log("dlaa: HDR input: the game's AA and upscale draws (%016llx, %016llx) are skipped", (unsigned long long)ZA_AA_FS, (unsigned long long)ZA_UPSCALE_FS);
             return 1;
@@ -1613,6 +1634,11 @@ int vk_dlaa_skip_draw(VkExec *ex, const GfxShader *fs) {
         static int said;
         if (!said++) rt_log("dlaa: Z-A's upscale draw (fragment shader %016llx) skipped: DLSS wrote the picture", (unsigned long long)ZA_UPSCALE_FS);
         return 1;
+    }
+    if (fs && vk_fg_inputs_on() && spirv_hash(fs) == ZA_AA_FS) {   // TOTK_FG_INPUTS: the HUD is drawn over this target next
+        const VkExecTarget *a = &ex->color[0];
+        FgSrc as = {a->image, a->format, a->level, a->base_layer, a->width, a->height};
+        vk_fg_inputs_aa_draw(&as);
     }
     if (fxaa && !D.up) return 0;   // nothing to skip: no shader lookup per draw at the defaults
     if (!fxaa && fs && ZA.have_cur && ZA.prev.image && spirv_hash(fs) == 0x93235814e34cbb2cull) {   // Z-A's AA pass

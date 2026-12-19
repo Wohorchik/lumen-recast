@@ -2,6 +2,7 @@
 
     .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/LumenRecast [--zip build/release/LumenRecast.zip]
     .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/LumenRecast --prove
+    .venv-py314\\Scripts\\python tools\\make_release.py --out build/release/LumenRecast --zip build/release/LumenRecast.zip --sign
 
 Needs Python 3.14 (tarfile reads the MSYS2 .zst packages), uv on PATH and network access on the first run. Downloads are
 cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismatch stops the build. The folder holds:
@@ -22,6 +23,13 @@ cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismat
 
 --prove compiles the generated C and links build/release-check/lumen.exe with nothing but the folder's python/, llvm/,
 runtime/ and bin/ (PATH holds the Windows system directory and those), then runs lumen.exe --selftest there.
+
+--sign (with --zip) also writes update-manifest.json and update-manifest.json.sig beside the zip, for the updater
+(updater/lumen_updater.py, docs/updater.md): the private key comes from the environment variable
+LUMEN_UPDATE_SIGNING_KEY (the PEM text, as in the Actions secret) or --sign-key FILE, never from the repository; the
+manifest points at https://github.com/Wohorchik/lumen-recast/releases/download/<tag>/<zip name>, the tag being
+v<VERSION> unless --release-tag says otherwise. Upload the zip, the two manifest files and the .sha256 to that release.
+Without a key at hand, leave --sign out: .github/workflows/sign-update.yml signs the uploaded zip with the secret.
 
 Both need one game version extracted and lifted first (tools/extract.py, recomp/gen.py): generated/v121 or, without
 it, generated/v143, and for --prove its build/extracted/<version> (they are read, nothing is written to them). The
@@ -124,7 +132,7 @@ TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_co
                'romfs_index.py', 'shader_census.py', 'shader_list.py', 'code_patch.py',
                'exefs_patches.py', 'game_profile.py']
 # Z-A's prepare (installer/prepare_za.py) imports these: NSZ unpacking and the ExeFS and RomFS extraction.
-ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py']
+ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py', 'za_dlc.py']   # za_dlc: the optional DLC step
 # not in the repository (GPL data, see THIRD_PARTY_NOTICES.md): copied when the tree has it, the ultrawide menu layout
 # (make_romfs_patches.py --aspect) needs it
 OPTIONAL_TOOLS_FILES = ['ultrawide_layout.py']
@@ -660,6 +668,7 @@ ZA_BUNDLE = [
     'LumenRecast.exe', 'python/python.exe', 'VERSION', 'THIRD_PARTY_NOTICES.md',
     'installer/prepare_za.py', 'installer/za_check.py',
     'tools/build_game.py', 'tools/game_profile.py', 'tools/za_recon.py', 'tools/extract_game_romfs.py', 'tools/extract.py',
+    'tools/za_dlc.py',
     'tools/ncz.py', 'tools/romfs_index.py', 'tools/vendor/macnativegames/extract_exefs.py',
     'tools/vendor/macnativegames/extract_romfs.py',
     'recomp/gen.py', 'recomp/patches-v202.txt', 'games/za/game.toml', 'games/za/patches-v202.txt',
@@ -680,7 +689,7 @@ def check_bundle_za(out):
         sys.exit('bundle check: missing in the release folder: ' + ', '.join(missing))
     py = out / 'python' / 'python.exe'
     code = ('import sys; sys.path[:0] = ["tools", "installer"]; '
-            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz; print("imports ok")')
+            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz, za_dlc; print("imports ok")')
     r = subprocess.run([py, '-c', code], cwd=out, env=clean_env(out / 'python'), capture_output=True, text=True,
                        timeout=300)
     if r.returncode or 'imports ok' not in r.stdout:
@@ -739,6 +748,25 @@ def prove(out, cpu='v3'):
         sys.exit('self-test failed')
 
 
+def sign_update(zip_path, args):
+    """update-manifest.json + .sig beside the zip (tools/make_update_manifest.py does the signing and its checks)."""
+    import make_update_manifest as mum   # imports cryptography: only when signing
+    plain = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()   # the updater compares this part only
+    tag = args.release_tag or f'v{plain}'
+    if args.release_tag and args.release_tag.lstrip('v').split('-')[0] != plain:
+        print(f'make_release: warning: tag {args.release_tag} does not match VERSION {plain}', file=sys.stderr)
+    key = mum.load_key(args.sign_key, 'LUMEN_UPDATE_SIGNING_KEY')
+    url = f'https://github.com/Wohorchik/lumen-recast/releases/download/{tag}/{zip_path.name}'
+    try:
+        m = mum.sign_release(zip_path, url, plain, key, zip_path.parent, requires_rebuild=args.requires_rebuild,
+                             runtime_abi=args.runtime_abi, shader_cache_schema=args.shader_cache_schema,
+                             notes=args.notes)
+    except mum.lu.UpdateError as e:
+        sys.exit(f'make_release: the updater would reject this manifest: {e}')
+    print(f'{zip_path.parent / "update-manifest.json"}: version {plain}, {len(m["files"])} files, signed; '
+          f'upload it, its .sig and {zip_path.name} to the release {tag} (not marked pre-release)')
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--out', type=Path, required=True, help='release folder (replaced)')
@@ -746,7 +774,21 @@ def main():
     ap.add_argument('--prove', action='store_true', help='only run the compile-and-probe check on an existing folder')
     ap.add_argument('--cpu', choices=('v2', 'v3'), default='v3',
                     help='--prove: build and run the check for this CPU level (default v3)')
+    sg = ap.add_argument_group('update signing (--sign, needs --zip; docs/updater.md)')
+    sg.add_argument('--sign', action='store_true', help='also write the signed update manifest beside the zip')
+    sg.add_argument('--sign-key', type=Path,
+                    help='private key PEM file (default: the PEM text in the LUMEN_UPDATE_SIGNING_KEY variable)')
+    sg.add_argument('--release-tag', help='the GitHub release tag the zip goes to (default: v<VERSION>)')
+    sg.add_argument('--requires-rebuild', action='store_true',
+                    help='the update changes the runtime or the generated code: the game must be built again')
+    sg.add_argument('--runtime-abi', type=int)
+    sg.add_argument('--shader-cache-schema', type=int)
+    sg.add_argument('--notes', help='release notes shown by the updater')
     args = ap.parse_args()
+    if args.sign and not args.zip:
+        ap.error('--sign needs --zip')
+    if args.sign and not args.sign_key and not os.environ.get('LUMEN_UPDATE_SIGNING_KEY'):
+        ap.error('--sign: no key (set LUMEN_UPDATE_SIGNING_KEY or pass --sign-key); checked before the long build')
     out = args.out.resolve()
     if args.prove:
         prove(out, args.cpu)
@@ -769,6 +811,8 @@ def main():
     sizes(out)
     if args.zip:
         write_zip(out, args.zip.resolve())
+        if args.sign:
+            sign_update(args.zip.resolve(), args)
 
 
 if __name__ == '__main__':

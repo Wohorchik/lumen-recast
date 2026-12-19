@@ -427,9 +427,14 @@ static void prep_splash_start(void) {
     if (plat_file_exists(marker) || !plat_file_exists(script) || !plat_file_exists(list) || !romfs ||
         !plat_file_exists(romfs_bin))
         return;
-    // LUMEN_PYTHON: the Python the launcher bundles (python\python.exe); else whatever "python" is on PATH.
+    // LUMEN_PYTHON: the Python the launcher bundles (python\python.exe); else whatever "python" is on PATH, which on
+    // Linux is "python3" (most distributions ship no "python").
     const char *py = getenv("LUMEN_PYTHON");
+#ifdef _WIN32
     if (!py || !*py) py = "python";
+#else
+    if (!py || !*py) py = "python3";
+#endif
     PrepSplash s;
     memset(&s, 0, sizeof s);
     snprintf(s.progress_file, sizeof s.progress_file, "%s/prep-progress.txt", dir);
@@ -456,12 +461,15 @@ void rt_boot(void) {
     if (!rt_config()->shot) vk_pipeline_async_enable();   // a --shot image must not depend on build timing
     // Shaders and pipelines recorded in earlier runs are made ready while the modules load; the guest waits for them.
     PlatThread *warm = plat_thread_new(prewarm_main, NULL, "prewarm");
+    libc_init();   // host_libc: its overrides must be in place before relocation
     ldr_load(rt_config()->exefs);
+    libc_loaded();
     rt_patches_init();
     mods_exefs_switch();   // after the patch sets' settings: an enabled mod's ExeFS patches on
     frame_step_init();
     res_init();
     { void za_fps_init(void); za_fps_init(); }
+    { void aoc_init(void); aoc_init(); }
     rebuild_init();   // after the patch sets: a mod's code patches may wait for a rebuild
     cb_addr[0] = hostfn_register("<rtld loader_ready>", cb_loader_ready);
     cb_addr[1] = hostfn_register("<rtld module_inits>", cb_module_inits);

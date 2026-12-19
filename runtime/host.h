@@ -200,6 +200,8 @@ const RtLoaded *ldr_module(int i);                         // order: main, subsd
 int ldr_sdk_version(void);                                 // NintendoSDK of the sdk module: 190311 for 19.3.11, 0 unknown
 uint64_t ldr_symbol(const char *name);                     // exported definition, 0 if none
 uint64_t ldr_plt_stub(const char *module, const char *name); // PLT stub whose GOT slot holds name, 0 if none
+int ldr_jump_slots(const char *name, uint64_t *out, int max); // JUMP_SLOT GOT words naming name, every module: their
+                                                           // count; the first max addresses go to out
 const char *ldr_describe(uint64_t a, char *buf, int n);    // "main+0x1234 (symbol+0x10)", "host <name>", or the address
 uint8_t *ldr_read_verified(const char *dir, const char *file, size_t *len);   // whole file, SHA-256 checked against
                                                            // modules.c (fatal on mismatch); free() it
@@ -329,5 +331,12 @@ int playtime_get(uint64_t *total_s, uint64_t *session_s); // playtime.c: all run
 int probe_cfg(void), probe_mods(void), probe_playtime(void), probe_discord(void), probe_kernel(void), probe_save(void);
 int probe_gfx_abi(void), probe_nvn(void), probe_nvn_tex(void), probe_window(void), probe_astc(void);
 int probe_dpi(void);                                       // Windows only
+int probe_libc(void);                                      // tests/probes/libc_probe.c: needs the ExeFS
+// ov_libc.c: host versions of the sdk's memset, memmove, memcmp, strlen, strcmp, strncmp (and memcpy), host_libc.
+void libc_init(void);                                      // boot.c, before ldr_load: binds them per host_libc
+void libc_loaded(void);                                    // boot.c, after ldr_load: the sdk's definitions, the log line
+void libc_frame(uint64_t frame);                           // perf.c perf_present: host_libc = ab's switch, check's counts
+void libc_bind_all(void);                                  // probes: bind all six regardless of host_libc
+GuestFn libc_host_fn(const char *name);                    // probes: the host function, NULL if none
 int vk_pipeline_prepare_shaders(void);                     // vk_pipeline.c: --prepare-shaders (tools/prepare_shaders.py)
 int vk_pipeline_warm_shaders(void);                        // vk_pipeline.c: --warm-shaders (tools/build_game.py)

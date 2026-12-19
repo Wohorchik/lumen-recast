@@ -1,5 +1,5 @@
-// TOTK_DUMP=<frame>: a frame dump for the Vulkan back end, which RenderDoc cannot capture (it hides
-// VK_EXT_external_memory_host). Between presents frame-1 and frame, the replay's command buffers also copy, after each
+// TOTK_DUMP=<frame>: a frame dump for the Vulkan back end, which RenderDoc has not been shown to capture (it hides
+// VK_EXT_external_memory_host; the back end then runs on shadow storage). Between presents frame-1 and frame, the replay's command buffers also copy, after each
 // render pass, its colour and depth targets and, after each dispatch, the storage images it writes into host buffers;
 // the completion thread turns them into 8-bit PNGs once the submission is done. 3D textures (LUTs, volumes) sampled or
 // written in the frame are copied once each, slices side by side. Files in TOTK_DUMP_DIR (default "dump"):

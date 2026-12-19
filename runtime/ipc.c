@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "aoc.h"
 #include "audout.h"
 #include "audren.h"
 #include "host.h"
@@ -28,6 +29,7 @@ static const struct { const char *name; IpcHandler handler; } services[] = {
     {"audren:u", audren_manager_handler},
     {"audout:u", audout_manager_handler},
     {"csrng", csrng_handler},
+    {"aoc:u", aoc_handler},
 };
 
 static volatile int32_t g_live;

@@ -311,6 +311,7 @@ void perf_present(uint64_t frame) {
     if (ft_log && last) rt_log("ft: %llu %llu", (unsigned long long)frame, (unsigned long long)(d / 1000));
     ab_b += rt_ab();
     cpu_placement();
+    libc_frame(frame);
     if (__atomic_load_n(&overlay, __ATOMIC_RELAXED))   // the overlay's only cost while it is off: this branch
         perfmon_frame(now, d, frame_ns, rep, __atomic_load_n(&counts[PERF_CNT_TEX_UP], __ATOMIC_RELAXED));
     kern_core_diag_frame(frame, d);

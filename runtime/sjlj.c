@@ -57,6 +57,13 @@ void *rt_sj_enter(Cpu *c, void *frame) {
     return &free_slot->j;
 }
 
+void rt_sj_forget(const Cpu *c) {
+    plat_mutex_lock(&sj_lock);
+    for (int i = 0; i < SJ_MAX; i++)
+        if (sj[i].used && sj[i].c == c) sj[i].used = 0;
+    plat_mutex_unlock(&sj_lock);
+}
+
 // void longjmp(jmp_buf env, int val) / _longjmp: never returns to its caller
 static void ov_longjmp(Cpu *c) {
     uint64_t buf = c->x[0];
