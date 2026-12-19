@@ -51,6 +51,7 @@ int romfs_prompts_off(const char *folder);
 void fs_trace(const char *what, const char *path);         // TOTK_TRACE=fs: one line per open
 
 // ---- fs_host.c
+uint32_t fs_mount_aoc(const char *name, const char *root); // read-only mount of an add-on content folder (aoc.c)
 void fs_host_set_profile(const char *dir);                 // profile directory; before the first storage mount only
                                                            // (default rt_config()->profile)
 int fs_save_busy(void);                                    // a save is being written: a save file open for writing,

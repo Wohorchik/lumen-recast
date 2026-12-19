@@ -95,6 +95,8 @@ Many rows below are developer tools that only act together with another setting 
 
 | Setting | What it does | Effect of changing it | Safety |
 | --- | --- | --- | --- |
+| `aoc` (default `1`) | Pokémon Legends: Z-A 2.0.2: `1` tells the game it owns the Mega Dimension DLC when the installer unpacked the player's own DLC into `aoc/0100f43008c45002/` beside the RomFS folder (`runtime/aoc.c`); `0` answers as a console with no add-on content. | With `0`, or without that folder, the DLC is not offered; the save keeps its DLC progress for the next start with it on. Not checked in a run. | Caution |
+| `aoc_guard` (default `1`) | Z-A 2.0.2: the getter at `0x70009e198c` returns zeros instead of crashing when the DLC battle hands it a freed object (`runtime/aoc.c`). | `0` leaves the game's own code, which can crash in the first Mega Dimension battle; the guard's register was taken from Hexveil's description and is not checked against the lifted code. | Risky |
 | `exefs` | Folder of the game's ExeFS (with `main.npdm`); a relative path is relative to `lumen.exe`'s folder. | Without it, an `exefs` folder next to `lumen.exe` is used, else the path set at build time. The game code is compiled into `lumen.exe`, and the loader checks the files here by SHA-256, so files from another build or game version stop the start with a message. | Caution |
 | `mods_dir` (default `mods`) | Folder that holds one subfolder per player mod, beside `lumen.exe`. | Mods found there replace game files; see `docs/mods.md`. | Caution |
 | `mods_disabled` | Names of mods that are switched off, separated by `\|`. | Listed mods are not applied; the Mods tab writes this line. | Safe |

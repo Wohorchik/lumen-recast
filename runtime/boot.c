@@ -469,6 +469,7 @@ void rt_boot(void) {
     frame_step_init();
     res_init();
     { void za_fps_init(void); za_fps_init(); }
+    { void aoc_init(void); aoc_init(); }
     rebuild_init();   // after the patch sets: a mod's code patches may wait for a rebuild
     cb_addr[0] = hostfn_register("<rtld loader_ready>", cb_loader_ready);
     cb_addr[1] = hostfn_register("<rtld module_inits>", cb_module_inits);
