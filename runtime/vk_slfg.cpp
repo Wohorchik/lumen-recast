@@ -109,6 +109,50 @@ static int patch_imports(HMODULE interposer) {
     return n;
 }
 
+
+// TOTK_FRAMEGEN_ASSUME_FOCUS=1 (test runs): DLSS-G generates nothing while its window is not the foreground one
+// ("DLSS-G disabled: window not focused"), and a test copy on the second monitor must not take the focus from the player.
+// sl.common.dll's and sl.pcl.dll's GetForegroundWindow import then answers with this process's own window.
+static HWND own_window(void) {
+    struct E { DWORD pid; HWND w; } e = {GetCurrentProcessId(), NULL};
+    EnumWindows([](HWND h, LPARAM l) -> BOOL {
+        E *e = (E *)l;
+        DWORD pid = 0;
+        GetWindowThreadProcessId(h, &pid);
+        if (pid == e->pid && IsWindowVisible(h) && !GetWindow(h, GW_OWNER)) { e->w = h; return FALSE; }
+        return TRUE;
+    }, (LPARAM)&e);
+    return e.w;
+}
+static HWND WINAPI fake_foreground(void) {
+    static HWND w;
+    if (!w || !IsWindow(w)) w = own_window();
+    return w ? w : GetForegroundWindow();
+}
+static void assume_focus(const wchar_t *dll) {
+    HMODULE m = GetModuleHandleW(dll);
+    if (!m) return;
+    uint8_t *base = (uint8_t *)m;
+    auto nt = (IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return;
+    FARPROC real = GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetForegroundWindow");
+    int n = 0;
+    for (auto d = (IMAGE_IMPORT_DESCRIPTOR *)(base + dir.VirtualAddress); d->Name; d++) {
+        auto iat = (IMAGE_THUNK_DATA64 *)(base + d->FirstThunk);
+        for (; iat->u1.Function; iat++)
+            if ((FARPROC)(uintptr_t)iat->u1.Function == real) {
+                DWORD old;
+                if (VirtualProtect(&iat->u1.Function, sizeof iat->u1.Function, PAGE_READWRITE, &old)) {
+                    iat->u1.Function = (ULONGLONG)(uintptr_t)fake_foreground;
+                    VirtualProtect(&iat->u1.Function, sizeof iat->u1.Function, old, &old);
+                    n++;
+                }
+            }
+    }
+    rt_log("framegen: GetForegroundWindow of %ls answers with the game window (%d imports; TOTK_FRAMEGEN_ASSUME_FOCUS, a test)", dll, n);
+}
+
 extern "C" void slfg_start(void) {
     if (S.tried) return;
     S.tried = 1;
@@ -184,6 +228,7 @@ extern "C" void slfg_start(void) {
         S.shutdown();
         return;
     }
+    if (rt_knob("FRAMEGEN_ASSUME_FOCUS", "0")) assume_focus(L"sl.common.dll"), assume_focus(L"sl.pcl.dll");
     S.active = 1;
     rt_log("framegen: Streamline initialised (SDK %d.%d.%d headers) as the Vulkan loader; TOTK_FRAMEGEN=%d", SL_VERSION_MAJOR,
            SL_VERSION_MINOR, SL_VERSION_PATCH, slfg_requested());
