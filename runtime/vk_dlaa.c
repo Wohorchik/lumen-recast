@@ -26,6 +26,7 @@
 #include "vk_exec.h"
 #include "vk_rec.h"
 #include "dlaa_mv_spv.h"
+#include "vk_fsr3.h"
 
 typedef int NgxResult;   // NVSDK_NGX_Result: 1 success, 0xBAD00000 | n failures
 #define NGX_OK(r) (((unsigned)(r) & 0xFFF00000u) != 0xBAD00000u)
@@ -217,7 +218,8 @@ void vk_dlaa_init(void) {
            driver ? "; the driver needs an update" : "");
 }
 
-int vk_dlaa_available(void) { return vk_dlaa_wanted() && N.available; }
+static int fsr3_scene(void);
+int vk_dlaa_available(void) { return vk_dlaa_wanted() && (N.available || fsr3_scene()); }
 // available, and DLSS has not failed this run: a smaller scene can count on DLSS scaling it up
 
 // ---------------------------------------------------------------- where DLAA runs in TotK's frame
@@ -304,15 +306,33 @@ static struct {
     int ids_ok;
     unsigned cfg_seen;           // cfg_version when preset was read
     uint64_t last_eval_ns;       // plat_now_ns of the previous evaluation (FrameTimeDeltaInMsec)
+    float cam_blk[64];           // scene_upscaler=fsr3: the whole 256-byte camera block of the frame (projection rows 7-10)
+    int cam_blk_ok;
 } D = {.mv_ok = -1, .cfg_seen = ~0u};
-int vk_dlaa_usable(void) { return vk_dlaa_wanted() && N.available && !D.failed; }
+int vk_dlaa_usable(void) { return vk_dlaa_wanted() && (N.available || fsr3_scene()) && !D.failed; }
 
 const VkTexImage *vk_dlaa_swap_img;
 VkImageView vk_dlaa_swap_view;
 const VkTexImage *vk_dlaa_hdr_img;
 VkImageView vk_dlaa_hdr_view;
 
-static int dl_active(void) { return N.available && !D.failed && D.on; }
+// scene_upscaler=fsr3 (cfg.c): FSR 3.1 (vk_fsr3.cpp) takes the scene light, depth, motion vectors and jitter in place of
+// NGX DLSS; it needs no NGX. Off by default.
+static int fsr3_scene(void) {
+    const char *s = cfg_get("TOTK_SCENE_UPSCALER");
+    return s && !strcmp(s, "fsr3");
+}
+
+static int dl_active(void) { return (N.available || fsr3_scene()) && !D.failed && D.on; }
+
+// Vertical field of view for FSR 3.1 from the camera block's projection row 1 (element 9 = P[1][1]); a stub until read.
+#define FSR3_FOV_STUB 0.9f
+static float fsr3_fov_y(void) {
+    if (!D.cam_blk_ok) return FSR3_FOV_STUB;
+    float p11 = D.cam_blk[9 * 4 + 1];
+    if (!(p11 > 0.5f && p11 < 10.0f)) return FSR3_FOV_STUB;
+    return 2.0f * atanf(1.0f / p11);
+}
 
 static void dl_fail(const char *what, NgxResult r) {
     rt_log("dlaa: %s failed (%08x): DLAA off for this run", what, (unsigned)r);
@@ -1062,6 +1082,7 @@ void vk_dlaa_draw(VkExec *ex) {
             else if (memcmp(vfirst, m, sizeof vfirst)) vdiff++;
             vn++;
             if (!first_only || !D.cam_vp_ok) memcpy(D.cam_vp, m, sizeof D.cam_vp), D.cam_vp_ok = 1;
+            if (b5->size >= 256 && (!first_only || !D.cam_blk_ok)) memcpy(D.cam_blk, m, 256), D.cam_blk_ok = 1;
             // TOTK_DLAA_CAMPROFILE=1: the whole 4x4 of the G-buffer draws' bank 5, once a second for twelve seconds, to read
             // off whether it is a view-projection (rows 0-2 change with a camera turn, the w row is a perspective one).
             extern uint64_t vk_exec_log_frame;
@@ -1182,6 +1203,19 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     uint64_t c0 = timed ? kern_now_ns() : 0;
     rec_drain();   // NGX records into the command buffer itself: the recorder thread must have made every call so far
     if (timed) T.cpu_drain += kern_now_ns() - c0;
+    if (fsr3_scene()) {   // FSR 3.1 in place of NGX: the same inputs, then the same bookkeeping after the NGX call
+        Fsr3Frame f = {0};
+        f.color = t->image, f.color_format = t->format;
+        f.depth = z->image, f.depth_format = z->format;
+        f.mv = e->mv, f.out = e->out;
+        f.w = w, f.h = h, f.ow = ow, f.oh = oh;
+        f.jx = jx, f.jy = jy;
+        f.near_m = 0.0999f, f.far_m = 1000.0f, f.fov_y = fsr3_fov_y();   // Z-A: infinite far, reversed-Z (vk_fsr3.cpp)
+        f.dt_ms = 16.67f;
+        f.reset = D.reset, f.sharpness = 0.0f, f.fence = ex->fence;
+        if (!fsr3_dispatch(cb, &f)) return dl_fail("FSR 3.1", 0);
+        goto fsr3_done;
+    }
     if (!e->feat) {
         p_setu(p, "CreationNodeMask", 1);
         p_setu(p, "VisibilityNodeMask", 1);
@@ -1249,6 +1283,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     NgxResult r = N.evaluate(cb, e->feat, p, NULL);
     if (timed) T.cpu_ngx += kern_now_ns() - c0;
     if (!NGX_OK(r)) return dl_fail("DLSS evaluation", r);
+fsr3_done:
     if (timed) times_mark(cb, T_DL1);   // through the recorder, after NGX's own commands
     D.reset = 0;
     D.last = e, e->used = D.evals + 1;
@@ -1545,7 +1580,7 @@ void vk_dlaa_frame(void) {
     D.zaup = D.zasub = D.nsubseen = 0;
     dlss_mode();
     preset_check();
-    int on = N.available && cfg_bool("TOTK_DLAA");
+    int on = (N.available || fsr3_scene()) && cfg_bool("TOTK_DLAA");   // FSR 3.1 needs no NGX DLSS (fsr3_scene)
     if (on != D.on) {
         rt_log("dlaa: %s", on ? "on" : "off");
         D.on = on;

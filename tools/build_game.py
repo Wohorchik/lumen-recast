@@ -339,11 +339,37 @@ def other_os(name):
 PROBES = False   # --probes: lumen.exe with the developer checks (--probe-*) of tests/probes/
 
 
+FIDELITY = RUNTIME / 'third_party' / 'FidelityFX'
+# The MSVC-isms of the FidelityFX SDK that its clang build needs (the SDK is built for MSVC upstream); FSR 3.1 files only.
+FIDELITY_CXX = ['-std=c++17', '-fno-exceptions', '-fno-rtti', '-Wno-everything', '-include', 'mutex', '-include', 'new',
+                '-include', 'cmath', '-include', 'atomic', '-include', 'wchar.h', '-D_countof(a)=(sizeof(a)/sizeof((a)[0]))',
+                '-Dswprintf_s=swprintf']
+
+
+def fidelity_include_dirs():
+    """Every folder under the FidelityFX SDK slice and its SPIR-V blobs that holds a header."""
+    dirs = {FIDELITY / 'sdk' / 'include', FIDELITY / 'sdk' / 'src'}   # <FidelityFX/...> is relative to the include root
+    for base in (FIDELITY / 'sdk' / 'src', FIDELITY / 'sdk' / 'include', FIDELITY / 'spirv'):
+        for dp, _dn, fn in os.walk(base):
+            if any(f.endswith('.h') for f in fn):
+                dirs.add(Path(dp))
+    return sorted(dirs)
+
+
+def fidelity_source(src):
+    """FSR 3.1's files: the SDK slice, vk_fsr3.cpp and its FG host shim (they take FIDELITY_CXX)."""
+    src = Path(src)
+    return src.name in ('vk_fsr3.cpp', 'vk_fg_host.cpp') or src.is_relative_to(FIDELITY)
+
+
 def runtime_sources(skip=()):
     """Every runtime/*.c, *.cpp, platform/*.c, *.rc, the in-game menu (ui/*.cpp) and Dear ImGui of this OS except the
     names in skip, so a task adds a file without editing this script."""
     pats = ('*.c', '*.cpp', 'platform/*.c', '*.rc', 'ui/*.cpp', 'third_party/imgui/*.cpp',
-            'third_party/imgui/backends/*.cpp')
+            'third_party/imgui/backends/*.cpp',
+            # FSR 3.1 (scene_upscaler=fsr3, vk_fsr3.cpp): the FidelityFX SDK 1.1.4 slice it needs (MIT)
+            'third_party/FidelityFX/sdk/src/components/fsr3upscaler/*.cpp', 'third_party/FidelityFX/sdk/src/backends/vk/ffx_vk.cpp',
+            'third_party/FidelityFX/sdk/src/shared/*.cpp')
     found = [p for pat in pats for p in RUNTIME.glob(pat)]
     if PROBES:
         found += (ROOT / 'tests' / 'probes').glob('*.c')
@@ -508,6 +534,8 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         else:
             stamp_dep = (' | ' if not pgo_dep else ' ') + ninja_path(stamp) if stamp else ''
             lines.append(f'build {ninja_path(o)}: cc_rt {ninja_path(src)}{pgo_dep}{stamp_dep}')
+            if fidelity_source(src):
+                lines.append('  rtflags = $rtflags ' + ' '.join(FIDELITY_CXX) + ''.join(f' -I {cmd_path(d)}' for d in fidelity_include_dirs()))
         rt.append(o)
     objs['runtime'] = rt
     every = [o for v in objs.values() for o in v]
