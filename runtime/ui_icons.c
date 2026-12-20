@@ -17,6 +17,7 @@
 #include "fs.h"
 #include "host.h"
 #include "input.h"
+#include "input_gamepad_sdl.h"
 #include "input_map.h"
 #include "platform/platform.h"
 #include "ui_icons.h"
@@ -38,16 +39,10 @@ static uint64_t fnv64(const uint8_t *p, uint64_t n) {
 }
 
 const char *ui_icons_style_for(const char *prompts, const char *pad_layout) {
-    if (!prompts || !*prompts) return NULL;
-    // auto: the gamepad connected now (input_prompts_resolve); the face buttons by the pad layout as for a set style
-    int pick = input_prompts_resolve(input_prompts_pick(prompts, pad_layout));
-    int by_position = input_pad_layout_pick(pad_layout, 0) == PAD_LAYOUT_NINTENDO;
-    switch (pick) {
-    case PROMPTS_PC: return "pc";
-    case PROMPTS_PS: return by_position ? "ps" : "ps-label";
-    case PROMPTS_XBOX: return by_position ? "xbox" : "xbox-label";
-    default: return NULL;
-    }
+    if (!prompts) return NULL;
+    int p = input_prompts_pick(prompts, pad_layout);
+    if (p == PROMPTS_AUTO) return NULL;   // follows the pad: ui_icons_active
+    return input_prompts_style(p, input_pad_layout_pick(pad_layout, 0), GP_FAMILY_NONE, 0);
 }
 
 static int table_path(const char *style, char *path, size_t n) {
@@ -73,26 +68,8 @@ int ui_icons_failed(void) {
     return failed;
 }
 
-const char *ui_icons_active(void) {
-    ensure();
-    return nicons ? active : NULL;
-}
-
-static void load(void) {
-    const char *want = NULL;
-    log_all = cfg_get("TOTK_ICON_LOG") && *cfg_get("TOTK_ICON_LOG") == '1';
-    char path[2200];
-    const char *file = cfg_get("TOTK_UI_ICONS");
-    if (file && *file) {
-        snprintf(path, sizeof path, "%s", file);
-    } else {
-        const char *prompts = cfg_get("TOTK_PROMPTS");
-        const char *style = ui_icons_style_for(prompts, cfg_get("TOTK_PAD_LAYOUT"));
-        if (prompts && !strcasecmp(prompts, "auto"))
-            rt_log("ui icons: prompts = auto, %s", style ? style : "the game's own (a Nintendo-labelled pad)");
-        if (!style || !table_path(style, path, sizeof path)) return;
-        want = style;
-    }
+// Reads one table; 0 (and failed set when the file is there but not a table) when it has no image.
+static int load_table(const char *path, Table *t) {
     int64_t sz = plat_file_size(path);
     if (sz < 16) {
         if (log_all) rt_log("ui icons: no table at %s", path);

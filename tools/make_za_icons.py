@@ -1,33 +1,27 @@
-"""Button prompt images for Pokemon Legends: Z-A: keyboard and mouse (pc), PlayStation (ps, ps-label) and Xbox (xbox,
-xbox-label) versions of the icon_key_* textures of the game's UI layout archives, drawn here, as a table
-runtime/ui_icons.c reads.
+"""Button prompt images for Pokemon Legends: Z-A: keyboard and mouse (pc) and PlayStation (ps, ps-label) versions of the
+icon_key_* textures of the game's UI layout archives, drawn here, as a table runtime/ui_icons.c reads.
 
-  python tools/make_za_icons.py survey <romfs.bin> <index.json> <survey.json> [<ooz folder>]   (needs ooz, for Oodle)
+  python tools/make_za_icons.py survey <romfs.bin> <index.json> <survey.json>   (needs ooz, for Oodle)
   python tools/make_za_icons.py make <survey.json> <style> <out.bin> [--png <sheet.png>]
-  python tools/make_za_icons.py all <romfs.bin> <index.json> <out folder> [<ooz folder>]   (survey + every style)
 
 survey reads the game's UI archives (tools/za_trpfs.py), and writes, for each icon_key_* image, its format, size, block
 height, FNV-1a hash and bytes: it is the only step that reads game data, and stays under build/. make draws the images of a
 style over the originals' shape (the game tints them: the red channel is the glyph, black on white, the green channel the
 silhouette) and writes them in the originals' block-linear layout. Nothing of the game is in this file.
 Styles: pc (the keyboard defaults of runtime/input_map.c, KEYS below), ps (a PlayStation pad by position: the Switch A,
-the east button, is Circle), ps-label (by label: A is Cross), xbox (an Xbox pad by position, pad_layout = nintendo: the
-Switch A, the east button, is labelled B, so A shows B and X shows Y), xbox-label (by label, pad_layout = xbox or auto:
-A shows A). all writes ui-icons-<style>.bin for every style into one folder (installer/prepare_za.py runs it), and
-deletes its survey, the only file with the game's bytes.
+the east button, is Circle), ps-label (by label: A is Cross), xbox (an Xbox pad by position: the Switch A, the east
+button, is B) and xbox-label (by label: A is A). The Xbox styles draw letters and LB RB LT RT, Menu and View in the
+game's own button shapes; no Microsoft artwork.
 """
 import functools
 import json
-import os
 import struct
 import sys
-import tempfile
 
 from PIL import Image, ImageDraw, ImageFont
 
 SS = 8   # supersampling of the drawing
-FONT_FILES = ('C:/Windows/Fonts/segoeuib.ttf', 'C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/verdanab.ttf',
-              '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf', '/usr/share/fonts/TTF/DejaVuSans-Bold.ttf')
+FONT_FILES = ('C:/Windows/Fonts/segoeuib.ttf', 'C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/verdanab.ttf')
 FNV_OFF, FNV_PRIME = 0xcbf29ce484222645, 0x100000001b3
 
 
@@ -122,7 +116,7 @@ def encode_planes(R, G, e, raw):
 
 # ---- the survey
 def survey(romfs_bin, index_json, out_json, ooz_path=None):
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))   # za_trpfs, from any working folder
+    sys.path.insert(0, 'tools')
     if ooz_path:
         sys.path.insert(0, ooz_path)
     try:
@@ -185,7 +179,7 @@ def font(px):
             return ImageFont.truetype(f, px)
         except OSError:
             continue
-    return ImageFont.load_default(px)   # Pillow's own scalable font (10.1 and later): letters stay readable
+    return ImageFont.load_default()
 
 
 class Canvas:
@@ -265,10 +259,6 @@ def sym(cv, kind, box):
         cv.rrect((cx - r * 0.25, cy - r * 0.2, cx + r * 0.7, cy + r * 0.55), 0.8, ring=t * 0.45)
     elif kind == 'create':    # the touch pad / share glyph: a bar over an arrow
         cv.rrect((cx - r * 1.1, cy - r * 0.8, cx + r * 1.1, cy + r * 0.8), 1.5, ring=t * 0.7)
-    elif kind == 'view':      # Xbox View: two overlapping windows
-        k = r * 0.75
-        cv.rrect((cx - r * 1.1, cy - r * 0.9, cx + r * 1.1 - k, cy + r * 0.9 - k), 1, ring=t * 0.6)
-        cv.rrect((cx - r * 1.1 + k, cy - r * 0.9 + k, cx + r * 1.1, cy + r * 0.9), 1, ink=0)
     elif kind == 'mouse_l' or kind == 'mouse_r' or kind == 'mouse_m':
         mw, mh = (x1 - x0) * 0.30, (y1 - y0) * 0.44
         cv.rrect((cx - mw, cy - mh, cx + mw, cy + mh), mw * 0.9, ring=1.4)
@@ -319,12 +309,11 @@ def ps_keys(by_label):
 
 
 def xbox_keys(by_label):
-    """An Xbox pad: LB RB LT RT, Menu (three bars) and View, LS and RS for the stick presses. by_label puts each Switch
-    letter on the button labelled with it (pad_layout xbox or auto); else the Nintendo layout plays the pad by position,
-    the Switch A on the east button, which an Xbox pad labels B."""
     k = {'L': ('text', 'LB'), 'R': ('text', 'RB'), 'ZL': ('text', 'LT'), 'ZR': ('text', 'RT'),
-         'PLUS': ('sym', 'options'), 'MINUS': ('sym', 'view'),
+         'PLUS': ('sym', 'menu'), 'MINUS': ('sym', 'view'),
          'LSTICK': ('text', 'L'), 'RSTICK': ('text', 'R'), 'LCLICK': ('text', 'LS'), 'RCLICK': ('text', 'RS')}
+    # Switch A B X Y: by label the letters stay; by position (pad_layout = nintendo on an Xbox pad) Switch A is the
+    # east button, labelled B, and Switch X the north one, labelled Y
     faces = ('A', 'B', 'X', 'Y') if by_label else ('B', 'A', 'Y', 'X')
     k.update({r: ('text', s) for r, s in zip('A B X Y'.split(), faces)})
     return k
@@ -332,8 +321,7 @@ def xbox_keys(by_label):
 
 STYLES = {'pc': KEYS, 'ps': ps_keys(False), 'ps-label': ps_keys(True), 'xbox': xbox_keys(False),
           'xbox-label': xbox_keys(True)}
-# the d-pad arrows already read as PlayStation and Xbox ones
-KEEP_ARROWS = ('ps', 'ps-label', 'xbox', 'xbox-label')
+KEEP_ARROWS = ('ps', 'ps-label', 'xbox', 'xbox-label')   # the d-pad arrows already read as a pad's own
 
 # image -> (role(s), silhouette). 'keep' the original's, 'key' a rounded square for keys (pc only).
 ICONS = {
@@ -429,35 +417,10 @@ def make(survey_json, style, out_bin, sheet=None):
         sh.save(sheet)
 
 
-def make_all(romfs_bin, index_json, out_dir, ooz_path=None, styles=None):
-    """Every style's table into out_dir (ui-icons-<style>.bin), each written whole under a temporary name first, so a
-    failed run leaves the tables of an earlier one. The survey, with the game's own bytes, goes to a temporary file
-    that is deleted at the end. Returns the styles written."""
-    styles = list(styles or STYLES)
-    os.makedirs(out_dir, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix='za-icons-survey-', suffix='.json', dir=out_dir)
-    os.close(fd)
-    try:
-        survey(romfs_bin, index_json, tmp, ooz_path)
-        for style in styles:
-            final = os.path.join(out_dir, f'ui-icons-{style}.bin')
-            make(tmp, style, final + '.tmp')
-            os.replace(final + '.tmp', final)
-    finally:
-        for p in [tmp] + [os.path.join(out_dir, f'ui-icons-{s}.bin.tmp') for s in styles]:
-            try:
-                os.remove(p)
-            except OSError:
-                pass
-    return styles
-
-
 if __name__ == '__main__':
     a = sys.argv[1:]
     if a and a[0] == 'survey':
         survey(a[1], a[2], a[3], a[4] if len(a) > 4 else None)
-    elif a and a[0] == 'all':
-        make_all(a[1], a[2], a[3], a[4] if len(a) > 4 else None)
     elif a and a[0] == 'make':
         make(a[1], a[2], a[3], a[a.index('--png') + 1] if '--png' in a else None)
     else:
