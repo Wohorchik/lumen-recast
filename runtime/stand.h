@@ -28,7 +28,13 @@ static inline uint64_t stand_r64(FILE *f) { uint64_t v; stand_r(f, &v, sizeof v)
 
 // vk_memory.c: pools and the content of device-local pool buffers
 void vk_stand_pools_save(FILE *f);
-void vk_stand_pools_load(FILE *f);                          // MemoryPoolInitialize and MapVirtual of each
+void vk_stand_pools_load(FILE *f);                          // MemoryPoolInitialize and MapVirtual of what differs
+// vk_exec.c: what the replay keeps bound from one submission to the next
+void vk_stand_exec_save(FILE *f);
+void vk_stand_exec_load(FILE *f);
+// vk_exec_draw.c: the program that serves the loaded stage bindings (it may be a host object of the replay)
+struct VkExec;
+void vk_stand_exec_program(struct VkExec *ex);
 void vk_stand_devbuf_save(FILE *f);
 void vk_stand_devbuf_load(FILE *f);
 // vk_texture.c: images whose content is not in pool storage, and the descriptor slots
@@ -37,6 +43,7 @@ void vk_stand_images_load(FILE *f);
 void vk_stand_slots_save(FILE *f);
 void vk_stand_slots_load(FILE *f);                          // registers the slots that differ from the last load
 // nvn_api_cmd.c: recording copies and the texture pins they name
+const tex_t *nvn_stand_pin(const tex_t *saved);             // the player's one host object for a pinned texture
 void nvn_stand_handles_save(FILE *f, const uint64_t *handles, int n);
 int nvn_stand_handles_load(FILE *f, uint64_t *handles, int cap);
 // nvn_api_core.c

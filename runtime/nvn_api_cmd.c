@@ -1592,8 +1592,18 @@ void nvn_stand_handles_save(FILE *f, const uint64_t *handles, int n) {
 }
 
 // The player keeps one host object per texture serial, as the pin table does: the replay compares pointers.
-int nvn_stand_handles_load(FILE *f, uint64_t *handles, int cap) {
+const tex_t *nvn_stand_pin(const tex_t *saved) {
     static nvn_hmap seen = {.klen = 8};
+    tex_t *mine = nvn_hm_get(&seen, &saved->serial);
+    if (!mine) {
+        if (!(mine = malloc(sizeof *mine))) rt_fatal("stand: out of memory for a texture pin");
+        *mine = *saved;
+        nvn_hm_put(&seen, &saved->serial, mine);
+    }
+    return mine;
+}
+
+int nvn_stand_handles_load(FILE *f, uint64_t *handles, int cap) {
     static uint8_t **bufs;
     static size_t *sizes;
     static int nbuf;
@@ -1616,12 +1626,7 @@ int nvn_stand_handles_load(FILE *f, uint64_t *handles, int cap) {
         for (uint64_t old; (old = stand_r64(f)) != 0;) {
             tex_t t;
             stand_r(f, &t, sizeof t);
-            tex_t *mine = nvn_hm_get(&seen, &t.serial);
-            if (!mine) {
-                if (!(mine = malloc(sizeof *mine))) rt_fatal("stand: out of memory for a texture pin");
-                *mine = t;
-                nvn_hm_put(&seen, &t.serial, mine);
-            }
+            const tex_t *mine = nvn_stand_pin(&t);
             for (uint8_t *q = bufs[i]; q + 8 <= bufs[i] + bytes; q += 8) {
                 uint64_t w;
                 memcpy(&w, q, 8);

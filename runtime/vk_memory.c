@@ -20,6 +20,7 @@
 #include "nvn_api.h"
 #include "nvn_pool_index.h"
 #include "stand.h"
+#include "nvn_hmap.h"
 #include "vk.h"
 #include "vk_exec.h"
 #include "wb_merge_spv.h"
@@ -2689,7 +2690,8 @@ void vk_stand_pools_save(FILE *f) {
 }
 
 void vk_stand_pools_load(FILE *f) {
-    uint32_t n = stand_r32(f);
+    static nvn_hmap applied = {.klen = 8};   // pool object address -> the record last applied
+    uint32_t n = stand_r32(f), made = 0, mapped = 0;
     typedef struct { pool_t *key, p; int kind; uint64_t npages, *pt; } Rec;
     Rec *r = calloc(n ? n : 1, sizeof *r);
     if (!r) rt_fatal("stand: out of memory");
@@ -2704,25 +2706,42 @@ void vk_stand_pools_load(FILE *f) {
         stand_r(f, r[i].pt, 16 * r[i].npages);
     }
     uint32_t failed = 0;
+    typedef struct { pool_t p; uint64_t npages, *pt; int fresh; } Done;
     for (int virt = 0; virt < 2; virt++)
         for (uint32_t i = 0; i < n; i++) {
             if ((r[i].kind == POOL_VIRT) != virt) continue;
+            uint64_t key = (uintptr_t)r[i].key;
+            Done *d = nvn_hm_get(&applied, &key);
+            if (d && !memcmp(&d->p, &r[i].p, sizeof d->p)) { d->fresh = 0; continue; }
+            if (!d) {
+                if (!(d = calloc(1, sizeof *d))) rt_fatal("stand: out of memory");
+                nvn_hm_put(&applied, &key, d);
+            }
+            free(d->pt);
+            d->p = r[i].p, d->npages = r[i].npages, d->fresh = 1;
+            d->pt = calloc(r[i].npages ? r[i].npages : 1, 16);
+            if (!d->pt) rt_fatal("stand: out of memory");
             *r[i].key = r[i].p;   // a pool object the game finalized or reused since: the record's fields count
             if (!gfx_backend()->pool_init(r[i].key)) failed++;
+            made++;
         }
     for (uint32_t i = 0; i < n; i++) {
         if (r[i].kind != POOL_VIRT) continue;
-        for (uint64_t k = 0; k < r[i].npages; k++) {
+        uint64_t key = (uintptr_t)r[i].key;
+        Done *d = nvn_hm_get(&applied, &key);
+        for (uint64_t k = 0; d && k < r[i].npages && k < d->npages; k++) {
             uint64_t phys = r[i].pt[2 * k], off = r[i].pt[2 * k + 1];
-            if (!phys) continue;
+            if (d->pt[2 * k] == phys && d->pt[2 * k + 1] == off) continue;
+            d->pt[2 * k] = phys, d->pt[2 * k + 1] = off;
             nvn_mapping_t m = {.physical_pool = (const NVNmemoryPool *)(uintptr_t)phys, .physical_offset = (int64_t)off,
                                .virtual_offset = (int64_t)(k * NVN_VPOOL_PAGE), .size = NVN_VPOOL_PAGE};
             if (!gfx_backend()->pool_map_virtual(r[i].key, 1, &m)) failed++;
+            mapped++;
         }
         free(r[i].pt);
     }
     free(r);
-    rt_log("stand: %u pools restored, %u failures", n, failed);
+    if (made || mapped || failed) rt_log("stand: of %u pools %u made and %u pages mapped, %u failures", n, made, mapped, failed);
 }
 
 enum { STAND_CHUNK = 32 << 20 };

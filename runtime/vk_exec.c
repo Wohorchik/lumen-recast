@@ -27,6 +27,7 @@
 #include "tex.h"
 #include "vk.h"
 #include "vk_exec.h"
+#include "stand.h"
 #include "vk_dlaa.h"
 
 #define WEAK __attribute__((weak))
@@ -1014,4 +1015,44 @@ int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t 
         n_subs = n_parts = 0;
     }
     return ex->recorded - part_start;   // what the last part holds
+}
+
+// ---------- stand.c: what the replay keeps bound between submissions. The record is this build's struct: player and
+// capture are the same executable. Its host pointers (render target pins, resolved targets and views, resolved shaders,
+// the combined program) are saved apart or made again.
+void vk_stand_exec_save(FILE *f) {
+    if (!x_ready) state_reset(&X), vk_dump_init(), x_ready = 1;
+    stand_w(f, &X, sizeof X);
+    for (int i = 0; i < 9; i++) {
+        const tex_t *t = i < 8 ? X.rt.color[i] : X.rt.depth;
+        stand_w32(f, t != NULL);
+        if (t) stand_w(f, t, sizeof *t);
+    }
+}
+
+void vk_stand_exec_load(FILE *f) {
+    if (!x_ready) state_reset(&X), vk_dump_init(), x_ready = 1;
+    void *views = X.views;
+    int cap_views = X.cap_views;
+    stand_r(f, &X, sizeof X);
+    for (int i = 0; i < 9; i++) {
+        const tex_t *mine = NULL;
+        if (stand_r32(f)) {
+            tex_t t;
+            stand_r(f, &t, sizeof t);
+            mine = nvn_stand_pin(&t);
+        }
+        if (i < 8) X.rt.color[i] = mine;
+        else X.rt.depth = mine;
+    }
+    X.views = views, X.cap_views = cap_views, X.nviews = 0;
+    X.cb = VK_NULL_HANDLE, X.fence = 0, X.recorded = 0, X.in_pass = 0, X.mark = NULL;
+    X.mark_draws0 = 0, X.mark_passes = X.mark_dispatches = 0;
+    X.rt_resolved = 0;
+    memset(X.color, 0, sizeof X.color), memset(&X.depth, 0, sizeof X.depth);
+    X.pipe.vs = X.pipe.fs = NULL;
+    X.barrier_at = -1, X.nfbl = 0, X.fbl_mask = 0, X.fb_dirty = 0;
+    X.fb_fs = NULL, X.fb_serial = X.fb_pass = X.fb_sampled = 0;
+    X.dirty = VK_EXEC_DIRTY_ALL;
+    if (X.prog) vk_stand_exec_program(&X);
 }

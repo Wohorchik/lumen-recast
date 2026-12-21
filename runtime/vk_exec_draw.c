@@ -4534,3 +4534,6 @@ void vk_exec_op_draw(VkExec *ex, uint32_t op, const void *payload) {
 
 // The last executed list's draws as " <position banks>/<changed banks>:<draws>" (bit n: cn), for TOTK_MV_CHECK's lines.
 const char *vk_mvobj_frame_masks(void) { return fm_last; }
+
+// stand.c: after the saved bindings are loaded (vk_exec.c vk_stand_exec_load)
+void vk_stand_exec_program(VkExec *ex) { ex->prog = stage_program(ex); }

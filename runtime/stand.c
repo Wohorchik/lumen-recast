@@ -29,6 +29,7 @@ static FILE *cap;
 static uint64_t *hash[4];          // per page of each range: 0 not committed, else the hash of its content
 static StandHdr hdr;
 static int nsubmit;
+static PlatMutex cap_lock = PLAT_MUTEX_INIT;   // the file: submissions of several game threads, and the present
 
 static void ranges(StandHdr *h) {
     const RtGuestLayout *l = mem_layout();
@@ -166,13 +167,17 @@ static int capture_on(void) {
 
 void nvn_stand_submit(const uint64_t *handles, int n) {
     if (!capture_on() || !armed) return;
+    plat_mutex_lock(&cap_lock);
+    if (!armed) { plat_mutex_unlock(&cap_lock); return; }
     uint64_t t0 = plat_now_ms();
     stand_w32(cap, 'S');
     uint64_t bytes = mem_save(cap);
+    vk_stand_pools_save(cap);
     vk_stand_slots_save(cap);
     nvn_stand_handles_save(cap, handles, n);
     rt_log("stand: submission %d: %d command handles, %llu KiB of memory changed (%llu ms)", nsubmit++, n,
            (unsigned long long)(bytes >> 10), (unsigned long long)(plat_now_ms() - t0));
+    plat_mutex_unlock(&cap_lock);
 }
 
 void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
@@ -196,6 +201,7 @@ void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
         uint64_t d = (uint64_t)_ftelli64(cap);
         vk_stand_images_save(cap);
         uint64_t i = (uint64_t)_ftelli64(cap);
+        vk_stand_exec_save(cap);
         rt_log("stand: state before frame %llu: memory %llu MiB, pools %llu KiB, device buffers %llu MiB, images %llu MiB "
                "(%llu ms)", (unsigned long long)cap_frame, (unsigned long long)(bytes >> 20),
                (unsigned long long)((p - m) >> 10), (unsigned long long)((d - p) >> 20),
@@ -204,12 +210,14 @@ void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
         return;
     }
     if (!armed || presents < cap_frame) return;
+    plat_mutex_lock(&cap_lock);   // a submission still being written finishes first
+    armed = 0;
     stand_w32(cap, 'P');
     stand_w(cap, t, sizeof *t);
     stand_w(cap, crop, 4 * sizeof *crop);
     uint64_t size = (uint64_t)_ftelli64(cap);
     if (fclose(cap)) rt_fatal("stand: write failed (disk full?)");
-    armed = 0, cap_on = 0;
+    cap_on = 0;
     shot(t, cap_dir, "capture.png");
     rt_log("stand: captured %d submissions, frame.bin %llu MiB; exiting", nsubmit, (unsigned long long)(size >> 20));
     fflush(stderr);
@@ -237,26 +245,40 @@ static void blank(const tex_t *t) {
     free(px);
 }
 
-// Replays the recorded submissions once, from the file position of the first one, and presents.
-static void run_frame(FILE *f, tex_t *present, int *crop, int *subs) {
-    uint64_t h[256];
-    *subs = 0;
+// Replays the recorded submissions once, from the file position of the first one, and presents. *ns: the time in the
+// back end (recording, submission and the GPU), without reading the file.
+static void run_frame(FILE *f, tex_t *present, int *crop, int *subs, uint64_t *ns) {
+    static uint64_t h[8192];
+    *subs = 0, *ns = 0;
     for (;;) {
         uint32_t tag = stand_r32(f);
         if (tag == 'P') break;
         if (tag != 'S') rt_fatal("stand: bad record %#x", tag);
         mem_load(f, 1);
+        vk_stand_pools_load(f);
         vk_stand_slots_load(f);
-        int n = nvn_stand_handles_load(f, h, 256);
+        int n = nvn_stand_handles_load(f, h, 8192);
+        uint64_t t = kern_now_ns();
         // Control: TOTK_STAND_DRY=1 restores and presents without the recordings, so a picture that still matches was
         // not drawn by the replay.
         if (!dry()) gfx_backend()->submit(h, n);
+        *ns += kern_now_ns() - t;
         (*subs)++;
     }
     stand_r(f, present, sizeof *present);
     stand_r(f, crop, 4 * sizeof *crop);
+    uint64_t t = kern_now_ns();
+    gfx_backend()->finish();   // the GPU is done with the frame; the present (display pacing) is not counted
+    *ns += kern_now_ns() - t;
     gfx_backend()->present(present, crop, 0);
     gfx_backend()->finish();
+}
+
+// The presented texture is named at the end of the file: read past the submissions for it.
+static void find_present(FILE *f, int64_t sub_at, tex_t *present) {
+    _fseeki64(f, -(int64_t)(sizeof *present + 4 * sizeof(int)), SEEK_END);
+    stand_r(f, present, sizeof *present);
+    _fseeki64(f, sub_at, SEEK_SET);
 }
 
 int nvn_stand_play(const char *dir) {
@@ -278,37 +300,47 @@ int nvn_stand_play(const char *dir) {
     mem_load(f, 0);
     nvn_stand_state_set(h.depth_minus_w, h.serial);
     gfx_window_start();
+    int64_t pool_at = _ftelli64(f);
     vk_stand_pools_load(f);
     int64_t dev_at = _ftelli64(f);
     vk_stand_devbuf_load(f);
     int64_t img_at = _ftelli64(f);
     vk_stand_images_load(f);
+    int64_t exec_at = _ftelli64(f);
+    vk_stand_exec_load(f);
     int64_t sub_at = _ftelli64(f);
     rt_log("stand: state restored in %llu ms", (unsigned long long)(plat_now_ms() - t0));
     tex_t present;
     int crop[4], subs;
-    // Pass 0 leaves the replay's bound state as the previous frame left it (it is not in the file) and creates every
-    // image the frame uses; the saved contents then go back and pass 1 is the frame.
-    for (int pass = 0; pass < 3; pass++) {
+    // Pass 0 is the frame from the file alone (its time includes making the images and pipelines). Later passes put
+    // the same state back and replay it again: repeatability and the render time of a warm frame. The presented texture
+    // is blanked before every pass, so a matching picture was drawn by that pass.
+    find_present(f, sub_at, &present);
+    for (int pass = 0; pass < 8; pass++) {
         if (pass) {
             _fseeki64(f, mem_at, SEEK_SET);
             mem_load(f, 1);
+            _fseeki64(f, pool_at, SEEK_SET);
+            vk_stand_pools_load(f);
             _fseeki64(f, dev_at, SEEK_SET);
             vk_stand_devbuf_load(f);
             _fseeki64(f, img_at, SEEK_SET);
             vk_stand_images_load(f);
-            blank(&present);
+            _fseeki64(f, exec_at, SEEK_SET);
+            vk_stand_exec_load(f);
         }
+        blank(&present);
         _fseeki64(f, sub_at, SEEK_SET);
-        t0 = plat_now_ms();
-        run_frame(f, &present, crop, &subs);
+        uint64_t ns;
+        GfxStats was = gfx_stats();
+        run_frame(f, &present, crop, &subs, &ns);
         GfxStats g = gfx_stats();
-        rt_log("stand: pass %d: %d submissions in %llu ms, draws skipped %llu, shader failures %llu", pass, subs,
-               (unsigned long long)(plat_now_ms() - t0), (unsigned long long)g.draws_skipped,
-               (unsigned long long)g.shader_failures);
+        rt_log("stand: pass %d: %d submissions rendered in %.1f ms, draws skipped %llu, shader failures %llu", pass, subs,
+               (double)ns / 1e6, (unsigned long long)(g.draws_skipped - was.draws_skipped),
+               (unsigned long long)(g.shader_failures - was.shader_failures));
+        if (pass > 2) continue;
         char name[32];
-        snprintf(name, sizeof name, dry() ? "dry-pass%d.png" : pass == 1 ? "replay.png" : "replay-pass%d.png",
-                 pass);
+        snprintf(name, sizeof name, dry() ? "dry-pass%d.png" : pass == 0 ? "replay.png" : "replay-pass%d.png", pass);
         shot(&present, dir, name);
     }
     fclose(f);
