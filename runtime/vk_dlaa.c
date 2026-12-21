@@ -1586,6 +1586,7 @@ static void dlss_flip_test(void) {
 }
 
 void vk_dlaa_frame(void) {
+    release_retired();   // here too: with DLSS off no evaluate comes (presents run on the thread that records)
     vk_dlaa_swap_img = NULL, vk_dlaa_swap_view = VK_NULL_HANDLE;
     vk_dlaa_hdr_img = NULL, vk_dlaa_hdr_view = VK_NULL_HANDLE;
     D.hdr_have = D.hdr_ready = D.hdrup = D.hdr_tm = 0;
