@@ -342,7 +342,10 @@ static void oq_segment(VkExec *ex, uint64_t addr, int reset) {
     memcpy(s->q, oq_seg, sizeof *s->q * oq_nseg);
     oq_nseg = 0, oq_lost = 0;
     static int batch = -1;
-    if (batch < 0) batch = rt_knob("OQ_BATCH", "0") == 1;
+    if (batch < 0) {
+        batch = rt_knob("OQ_BATCH", "0") == 1;
+        if (batch) rt_log("vk: TOTK_OQ_BATCH=1: a submission's occlusion segments are completed together");
+    }
     if (oq_nqueued && oq_queued_fence != ex->fence) vk_exec_oq_flush();
     if (oq_nqueued == oq_capqueued) {
         oq_capqueued = oq_capqueued ? oq_capqueued * 2 : 64;
