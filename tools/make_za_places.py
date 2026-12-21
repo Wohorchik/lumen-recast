@@ -9,7 +9,9 @@ played by the bottom button. This writes copies of the player's own UI archives 
 The idea of renaming the battle diamond's panes is Hexveil404/PokeZ-ARecomp's (MIT, its "Xbox attack layout"); this is
 written independently and covers the other diamonds too.
 
-usage: make_za_places.py <romfs.bin> <index.json> <out> [--ooz FOLDER] [--mod ROMFS_ROOT ...]
+usage: make_za_places.py <romfs.bin> <index.json> <out> [--ooz FOLDER] [--mod ROMFS_ROOT ...] [--lang eng]
+  --lang the archives of the game's language (Russian mods take eng). The archive without a language suffix holds
+         Japanese text images and the game shows its images once it is a loose file, so it is written from this one.
   --mod  the RomFS root of an enabled mod, the mod that wins first. Where a mod has one of these archives (a
          translation does), the mod's file is edited instead of the game's, and mods.tsv records its SHA-256: the
          runtime serves the copy over that very file only. Run again after changing mods.
@@ -138,6 +140,13 @@ def main(args):
             sys.exit(__doc__)
         sys.path.insert(0, args[at + 1])
         del args[at:at + 2]
+    lang = 'eng'
+    if '--lang' in args:
+        at = args.index('--lang')
+        if at + 1 >= len(args) or '_' + args[at + 1] not in LANGS:
+            sys.exit(__doc__)
+        lang = args[at + 1]
+        del args[at:at + 2]
     if len(args) != 3:
         sys.exit(__doc__)
     romfs_bin, index_json, out = args
@@ -157,21 +166,23 @@ def main(args):
         lines.append(f'{path}\t{len(data)}\t{hashlib.sha256(data).hexdigest()}\t-\n')
 
     # an archive can lie in another screen's pack (box_top in box_team_edit's), so every UI pack is looked through
+    game = {}
     for i, pack in enumerate(fs.names):
         if not pack.startswith('arc/uidata'):
             continue
         for file_hash, kind, size, payload in fs.trpak(i):
-            if file_hash not in wanted or file_hash in done:
-                continue
-            path, layout, edit = wanted[file_hash]
-            data = ooz.decompress(payload, size) if kind == 3 else payload
-            for mod in mods:
-                if (mod / path).is_file():
-                    data = (mod / path).read_bytes()
-                    from_mods.append(f'{path}\t{hashlib.sha256(data).hexdigest()}\n')
-                    break
-            write(path, data, layout, edit)
-            done.add(file_hash)
+            if file_hash in wanted and file_hash not in game:
+                game[file_hash] = ooz.decompress(payload, size) if kind == 3 else payload
+    for file_hash, data in game.items():
+        path, layout, edit = wanted[file_hash]
+        source = next((mod / path for mod in mods if (mod / path).is_file()), None)
+        if source:
+            data = source.read_bytes()
+            from_mods.append(f'{path}\t{hashlib.sha256(data).hexdigest()}\n')
+        else:
+            data = game.get(fnv64(f'{path[:-len(".arc")]}_{lang}.arc'), data)   # only a base archive has one
+        write(path, data, layout, edit)
+        done.add(file_hash)
     missing = [stem for stem, (folder, _, _) in LAYOUTS.items()
                if not any(fnv64(f'ui/data/{folder}/{stem}{lang}.arc') in done for lang in LANGS)]
     if missing:
