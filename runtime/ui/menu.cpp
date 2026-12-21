@@ -643,6 +643,9 @@ static void tab_screen(float scale) {
     static const char *const aniso[] = {"game", "2", "4", "8", "16"};
     const char *aniso_names[] = {menu_text(UI_MENU_ANISO_GAME), "2x", "4x", "8x", "16x"};
     opt_choice_list("TOTK_ANISO", UI_MENU_ANISO, aniso, aniso_names, 5, UI_MENU_ANISO_DESC);
+    static const char *const dist[] = {"1", "2", "4", "10"};
+    const char *dist_names[] = {"1x", "2x", "4x", "10x"};
+    opt_choice_list("TOTK_DRAW_DISTANCE", UI_MENU_DRAW_DIST, dist, dist_names, 4, UI_MENU_DRAW_DIST_DESC);
     row_shadow_scale();
     opt_slider("TOTK_PCSS", UI_MENU_PCSS, 0, 200, UI_MENU_PCSS_DESC, 10, "%.0f %%");
     opt_toggle("TOTK_DLAA", UI_MENU_DLAA, UI_MENU_DLAA_DESC);

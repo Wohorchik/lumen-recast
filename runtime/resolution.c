@@ -193,9 +193,12 @@ uint64_t res_tex_heap_extra_bytes(void) { return ((cfg_tex_heap_kib() << 10) + 0
 void za_res_init(void);
 void za_drs_init(void);   // (za_drs.c: TOTK_ZA_NODRS pins the game's dynamic resolution to the full target; off by default)
 
+void za_drawdist_init(void);   // (za_drawdist.c: TOTK_DRAW_DISTANCE)
+
 void res_init(void) {
     za_res_init();
     za_drs_init();
+    za_drawdist_init();
     decide();
     unsigned zw, zh;
     if (za_res_screen(&zw, &zh)) rt_log("resolution: the game is asked for a %ux%u screen (TOTK_ZA_RES / TOTK_ULTRAWIDE)", zw, zh);
