@@ -31,7 +31,8 @@ static float g_lod_k, g_sensor_k, g_mcull_k;
 static unsigned g_lod_n, g_sensor_n, g_mcull_n;
 static __thread uint64_t g_lod_entry;
 
-static int guest_ptr(uint64_t a) { return a >= 0x7000000000ull && a < 0x8000000000ull && !(a & 3); }
+// (the game's heap is at 0x3........ here, not at 0x70........ as in LZA-Recomp: ask the runtime)
+static int guest_ptr(uint64_t a) { return a && !(a & 3) && mem_guest_readable(a, 8); }
 // The first calls in full, then every 256th, so a log shows that a hook runs and with what.
 static int log_this(unsigned n) { return n <= 24 || !(n & 255); }
 
@@ -65,7 +66,7 @@ static int lod_entry_make(Cpu *c, uint64_t addr) {
 // A FlatBuffers table's field in game memory, 0 when absent.
 static uint64_t fb_field(uint64_t t, int idx) {
     uint64_t vt = t - (uint64_t)(int64_t)*(const int32_t *)(uintptr_t)t;
-    if (vt < 0x7000000000ull || vt >= 0x8000000000ull) return 0;
+    if (!mem_guest_readable(vt, 4 + 2 * idx + 2)) return 0;
     uint16_t vsize = *(const uint16_t *)(uintptr_t)vt;
     if (4 + 2 * idx + 2 > vsize) return 0;
     uint16_t off = *(const uint16_t *)(uintptr_t)(vt + 4 + 2 * idx);
