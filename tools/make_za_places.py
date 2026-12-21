@@ -9,7 +9,10 @@ played by the bottom button. This writes copies of the player's own UI archives 
 The idea of renaming the battle diamond's panes is Hexveil404/PokeZ-ARecomp's (MIT, its "Xbox attack layout"); this is
 written independently and covers the other diamonds too.
 
-usage: make_za_places.py <romfs.bin> <index.json> <out> [ooz folder]
+usage: make_za_places.py <romfs.bin> <index.json> <out> [--ooz FOLDER] [--mod ROMFS_ROOT ...]
+  --mod  the RomFS root of an enabled mod, the mod that wins first. Where a mod has one of these archives (a
+         translation does), the mod's file is edited instead of the game's, and mods.tsv records its SHA-256: the
+         runtime serves the copy over that very file only. Run again after changing mods.
   <out>  the folder of romfs-index.bin; the overlay goes to <out>/romfs-places-xbox/ (loaded unless pad_layout =
          nintendo). Delete that folder to get the game's own places back.
 The output holds game data: never commit or share it.
@@ -108,6 +111,9 @@ LAYOUTS = {
     'btl_app_waza_last_01': ('btl_app', 'blyt/btl_app_waza_last_01.bflyt', move_slots),
     'status_top_00': ('status', 'blyt/status_top_00.bflyt', renamed('L_skill_list_0')),
     'waza_remember_00': ('waza_remember', 'blyt/waza_remember_00.bflyt', renamed('L_skill_0')),
+    'box_top_00': ('box', 'blyt/box_top_00.bflyt', renamed('L_skill_0')),
+    'bag_top_00': ('bag', 'blyt/bag_top_00.bflyt', renamed('L_skill_0')),
+    'main_menu_top_00': ('main_menu', 'blyt/main_menu_top_00.bflyt', renamed('L_skill_0')),
 }
 
 
@@ -118,38 +124,59 @@ def patch(data, layout, edit):
     return bytes(data)
 
 
-def main(romfs_bin, index_json, out, ooz_path=None):
-    if ooz_path:
-        sys.path.insert(0, ooz_path)
+def main(args):
+    mods = []
+    while '--mod' in args:
+        at = args.index('--mod')
+        mods.append(Path(args[at + 1]))
+        del args[at:at + 2]
+    if '--ooz' in args:
+        at = args.index('--ooz')
+        sys.path.insert(0, args[at + 1])
+        del args[at:at + 2]
+    if len(args) != 3:
+        sys.exit(__doc__)
+    romfs_bin, index_json, out = args
     import ooz
 
     fs = Trpfs(romfs_bin, index_json)
     wanted = {fnv64(f'ui/data/{folder}/{stem}{lang}.arc'): (f'ui/data/{folder}/{stem}{lang}.arc', layout, edit)
               for stem, (folder, layout, edit) in LAYOUTS.items() for lang in LANGS}
     root = Path(out) / FOLDER
-    done, lines = set(), []
+    done, lines, from_mods = set(), [], []
+
+    def write(path, data, layout, edit):
+        data = patch(data, layout, edit)
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+        lines.append(f'{path}\t{len(data)}\t{hashlib.sha256(data).hexdigest()}\t-\n')
+
+    # an archive can lie in another screen's pack (box_top in box_team_edit's), so every UI pack is looked through
     for i, pack in enumerate(fs.names):
-        if not pack.startswith('arc/uidata') or not any(folder in pack for folder, _, _ in LAYOUTS.values()):
+        if not pack.startswith('arc/uidata'):
             continue
         for file_hash, kind, size, payload in fs.trpak(i):
             if file_hash not in wanted or file_hash in done:
                 continue
             path, layout, edit = wanted[file_hash]
-            data = patch(ooz.decompress(payload, size) if kind == 3 else payload, layout, edit)
-            target = root / path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(data)
+            data = ooz.decompress(payload, size) if kind == 3 else payload
+            for mod in mods:
+                if (mod / path).is_file():
+                    data = (mod / path).read_bytes()
+                    from_mods.append(f'{path}\t{hashlib.sha256(data).hexdigest()}\n')
+                    break
+            write(path, data, layout, edit)
             done.add(file_hash)
-            lines.append(f'{path}\t{len(data)}\t{hashlib.sha256(data).hexdigest()}\t-\n')
-    missing = [stem for stem in LAYOUTS if not any(wanted[h][0].split('/')[-1].startswith(stem) for h in done)]
+    missing = [stem for stem, (folder, _, _) in LAYOUTS.items()
+               if not any(fnv64(f'ui/data/{folder}/{stem}{lang}.arc') in done for lang in LANGS)]
     if missing:
         sys.exit(f'not found in this RomFS: {", ".join(missing)}')
+    (root / 'mods.tsv').write_text(''.join(sorted(from_mods)), newline='\n')
     # written last: a folder without a manifest is not loaded
     (root / 'manifest.tsv').write_text(''.join(sorted(lines)), newline='\n')
-    print(f'{len(lines)} archives -> {root}')
+    print(f'{len(lines)} archives ({len(from_mods)} from mods) -> {root}')
 
 
 if __name__ == '__main__':
-    if len(sys.argv) not in (4, 5):
-        sys.exit(__doc__)
-    main(*sys.argv[1:])
+    main(sys.argv[1:])
