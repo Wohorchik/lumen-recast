@@ -11,6 +11,7 @@
 #include "kernel.h"
 #include "vk.h"
 #include "platform/platform.h"
+#include "test_repeat.h"
 
 #define R_OK 0u
 #define ST_FREE 0u
@@ -125,7 +126,7 @@ static void get_info(Cpu *c, uint64_t pc) {
     case 8: v = 0; break;                       // debugger attached
     case 10: v = 0; break;                      // idle tick count
     case 11:                                    // random entropy
-        if (!plat_random(&v, sizeof v)) rt_fatal("GetInfo 11: no random bytes from the system");
+        if (!rt_random(&v, sizeof v)) rt_fatal("GetInfo 11: no random bytes from the system");
         break;
     case 18: v = rt_game.program_id; break;
     case 20: v = user_exception_context(); break;   // the SDK keeps e.g. the dying message at +0x1C0

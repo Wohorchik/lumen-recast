@@ -24,6 +24,7 @@
 #include "cfg.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "test_repeat.h"
 
 enum { STATE_STARTED = 0, STATE_STOPPED = 1, FORMAT_PCM16 = 2, DEFAULT_RATE = 48000, QUEUE_MAX = 64, NAME_BYTES = 0x20 };
 
@@ -335,7 +336,7 @@ void csrng_handler(IpcSession *s, const IpcRequest *rq, IpcResponse *rs) {
         int pointer;
         const IpcBuffer *b = out_buffer(rq, &pointer);
         if (!b) return;   // a zero-length request has nothing to fill
-        if (!plat_random(ipc_guest(b->addr, b->size), b->size)) rt_fatal("csrng: the host has no entropy source");
+        if (!rt_random(ipc_guest(b->addr, b->size), b->size)) rt_fatal("csrng: the host has no entropy source");
         if (pointer) rs->xout[rs->nxout++] = (IpcBuffer){b->addr, b->size, 0};
         return;
     }

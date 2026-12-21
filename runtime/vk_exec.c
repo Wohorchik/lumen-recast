@@ -28,6 +28,7 @@
 #include "vk.h"
 #include "vk_exec.h"
 #include "vk_dlaa.h"
+#include "test_repeat.h"
 
 #define WEAK __attribute__((weak))
 #define CALL_DEPTH 8
@@ -67,6 +68,7 @@ uint64_t vk_exec_log_frame;
 
 void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
     vk_exec_log_frame = frame;
+    test_repeat_frame(frame, vk_exec_frame.draws_seen);
     if (!(rt_trace & RT_TRACE_GFX)) return;
     VkExecFrame *f = &vk_exec_frame;
     int hit = 0;

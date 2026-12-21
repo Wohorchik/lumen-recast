@@ -25,6 +25,7 @@
 #include "ov.h"
 #include "ov_gift.h"
 #include "platform/platform.h"
+#include "test_repeat.h"
 
 #define ACCOUNT_R_INVALID 0x7c67u          // MacNativeGames' result for an unknown user handle or uid
 #define TIME_R_INVALID 0x74u
@@ -392,7 +393,7 @@ static void load_uid(void) {
     need(snprintf(path, sizeof path, "%s/account.uid", dir) < (int)sizeof path, "account: path too long");
     int64_t size = plat_file_size(path);
     if (size <= 0) {
-        do need(plat_random(&local, sizeof local), "account: random uid");
+        do need(rt_random(&local, sizeof local), "account: random uid");
         while (!local.lo && !local.hi);
         need(plat_file_write_atomic(path, &local, sizeof local), "account: persist the local account identity");
         rt_log("account: new local account in %s", path);
@@ -521,7 +522,7 @@ static PlatOnce source_once = PLAT_ONCE_INIT;
 
 static void make_source(void *param) {
     (void)param;
-    need(plat_random(source_id, sizeof source_id), "time: source id");
+    need(rt_random(source_id, sizeof source_id), "time: source id");
     plat_tz_west();   // reads the zone once, before the first localtime
     return;
 }
