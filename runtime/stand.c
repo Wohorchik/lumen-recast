@@ -219,6 +219,24 @@ void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
 // ---------------------------------------------------------------- player
 typedef struct { int64_t mem, submits; } Marks;
 
+static int dry(void) {
+    const char *v = getenv("TOTK_STAND_DRY");
+    return v && !strcmp(v, "1");
+}
+
+// Black into the texture to be presented, so a picture that matches afterwards was drawn by the replay.
+static void blank(const tex_t *t) {
+    uint32_t w = t->d.width, h = t->d.height;
+    uint8_t *px = calloc(4ull * w, h);
+    if (!px) rt_fatal("stand: out of memory");
+    view_t view;
+    memset(&view, 0, sizeof view);
+    NVNcopyRegion r = {.width = (int)w, .height = (int)h, .depth = 1};
+    gfx_backend()->write_texels(t, &view, &r, px, 4ull * w, 4ull * w * h);
+    gfx_backend()->finish();
+    free(px);
+}
+
 // Replays the recorded submissions once, from the file position of the first one, and presents.
 static void run_frame(FILE *f, tex_t *present, int *crop, int *subs) {
     uint64_t h[256];
@@ -230,7 +248,9 @@ static void run_frame(FILE *f, tex_t *present, int *crop, int *subs) {
         mem_load(f, 1);
         vk_stand_slots_load(f);
         int n = nvn_stand_handles_load(f, h, 256);
-        gfx_backend()->submit(h, n);
+        // Control: TOTK_STAND_DRY=1 restores and presents without the recordings, so a picture that still matches was
+        // not drawn by the replay.
+        if (!dry()) gfx_backend()->submit(h, n);
         (*subs)++;
     }
     stand_r(f, present, sizeof *present);
@@ -277,6 +297,7 @@ int nvn_stand_play(const char *dir) {
             vk_stand_devbuf_load(f);
             _fseeki64(f, img_at, SEEK_SET);
             vk_stand_images_load(f);
+            blank(&present);
         }
         _fseeki64(f, sub_at, SEEK_SET);
         t0 = plat_now_ms();
@@ -286,7 +307,8 @@ int nvn_stand_play(const char *dir) {
                (unsigned long long)(plat_now_ms() - t0), (unsigned long long)g.draws_skipped,
                (unsigned long long)g.shader_failures);
         char name[32];
-        snprintf(name, sizeof name, pass == 1 ? "replay.png" : "replay-pass%d.png", pass);
+        snprintf(name, sizeof name, dry() ? "dry-pass%d.png" : pass == 1 ? "replay.png" : "replay-pass%d.png",
+                 pass);
         shot(&present, dir, name);
     }
     fclose(f);

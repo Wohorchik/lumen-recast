@@ -2698,7 +2698,7 @@ void vk_stand_images_load(FILE *f) {
                 uint64_t size = stand_r64(f);
                 if (size != stand_size(e, lv, a)) {
                     failed++;
-                    _fseeki64(f, (int64_t)size, SEEK_CUR);
+                    plat_fseek64(f, (int64_t)size, SEEK_CUR);
                     continue;
                 }
                 stand_copy(e, f, lv, a, size, 1);

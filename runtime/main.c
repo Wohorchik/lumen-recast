@@ -623,7 +623,7 @@ int main(int argc, char **argv) {
     if (cfg.shot && !cfg.seconds) return usage(argv[0]);
     if (cfg.seconds && mode) return usage(argv[0]);
     log_open(!mode);
-    const char *stand = cfg_get("TOTK_STAND_PLAY");   // stand.c: replay a captured frame, no game code
+    const char *stand = getenv("TOTK_STAND_PLAY");   // stand.c: replay a captured frame, no game code; not from lumen.ini
     if (stand && *stand) return nvn_stand_play(stand);
     if (!mode) {
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
