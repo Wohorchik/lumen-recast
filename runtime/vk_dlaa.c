@@ -357,8 +357,27 @@ static int image2d(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage, 
 
 // A third scene size evicts an entry. Its images and views may be in flight or named by the recording open on this
 // thread (vk_dlaa_swap_view goes into replay descriptors), which a device wait does not cover: they go through the
-// deferred frees, stamped with that recording's value. The DLSS feature has no such path: it goes after an idle wait,
-// which needs every queue's lock since the present thread and upload batches submit meanwhile.
+// deferred frees, stamped with that recording's value. The DLSS feature is kept here with the same value and released
+// once the GPU has passed it (idea: Hexveil404/PokeZ-ARecomp e35fdae, MIT).
+static struct { NgxHandle *feat; uint64_t fence; } retired[16];
+static void release_retired(void) {
+    uint64_t done = vk_sync_fence_done();
+    for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
+        if (retired[i].feat && retired[i].fence <= done) N.release(retired[i].feat), retired[i].feat = NULL;
+}
+static void retire_feature(NgxHandle *feat) {
+    uint64_t fence = vk_exec_recording_fence();
+    if (!fence) fence = vk_sync_issued() + 1;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
+            if (!retired[i].feat) {
+                retired[i].feat = feat, retired[i].fence = fence;
+                return;
+            }
+        release_retired();
+    }
+    rt_log("dlss: retired feature list is full, a feature is not released");
+}
 static void free_size(struct Size *e) {
     vk_defer_view(e->out_view);
     vk_defer_view(e->mv_view);
@@ -370,12 +389,7 @@ static void free_size(struct Size *e) {
         vk_defer_view(e->chars_view[i]);
         if (e->chars[i]) vk_defer_image(e->chars[i], e->chars_mem[i]);
     }
-    if (e->feat) {
-        vk_queue_lock();
-        vkDeviceWaitIdle(vk_ctx()->device);
-        vk_queue_unlock();
-        N.release(e->feat);
-    }
+    if (e->feat) retire_feature(e->feat);
     memset(e, 0, sizeof *e);
 }
 
@@ -1171,6 +1185,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     if (sub) w = rw, h = rh;   // Z-A's subrect path: DLSS is made for, and told of, the drawn rectangle (top-left of the targets)
     g_ldr = sub, g_pq = sub ? perf_quality(rw, ow) : 0;   // sub 2: the HDR input (the bloom composite's image), 1: the tonemapped picture
     VkCommandBuffer cb = ex->cb;
+    release_retired();
     vk_exec_barrier(ex);   // what drew the scene is done (no pass is open here)
     if (D.preset_dirty) {   // another model: features are created with it, so every size gets a new one
         for (int i = 0; i < (int)(sizeof D.sizes / sizeof D.sizes[0]); i++)
