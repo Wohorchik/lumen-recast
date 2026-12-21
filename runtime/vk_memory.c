@@ -2706,33 +2706,51 @@ void vk_stand_pools_load(FILE *f) {
         stand_r(f, r[i].pt, 16 * r[i].npages);
     }
     uint32_t failed = 0;
-    typedef struct { pool_t p; uint64_t npages, *pt; int fresh; } Done;
+    typedef struct { pool_t p; } Done;
+    // A pool that existed after an earlier load but not at this point of the frame goes first.
+    for (int i = pool_index.n - 1; i >= 0; i--) {
+        if (i >= pool_index.n) continue;
+        const PoolRec *old = pool_index.e[i].buf;
+        uint32_t k = 0;
+        while (k < n && r[k].key != old->key) k++;
+        if (k < n) continue;
+        uint64_t key = (uintptr_t)old->key;
+        Done *d = nvn_hm_get(&applied, &key);
+        if (d) memset(&d->p, 0, sizeof d->p);
+        vk_pool_fini(old->key);
+    }
     for (int virt = 0; virt < 2; virt++)
         for (uint32_t i = 0; i < n; i++) {
             if ((r[i].kind == POOL_VIRT) != virt) continue;
             uint64_t key = (uintptr_t)r[i].key;
             Done *d = nvn_hm_get(&applied, &key);
-            if (d && !memcmp(&d->p, &r[i].p, sizeof d->p)) { d->fresh = 0; continue; }
+            if (d && !memcmp(&d->p, &r[i].p, sizeof d->p)) continue;
             if (!d) {
                 if (!(d = calloc(1, sizeof *d))) rt_fatal("stand: out of memory");
                 nvn_hm_put(&applied, &key, d);
             }
-            free(d->pt);
-            d->p = r[i].p, d->npages = r[i].npages, d->fresh = 1;
-            d->pt = calloc(r[i].npages ? r[i].npages : 1, 16);
-            if (!d->pt) rt_fatal("stand: out of memory");
+            d->p = r[i].p;
+            vk_pool_fini(r[i].key);   // the record made by an earlier load, if any (unmaps what mapped it)
             *r[i].key = r[i].p;   // a pool object the game finalized or reused since: the record's fields count
             if (!gfx_backend()->pool_init(r[i].key)) failed++;
             made++;
         }
     for (uint32_t i = 0; i < n; i++) {
         if (r[i].kind != POOL_VIRT) continue;
-        uint64_t key = (uintptr_t)r[i].key;
-        Done *d = nvn_hm_get(&applied, &key);
-        for (uint64_t k = 0; d && k < r[i].npages && k < d->npages; k++) {
-            uint64_t phys = r[i].pt[2 * k], off = r[i].pt[2 * k + 1];
-            if (d->pt[2 * k] == phys && d->pt[2 * k + 1] == off) continue;
-            d->pt[2 * k] = phys, d->pt[2 * k + 1] = off;
+        pidx_ent e;
+        for (uint64_t k = 0; k < r[i].npages; k++) {
+            uint64_t phys = r[i].pt[2 * k], off = r[i].pt[2 * k + 1], has = 0, has_off = 0;
+            int found = 0;
+            plat_mutex_lock(&pool_lock);
+            for (int j = 0; j < pool_index.n && !found; j++) {
+                e = pool_index.e[j];
+                found = ((const PoolRec *)e.buf)->key == r[i].key;
+            }
+            const PoolRec *v = found ? e.buf : NULL;
+            if (v && k < v->npages) has = v->pt[k].phys ? (uintptr_t)v->pt[k].phys->key : 0, has_off = v->pt[k].off;
+            plat_mutex_unlock(&pool_lock);
+            if (!v || k >= v->npages) break;
+            if (has == phys && (!phys || has_off == off)) continue;
             nvn_mapping_t m = {.physical_pool = (const NVNmemoryPool *)(uintptr_t)phys, .physical_offset = (int64_t)off,
                                .virtual_offset = (int64_t)(k * NVN_VPOOL_PAGE), .size = NVN_VPOOL_PAGE};
             if (!gfx_backend()->pool_map_virtual(r[i].key, 1, &m)) failed++;
@@ -2772,8 +2790,14 @@ static void stand_buf_copy(VkBuffer buf, uint64_t off, uint64_t n, uint8_t *mem,
 void vk_stand_devbuf_save(FILE *f) {
     uint8_t *mem = malloc(STAND_CHUNK);
     if (!mem) rt_fatal("stand: out of memory");
-    for (int i = 0; i < pool_index.n; i++) {
-        const PoolRec *r = pool_index.e[i].buf;
+    plat_mutex_lock(&pool_lock);   // the list is taken under the lock; the copies wait on the GPU and run without it
+    int n = 0;
+    const PoolRec **list = malloc((size_t)(pool_index.n ? pool_index.n : 1) * sizeof *list);
+    if (!list) rt_fatal("stand: out of memory");
+    for (int i = 0; i < pool_index.n; i++) list[n++] = pool_index.e[i].buf;
+    plat_mutex_unlock(&pool_lock);
+    for (int i = 0; i < n; i++) {
+        const PoolRec *r = list[i];
         if (r->kind != POOL_PHYS || !r->buf) continue;
         stand_w64(f, (uintptr_t)r->key);
         stand_w64(f, r->size);
@@ -2784,6 +2808,7 @@ void vk_stand_devbuf_save(FILE *f) {
         }
     }
     stand_w64(f, 0);
+    free(list);
     free(mem);
 }
 

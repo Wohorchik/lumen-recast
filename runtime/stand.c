@@ -25,6 +25,7 @@ typedef struct { uint64_t magic, lo[4], size[4]; int32_t depth_minus_w, pad; uin
 static const char *cap_dir;
 static uint64_t cap_frame;
 static int cap_on = -1, armed;
+static int dumping;   // the state before the frame is being saved: submissions wait
 static FILE *cap;
 static uint64_t *hash[4];          // per page of each range: 0 not committed, else the hash of its content
 static StandHdr hdr;
@@ -166,8 +167,8 @@ static int capture_on(void) {
 }
 
 void nvn_stand_submit(const uint64_t *handles, int n) {
-    if (!capture_on() || !armed) return;
-    plat_mutex_lock(&cap_lock);
+    if (!capture_on() || (!armed && !__atomic_load_n(&dumping, __ATOMIC_ACQUIRE))) return;
+    plat_mutex_lock(&cap_lock);   // waits here, ahead of the GPU submit, while the starting state is being saved
     if (!armed) { plat_mutex_unlock(&cap_lock); return; }
     uint64_t t0 = plat_now_ms();
     stand_w32(cap, 'S');
@@ -189,6 +190,8 @@ void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
         CreateDirectoryA(cap_dir, NULL);
         if (!(cap = fopen(path, "wb"))) rt_fatal("stand: cannot write %s", path);
         setvbuf(cap, NULL, _IOFBF, 4u << 20);
+        plat_mutex_lock(&cap_lock);
+        __atomic_store_n(&dumping, 1, __ATOMIC_RELEASE);
         gfx_backend()->finish();
         memcpy(&hdr.magic, "STAND01\n", 8);
         ranges(&hdr);
@@ -207,6 +210,8 @@ void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
                (unsigned long long)((p - m) >> 10), (unsigned long long)((d - p) >> 20),
                (unsigned long long)((i - d) >> 20), (unsigned long long)(plat_now_ms() - t0));
         armed = 1;
+        __atomic_store_n(&dumping, 0, __ATOMIC_RELEASE);
+        plat_mutex_unlock(&cap_lock);
         return;
     }
     if (!armed || presents < cap_frame) return;
