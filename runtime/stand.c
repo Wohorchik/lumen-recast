@@ -1,0 +1,301 @@
+// Frame replay stand (probe), see stand.h. Guest memory is identity-mapped, so the player commits the same addresses in
+// its own reservation and copies the bytes back; host state (pools, images, slots, recordings) is saved by its layer.
+// File: "STAND01\n", header, memory, pools, device buffers, images, then one 'S' record per submission of the frame
+// (memory pages changed since the previous one, descriptor slots, recordings) and one 'P' record (the present).
+#include "stand.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+#include "cfg.h"
+#include "dispatch.h"
+#include "layout.h"
+#include "nvn_api.h"
+#include "platform/platform.h"
+
+#ifdef _WIN32
+#include <windows.h>
+
+#define PAGE 4096ull
+
+void rt_write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h);   // boot.c
+
+typedef struct { uint64_t magic, lo[4], size[4]; int32_t depth_minus_w, pad; uint64_t serial; } StandHdr;
+
+static const char *cap_dir;
+static uint64_t cap_frame;
+static int cap_on = -1, armed;
+static FILE *cap;
+static uint64_t *hash[4];          // per page of each range: 0 not committed, else the hash of its content
+static StandHdr hdr;
+static int nsubmit;
+
+static void ranges(StandHdr *h) {
+    const RtGuestLayout *l = mem_layout();
+    h->lo[0] = MOD_MAIN_BASE;
+    h->size[0] = ((rt_layout[rt_layout_count - 1].base + rt_layout[rt_layout_count - 1].size + 0xffff) & ~0xffffull) - MOD_MAIN_BASE;
+    h->lo[1] = RT_KERNEL_BASE, h->size[1] = RT_KERNEL_SIZE;
+    h->lo[2] = l->aslr.base, h->size[2] = l->alias.base - l->aslr.base;   // stack and heap block, and the gap above
+    h->lo[3] = l->alias.base, h->size[3] = l->alias.size;
+}
+
+static uint64_t page_hash(const uint8_t *p) {
+    uint64_t h = 0x9e3779b97f4a7c15ull, any = 0, w;
+    for (unsigned i = 0; i < PAGE; i += 8) {
+        memcpy(&w, p + i, 8);
+        any |= w;
+        h = (h ^ w) * 0xff51afd7ed558ccdull;
+        h ^= h >> 32;
+    }
+    if (!any) return 1;          // a zero page
+    return h < 2 ? h + 2 : h;
+}
+
+static void put_run(FILE *f, uint64_t addr, uint64_t len, int zero) {
+    stand_w64(f, addr);
+    stand_w64(f, len);
+    stand_w32(f, (uint32_t)zero);
+    if (!zero) stand_w(f, (const void *)(uintptr_t)addr, len);
+}
+
+// Writes the pages whose content differs from the last call (all of them on the first), ending with address 0.
+static uint64_t mem_save(FILE *f) {
+    uint64_t bytes = 0;
+    for (int r = 0; r < 4; r++) {
+        uint64_t a = hdr.lo[r], end = a + hdr.size[r];
+        if (!hash[r]) hash[r] = calloc(hdr.size[r] / PAGE, sizeof *hash[r]);
+        if (!hash[r]) rt_fatal("stand: out of memory for the page hashes");
+        while (a < end) {
+            MEMORY_BASIC_INFORMATION mi;
+            if (!VirtualQuery((void *)(uintptr_t)a, &mi, sizeof mi)) break;
+            uint64_t stop = (uint64_t)(uintptr_t)mi.BaseAddress + mi.RegionSize;
+            if (stop > end) stop = end;
+            if (mi.State == MEM_COMMIT && !(mi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                uint64_t run = 0;
+                int zero = 0;
+                for (uint64_t p = a; p < stop; p += PAGE) {
+                    uint64_t h = page_hash((const uint8_t *)(uintptr_t)p), *old = &hash[r][(p - hdr.lo[r]) / PAGE];
+                    int changed = h != *old, z = h == 1;
+                    *old = h;
+                    if (run && (!changed || z != zero || p - run >= (16u << 20))) {
+                        put_run(f, run, p - run, zero);
+                        if (!zero) bytes += p - run;
+                        run = 0;
+                    }
+                    if (changed && !run) run = p, zero = z;
+                }
+                if (run) {
+                    put_run(f, run, stop - run, zero);
+                    if (!zero) bytes += stop - run;
+                }
+            }
+            a = stop;
+        }
+    }
+    stand_w64(f, 0);
+    return bytes;
+}
+
+// Reads one mem_save block into guest memory, writing only pages that differ; tells the back end about them when told.
+static void mem_load(FILE *f, int notify) {
+    static uint8_t *buf;
+    static const uint8_t zeros[PAGE];
+    if (!buf && !(buf = malloc(16u << 20))) rt_fatal("stand: out of memory");
+    for (uint64_t addr; (addr = stand_r64(f)) != 0;) {
+        uint64_t len = stand_r64(f);
+        int zero = (int)stand_r32(f);
+        if (!VirtualAlloc((void *)(uintptr_t)addr, len, MEM_COMMIT, PAGE_READWRITE))
+            rt_fatal("stand: cannot commit %#llx + %#llx (error %lu)", (unsigned long long)addr, (unsigned long long)len,
+                     GetLastError());
+        if (!zero && len > (16u << 20)) rt_fatal("stand: run of %llu bytes", (unsigned long long)len);
+        if (!zero) stand_r(f, buf, len);
+        for (uint64_t o = 0; o < len; o += PAGE) {
+            void *dst = (void *)(uintptr_t)(addr + o);
+            const uint8_t *src = zero ? zeros : buf + o;
+            if (!memcmp(dst, src, PAGE)) continue;
+            DWORD prot;
+            MEMORY_BASIC_INFORMATION mi;
+            if (VirtualQuery(dst, &mi, sizeof mi) && mi.Protect != PAGE_READWRITE && mi.Protect != PAGE_EXECUTE_READWRITE)
+                VirtualProtect(dst, PAGE, PAGE_READWRITE, &prot);
+            memcpy(dst, src, PAGE);
+            if (notify) gfx_backend()->guest_written(addr + o, PAGE);
+        }
+    }
+}
+
+static void shot(const tex_t *t, const char *dir, const char *name) {
+    int fmt = t->d.format;
+    int bgra = fmt == NVN_FORMAT_BGRA8 || fmt == NVN_FORMAT_BGRA8_SRGB;
+    if (!bgra && fmt != NVN_FORMAT_RGBA8 && fmt != NVN_FORMAT_RGBA8_SRGB) {
+        rt_log("stand: the presented texture has NVN format %#x, no %s", fmt, name);
+        return;
+    }
+    uint32_t w = t->d.width, h = t->d.height;
+    uint8_t *px = malloc(4ull * w * h);
+    if (!px) rt_fatal("stand: out of memory for the shot");
+    view_t view;
+    memset(&view, 0, sizeof view);
+    NVNcopyRegion r = {.width = (int)w, .height = (int)h, .depth = 1};
+    gfx_backend()->finish();
+    gfx_backend()->read_texels(t, &view, &r, px, 4ull * w, 4ull * w * h);
+    for (size_t i = 0; i < (size_t)w * h; i++) {
+        if (bgra) { uint8_t x = px[4 * i]; px[4 * i] = px[4 * i + 2], px[4 * i + 2] = x; }
+        px[4 * i + 3] = 255;
+    }
+    char path[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    rt_write_png(path, px, w, h);
+    free(px);
+    rt_log("stand: wrote %s (%ux%u)", path, w, h);
+}
+
+static int capture_on(void) {
+    if (cap_on < 0) {
+        cap_dir = cfg_get("TOTK_STAND_CAPTURE");
+        const char *n = cfg_get("TOTK_STAND_FRAME");
+        cap_frame = n ? strtoull(n, NULL, 0) : 0;
+        cap_on = cap_dir && *cap_dir && cap_frame > 1;
+        if (cap_on && gfx_replay_async()) {
+            rt_log("stand: capture needs TOTK_REPLAY_ASYNC=0, off");
+            cap_on = 0;
+        }
+        if (cap_on) rt_log("stand: will capture frame %llu into %s", (unsigned long long)cap_frame, cap_dir);
+    }
+    return cap_on;
+}
+
+void nvn_stand_submit(const uint64_t *handles, int n) {
+    if (!capture_on() || !armed) return;
+    uint64_t t0 = plat_now_ms();
+    stand_w32(cap, 'S');
+    uint64_t bytes = mem_save(cap);
+    vk_stand_slots_save(cap);
+    nvn_stand_handles_save(cap, handles, n);
+    rt_log("stand: submission %d: %d command handles, %llu KiB of memory changed (%llu ms)", nsubmit++, n,
+           (unsigned long long)(bytes >> 10), (unsigned long long)(plat_now_ms() - t0));
+}
+
+void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
+    if (!capture_on()) return;
+    if (!armed && presents == cap_frame - 1) {
+        uint64_t t0 = plat_now_ms();
+        char path[1024];
+        snprintf(path, sizeof path, "%s/frame.bin", cap_dir);
+        CreateDirectoryA(cap_dir, NULL);
+        if (!(cap = fopen(path, "wb"))) rt_fatal("stand: cannot write %s", path);
+        setvbuf(cap, NULL, _IOFBF, 4u << 20);
+        gfx_backend()->finish();
+        memcpy(&hdr.magic, "STAND01\n", 8);
+        ranges(&hdr);
+        nvn_stand_state_get(&hdr.depth_minus_w, &hdr.serial);
+        stand_w(cap, &hdr, sizeof hdr);
+        uint64_t bytes = mem_save(cap), m = (uint64_t)_ftelli64(cap);
+        vk_stand_pools_save(cap);
+        uint64_t p = (uint64_t)_ftelli64(cap);
+        vk_stand_devbuf_save(cap);
+        uint64_t d = (uint64_t)_ftelli64(cap);
+        vk_stand_images_save(cap);
+        uint64_t i = (uint64_t)_ftelli64(cap);
+        rt_log("stand: state before frame %llu: memory %llu MiB, pools %llu KiB, device buffers %llu MiB, images %llu MiB "
+               "(%llu ms)", (unsigned long long)cap_frame, (unsigned long long)(bytes >> 20),
+               (unsigned long long)((p - m) >> 10), (unsigned long long)((d - p) >> 20),
+               (unsigned long long)((i - d) >> 20), (unsigned long long)(plat_now_ms() - t0));
+        armed = 1;
+        return;
+    }
+    if (!armed || presents < cap_frame) return;
+    stand_w32(cap, 'P');
+    stand_w(cap, t, sizeof *t);
+    stand_w(cap, crop, 4 * sizeof *crop);
+    uint64_t size = (uint64_t)_ftelli64(cap);
+    if (fclose(cap)) rt_fatal("stand: write failed (disk full?)");
+    armed = 0, cap_on = 0;
+    shot(t, cap_dir, "capture.png");
+    rt_log("stand: captured %d submissions, frame.bin %llu MiB; exiting", nsubmit, (unsigned long long)(size >> 20));
+    fflush(stderr);
+    plat_exit(0);
+}
+
+// ---------------------------------------------------------------- player
+typedef struct { int64_t mem, submits; } Marks;
+
+// Replays the recorded submissions once, from the file position of the first one, and presents.
+static void run_frame(FILE *f, tex_t *present, int *crop, int *subs) {
+    uint64_t h[256];
+    *subs = 0;
+    for (;;) {
+        uint32_t tag = stand_r32(f);
+        if (tag == 'P') break;
+        if (tag != 'S') rt_fatal("stand: bad record %#x", tag);
+        mem_load(f, 1);
+        vk_stand_slots_load(f);
+        int n = nvn_stand_handles_load(f, h, 256);
+        gfx_backend()->submit(h, n);
+        (*subs)++;
+    }
+    stand_r(f, present, sizeof *present);
+    stand_r(f, crop, 4 * sizeof *crop);
+    gfx_backend()->present(present, crop, 0);
+    gfx_backend()->finish();
+}
+
+int nvn_stand_play(const char *dir) {
+    char path[1024];
+    snprintf(path, sizeof path, "%s/frame.bin", dir);
+    FILE *f = fopen(path, "rb");
+    if (!f) rt_fatal("stand: cannot read %s", path);
+    setvbuf(f, NULL, _IOFBF, 4u << 20);
+    uint64_t t0 = plat_now_ms();
+    StandHdr h, mine;
+    stand_r(f, &h, sizeof h);
+    if (memcmp(&h.magic, "STAND01\n", 8)) rt_fatal("stand: %s is not a capture", path);
+    ranges(&mine);
+    for (int r = 0; r < 4; r++)
+        if (mine.lo[r] != h.lo[r] || mine.size[r] != h.size[r])
+            rt_fatal("stand: address range %d is %#llx here and %#llx in the capture", r, (unsigned long long)mine.lo[r],
+                     (unsigned long long)h.lo[r]);
+    int64_t mem_at = _ftelli64(f);
+    mem_load(f, 0);
+    nvn_stand_state_set(h.depth_minus_w, h.serial);
+    gfx_window_start();
+    vk_stand_pools_load(f);
+    int64_t dev_at = _ftelli64(f);
+    vk_stand_devbuf_load(f);
+    int64_t img_at = _ftelli64(f);
+    vk_stand_images_load(f);
+    int64_t sub_at = _ftelli64(f);
+    rt_log("stand: state restored in %llu ms", (unsigned long long)(plat_now_ms() - t0));
+    tex_t present;
+    int crop[4], subs;
+    // Pass 0 leaves the replay's bound state as the previous frame left it (it is not in the file) and creates every
+    // image the frame uses; the saved contents then go back and pass 1 is the frame.
+    for (int pass = 0; pass < 3; pass++) {
+        if (pass) {
+            _fseeki64(f, mem_at, SEEK_SET);
+            mem_load(f, 1);
+            _fseeki64(f, dev_at, SEEK_SET);
+            vk_stand_devbuf_load(f);
+            _fseeki64(f, img_at, SEEK_SET);
+            vk_stand_images_load(f);
+        }
+        _fseeki64(f, sub_at, SEEK_SET);
+        t0 = plat_now_ms();
+        run_frame(f, &present, crop, &subs);
+        GfxStats g = gfx_stats();
+        rt_log("stand: pass %d: %d submissions in %llu ms, draws skipped %llu, shader failures %llu", pass, subs,
+               (unsigned long long)(plat_now_ms() - t0), (unsigned long long)g.draws_skipped,
+               (unsigned long long)g.shader_failures);
+        char name[32];
+        snprintf(name, sizeof name, pass == 1 ? "replay.png" : "replay-pass%d.png", pass);
+        shot(&present, dir, name);
+    }
+    fclose(f);
+    fflush(stderr);
+    return 0;
+}
+
+#else
+void nvn_stand_submit(const uint64_t *handles, int n) { (void)handles, (void)n; }
+void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) { (void)t, (void)crop, (void)presents; }
+int nvn_stand_play(const char *dir) { (void)dir; rt_log("stand: Windows only"); return 2; }
+#endif

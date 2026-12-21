@@ -15,6 +15,7 @@
 #include "gfx.h"
 #include "host.h"
 #include "nvn_api.h"
+#include "stand.h"
 #include "nvn_hmap.h"
 #include "nvn_tex.h"
 #include "vk.h"   // vk_sync_issued, vk_sync_fence_wait (69e79dd)
@@ -804,6 +805,7 @@ NVN_API(nvnQueuePresentTexture) {
     uint64_t period = present_period(o), now = kern_now_ns();
     uint64_t slot = now + pace(&o->pace, now, period);
     gfx_backend()->present(t, o->crop, slot);
+    nvn_stand_present(t, o->crop, o->presents);   // stand.c: off unless TOTK_STAND_CAPTURE
     o->ticket[idx] = o->presents;
     o->avail[idx] = cfg_bool("TOTK_FRAME_QUEUE") ? slot : slot + period;
     frame_step_present(slot, o->interval);   // frame_rate.c: the real-time step follows the display times

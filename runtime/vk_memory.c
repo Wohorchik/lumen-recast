@@ -19,6 +19,7 @@
 #include "host.h"
 #include "nvn_api.h"
 #include "nvn_pool_index.h"
+#include "stand.h"
 #include "vk.h"
 #include "vk_exec.h"
 #include "wb_merge_spv.h"
@@ -2663,4 +2664,122 @@ void vk_mem_shutdown(void) {
     plat_mutex_lock(&gen_lock);
     for (uint64_t i = 0; i < GEN_CHUNKS; i++) free(gen_chunk[i]), gen_chunk[i] = NULL;
     plat_mutex_unlock(&gen_lock);
+}
+
+// ---------- stand.c: the pools (as the game's objects and, for virtual ones, their page tables) and the content of the
+// device-local pool buffers. Called with the GPU idle.
+void vk_stand_pools_save(FILE *f) {
+    plat_mutex_lock(&pool_lock);
+    stand_w32(f, (uint32_t)pool_index.n);
+    for (int i = 0; i < pool_index.n; i++) {
+        const PoolRec *r = pool_index.e[i].buf;
+        stand_w32(f, (uint32_t)r->kind);
+        stand_w64(f, (uintptr_t)r->key);
+        pool_t p = *r->key;
+        p.mem = (uint8_t *)(uintptr_t)r->lo, p.size = r->size, p.flags = r->flags;
+        stand_w(f, &p, sizeof p);
+        if (r->kind != POOL_VIRT) continue;
+        stand_w64(f, r->npages);
+        for (uint64_t k = 0; k < r->npages; k++) {
+            stand_w64(f, r->pt[k].phys ? (uintptr_t)r->pt[k].phys->key : 0);
+            stand_w64(f, r->pt[k].off);
+        }
+    }
+    plat_mutex_unlock(&pool_lock);
+}
+
+void vk_stand_pools_load(FILE *f) {
+    uint32_t n = stand_r32(f);
+    typedef struct { pool_t *key, p; int kind; uint64_t npages, *pt; } Rec;
+    Rec *r = calloc(n ? n : 1, sizeof *r);
+    if (!r) rt_fatal("stand: out of memory");
+    for (uint32_t i = 0; i < n; i++) {
+        r[i].kind = (int)stand_r32(f);
+        r[i].key = (pool_t *)(uintptr_t)stand_r64(f);
+        stand_r(f, &r[i].p, sizeof r[i].p);
+        if (r[i].kind != POOL_VIRT) continue;
+        r[i].npages = stand_r64(f);
+        r[i].pt = malloc(16 * (r[i].npages ? r[i].npages : 1));
+        if (!r[i].pt) rt_fatal("stand: out of memory");
+        stand_r(f, r[i].pt, 16 * r[i].npages);
+    }
+    uint32_t failed = 0;
+    for (int virt = 0; virt < 2; virt++)
+        for (uint32_t i = 0; i < n; i++) {
+            if ((r[i].kind == POOL_VIRT) != virt) continue;
+            *r[i].key = r[i].p;   // a pool object the game finalized or reused since: the record's fields count
+            if (!gfx_backend()->pool_init(r[i].key)) failed++;
+        }
+    for (uint32_t i = 0; i < n; i++) {
+        if (r[i].kind != POOL_VIRT) continue;
+        for (uint64_t k = 0; k < r[i].npages; k++) {
+            uint64_t phys = r[i].pt[2 * k], off = r[i].pt[2 * k + 1];
+            if (!phys) continue;
+            nvn_mapping_t m = {.physical_pool = (const NVNmemoryPool *)(uintptr_t)phys, .physical_offset = (int64_t)off,
+                               .virtual_offset = (int64_t)(k * NVN_VPOOL_PAGE), .size = NVN_VPOOL_PAGE};
+            if (!gfx_backend()->pool_map_virtual(r[i].key, 1, &m)) failed++;
+        }
+        free(r[i].pt);
+    }
+    free(r);
+    rt_log("stand: %u pools restored, %u failures", n, failed);
+}
+
+enum { STAND_CHUNK = 32 << 20 };
+
+// Copies [off, off + n) of a pool buffer out to host memory, or back.
+static void stand_buf_copy(VkBuffer buf, uint64_t off, uint64_t n, uint8_t *mem, int write) {
+    VkCtx *c = vk_ctx();
+    VkBuffer sb;
+    VmaAllocation sa;
+    uint8_t *stg = vk_staging(n, &sb, &sa);
+    if (write) memcpy(stg, mem, n), vmaFlushAllocation(c->vma, sa, 0, VK_WHOLE_SIZE);
+    VkCommandBuffer cb = vk_upload_begin();
+    VkMemoryBarrier2 mb = {.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2,
+                           .srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, .srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT,
+                           .dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                           .dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
+    VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .memoryBarrierCount = 1, .pMemoryBarriers = &mb};
+    vkCmdPipelineBarrier2(cb, &di);
+    VkBufferCopy rg = {.srcOffset = write ? 0 : off, .dstOffset = write ? off : 0, .size = n};
+    vkCmdCopyBuffer(cb, write ? sb : buf, write ? buf : sb, 1, &rg);
+    vkCmdPipelineBarrier2(cb, &di);
+    vk_upload_end();
+    vk_upload_flush(1);
+    if (!write) vmaInvalidateAllocation(c->vma, sa, 0, VK_WHOLE_SIZE), memcpy(mem, stg, n);
+    vmaDestroyBuffer(c->vma, sb, sa);
+}
+
+void vk_stand_devbuf_save(FILE *f) {
+    uint8_t *mem = malloc(STAND_CHUNK);
+    if (!mem) rt_fatal("stand: out of memory");
+    for (int i = 0; i < pool_index.n; i++) {
+        const PoolRec *r = pool_index.e[i].buf;
+        if (r->kind != POOL_PHYS || !r->buf) continue;
+        stand_w64(f, (uintptr_t)r->key);
+        stand_w64(f, r->size);
+        for (uint64_t o = 0; o < r->size; o += STAND_CHUNK) {
+            uint64_t k = r->size - o < STAND_CHUNK ? r->size - o : STAND_CHUNK;
+            stand_buf_copy(r->buf, o, k, mem, 0);
+            stand_w(f, mem, k);
+        }
+    }
+    stand_w64(f, 0);
+    free(mem);
+}
+
+void vk_stand_devbuf_load(FILE *f) {
+    uint8_t *mem = malloc(STAND_CHUNK);
+    if (!mem) rt_fatal("stand: out of memory");
+    for (uint64_t key; (key = stand_r64(f)) != 0;) {
+        uint64_t size = stand_r64(f);
+        const PoolRec *r = phys_find((const pool_t *)(uintptr_t)key);
+        if (!r || !r->buf || r->size != size) rt_fatal("stand: physical pool %#llx is missing", (unsigned long long)key);
+        for (uint64_t o = 0; o < size; o += STAND_CHUNK) {
+            uint64_t k = size - o < STAND_CHUNK ? size - o : STAND_CHUNK;
+            stand_r(f, mem, k);
+            stand_buf_copy(r->buf, o, k, mem, 1);
+        }
+    }
+    free(mem);
 }

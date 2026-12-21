@@ -14,6 +14,7 @@
 #include "gfx.h"
 #include "host.h"
 #include "nvn_api.h"
+#include "stand.h"
 #include "nvn_pool_index.h"
 #include "platform/platform.h"
 
@@ -38,10 +39,8 @@ void nvn_called(uint8_t *seen, const char *name) {
     NVN_LOG("first call %llu: %s", (unsigned long long)n, name);
 }
 
-uint64_t nvn_new_serial(void) {
-    static uint64_t n;
-    return __atomic_add_fetch(&n, 1, __ATOMIC_RELAXED);
-}
+static uint64_t serial_last;
+uint64_t nvn_new_serial(void) { return __atomic_add_fetch(&serial_last, 1, __ATOMIC_RELAXED); }
 
 static uint64_t last_fence;
 uint64_t nvn_fence_last(void) { return __atomic_load_n(&last_fence, __ATOMIC_ACQUIRE); }
@@ -52,6 +51,13 @@ static void last_fence_raise(uint64_t f) {
 
 static int depth_minus_w;
 int nvn_depth_minus_w(void) { return __atomic_load_n(&depth_minus_w, __ATOMIC_RELAXED); }
+
+// stand.c: the front-end state the replay reads
+void nvn_stand_state_get(int *dmw, uint64_t *serial) { *dmw = nvn_depth_minus_w(), *serial = nvn_new_serial(); }
+void nvn_stand_state_set(int dmw, uint64_t serial) {
+    __atomic_store_n(&depth_minus_w, dmw, __ATOMIC_RELAXED);
+    __atomic_store_n(&serial_last, serial, __ATOMIC_RELAXED);
+}
 
 void nvn_guest_written(uint64_t addr, uint64_t size) {
     if (size) gfx_backend()->guest_written(addr, size);
@@ -664,6 +670,7 @@ NVN_API(nvnQueueSubmitCommands) {
         if (hs != local) free(hs);
     } else {
         nvn_submit_prepare(h, n);
+        nvn_stand_submit(h, n);   // stand.c: off unless TOTK_STAND_CAPTURE
         f = gfx_backend()->submit(h, n);
         nvn_submit_fence_syncs(h, n, f);
         last_fence_raise(f);

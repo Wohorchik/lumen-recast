@@ -21,6 +21,7 @@
 #include "gfx.h"
 #include "host.h"
 #include "nvn_api.h"
+#include "stand.h"
 #include "nvn_hmap.h"
 #include "platform/platform.h"
 
@@ -1563,3 +1564,71 @@ NVN_API(nvnCommandBufferSetInnerTessellationLevels) { (void)c; CMD_UNSUPPORTED("
 NVN_API(nvnCommandBufferSetProgramSubroutines) { (void)c; CMD_UNSUPPORTED("SetProgramSubroutines"); }
 NVN_API(nvnCommandBufferTiledDownsample) { (void)c; CMD_UNSUPPORTED("TiledDownsample"); }
 NVN_API(nvnCommandBufferTiledDownsampleTextureView) { (void)c; CMD_UNSUPPORTED("TiledDownsampleTextureView"); }
+
+// ---------- stand.c: the recordings of a submission. A copy is a flat run of records from OP_BEGIN to OP_END; its only
+// host pointers are the texture pins, saved with it and patched on load.
+static uint64_t stand_bytes(uint64_t handle) {
+    const op_hdr *h = nvn_op_first(handle);
+    while (h->op != OP_END) h = nvn_op_next(h);
+    return (uint64_t)((const uint8_t *)h - (const uint8_t *)(uintptr_t)handle) + h->size;
+}
+
+void nvn_stand_handles_save(FILE *f, const uint64_t *handles, int n) {
+    stand_w32(f, (uint32_t)n);
+    for (int i = 0; i < n; i++) {
+        uint64_t bytes = stand_bytes(handles[i]);
+        stand_w64(f, bytes);
+        stand_w(f, (const void *)(uintptr_t)handles[i], bytes);
+        for (const op_hdr *h = nvn_op_first(handles[i]); h->op != OP_END; h = nvn_op_next(h)) {
+            const tex_t *p[9];
+            int k = op_pins(h->op, nvn_op_payload(h), p);
+            for (int j = 0; j < k; j++) {
+                stand_w64(f, (uintptr_t)p[j]);
+                stand_w(f, p[j], sizeof *p[j]);
+            }
+        }
+        stand_w64(f, 0);
+    }
+}
+
+// The player keeps one host object per texture serial, as the pin table does: the replay compares pointers.
+int nvn_stand_handles_load(FILE *f, uint64_t *handles, int cap) {
+    static nvn_hmap seen = {.klen = 8};
+    static uint8_t **bufs;
+    static size_t *sizes;
+    static int nbuf;
+    int n = (int)stand_r32(f);
+    if (n > cap) rt_fatal("stand: a submission of %d handles", n);
+    if (n > nbuf) {
+        bufs = realloc(bufs, sizeof *bufs * (size_t)n), sizes = realloc(sizes, sizeof *sizes * (size_t)n);
+        if (!bufs || !sizes) rt_fatal("stand: out of memory");
+        for (int i = nbuf; i < n; i++) bufs[i] = NULL, sizes[i] = 0;
+        nbuf = n;
+    }
+    for (int i = 0; i < n; i++) {
+        uint64_t bytes = stand_r64(f);
+        if (bytes > sizes[i]) {
+            free(bufs[i]);
+            if (!(bufs[i] = malloc(bytes))) rt_fatal("stand: out of memory for a recording");
+            sizes[i] = bytes;
+        }
+        stand_r(f, bufs[i], bytes);
+        for (uint64_t old; (old = stand_r64(f)) != 0;) {
+            tex_t t;
+            stand_r(f, &t, sizeof t);
+            tex_t *mine = nvn_hm_get(&seen, &t.serial);
+            if (!mine) {
+                if (!(mine = malloc(sizeof *mine))) rt_fatal("stand: out of memory for a texture pin");
+                *mine = t;
+                nvn_hm_put(&seen, &t.serial, mine);
+            }
+            for (uint8_t *q = bufs[i]; q + 8 <= bufs[i] + bytes; q += 8) {
+                uint64_t w;
+                memcpy(&w, q, 8);
+                if (w == old) w = (uintptr_t)mine, memcpy(q, &w, 8);
+            }
+        }
+        handles[i] = (uintptr_t)bufs[i];
+    }
+    return n;
+}

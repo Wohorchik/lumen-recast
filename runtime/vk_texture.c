@@ -24,6 +24,7 @@
 #include "nvn_api.h"
 #include "nvn_hmap.h"
 #include "nvn_tex.h"
+#include "stand.h"
 #include "tex.h"
 #include "ui_icons.h"
 #include "vk.h"
@@ -2594,4 +2595,170 @@ void vk_texture_shutdown(void) {
     rel_head = rel_tail = NULL;
     if (sinfo) memset(sinfo, 0, sizeof *sinfo << 20);   // no slot is registered: tokens 0
     unlock();
+}
+
+// ---------- stand.c: images whose content is not (only) in pool storage, as raw texels of the Vulkan image, and the
+// descriptor slots. Called with the GPU idle.
+static int stand_bytes_of(const Tex *e, VkImageAspectFlags a, int *bw, int *bh) {
+    *bw = *bh = 1;
+    if (a == VK_IMAGE_ASPECT_STENCIL_BIT) return 1;
+    if (a == VK_IMAGE_ASPECT_DEPTH_BIT)
+        return e->pub.format == VK_FORMAT_D16_UNORM || e->pub.format == VK_FORMAT_D16_UNORM_S8_UINT ? 2 : 4;
+    int b = img_block(e, bw, bh);
+    return b;
+}
+
+// One level of one aspect, all layers (or depth slices), to or from the file.
+static void stand_copy(Tex *e, FILE *f, uint32_t level, VkImageAspectFlags a, uint64_t size, int write) {
+    VkCtx *c = vk_ctx();
+    VkBuffer sb;
+    VmaAllocation sa;
+    uint8_t *stg = vk_staging(size, &sb, &sa);
+    if (write) stand_r(f, stg, size), vmaFlushAllocation(c->vma, sa, 0, VK_WHOLE_SIZE);
+    VkBufferImageCopy rg = {.imageSubresource = {a, level, 0, e->pub.layers},
+                            .imageExtent = {mip(e->pub.width, level), mip(e->pub.height, level), mip(e->pub.depth, level)}};
+    VkCommandBuffer cb = vk_upload_begin();
+    barrier(cb, ALL_RW, VK_PIPELINE_STAGE_2_COPY_BIT, write ? VK_ACCESS_2_TRANSFER_WRITE_BIT : VK_ACCESS_2_TRANSFER_READ_BIT);
+    if (write) vkCmdCopyBufferToImage(cb, sb, e->pub.image, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+    else vkCmdCopyImageToBuffer(cb, e->pub.image, VK_IMAGE_LAYOUT_GENERAL, sb, 1, &rg);
+    barrier(cb, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, ALL_RW);
+    vk_upload_end();
+    vk_upload_flush(1);
+    if (!write) vmaInvalidateAllocation(c->vma, sa, 0, VK_WHOLE_SIZE), stand_w(f, stg, size);
+    vmaDestroyBuffer(c->vma, sb, sa);
+}
+
+static uint64_t stand_size(const Tex *e, uint32_t level, VkImageAspectFlags a) {
+    int bw, bh, b = stand_bytes_of(e, a, &bw, &bh);
+    uint64_t w = mip(e->pub.width, level), h = mip(e->pub.height, level), d = mip(e->pub.depth, level);
+    return (w + (uint64_t)bw - 1) / (uint64_t)bw * ((h + (uint64_t)bh - 1) / (uint64_t)bh) * d * e->pub.layers * (uint64_t)b;
+}
+
+static int stand_older(const void *a, const void *b) {
+    const Tex *x = *(Tex *const *)a, *y = *(Tex *const *)b;
+    return x->wr_fence < y->wr_fence ? -1 : x->wr_fence > y->wr_fence;
+}
+
+void vk_stand_images_save(FILE *f) {
+    uint32_t saved = 0, msaa = 0, unknown = 0, total = 0;
+    lock();
+    // Images bound into one pool's memory overlap: saved and restored oldest write first, so the newest one stays whole.
+    Tex **all = malloc(sizeof *all * (by_key.cap ? by_key.cap : 1));
+    if (!all) rt_fatal("stand: out of memory");
+    uint32_t nall = 0;
+    for (uint32_t i = 0; i < by_key.cap; i++)
+        if (by_key.vals && by_key.vals[i]) all[nall++] = by_key.vals[i];
+    qsort(all, nall, sizeof *all, stand_older);
+    for (uint32_t i = 0; i < nall; i++) {
+        Tex *e = all[i];
+        total++;
+        // A texture only ever uploaded from mirrored storage is uploaded again from the saved memory.
+        if (e->pub.mirrored && !e->pub.gpu_owned && !e->wr_fence) continue;
+        if (e->pub.samples > 1) {
+            msaa++;
+            rt_log("stand: multisampled image %#llx (%ux%u, format %d) is not saved", (unsigned long long)e->pub.addr,
+                   e->pub.width, e->pub.height, (int)e->pub.format);
+            continue;
+        }
+        int bw, bh;
+        if ((e->pub.aspect & VK_IMAGE_ASPECT_COLOR_BIT) && !stand_bytes_of(e, VK_IMAGE_ASPECT_COLOR_BIT, &bw, &bh)) {
+            unknown++;
+            rt_log("stand: image %#llx of format %d has no known texel size, not saved", (unsigned long long)e->pub.addr,
+                   (int)e->pub.format);
+            continue;
+        }
+        stand_w32(f, 1);
+        stand_w(f, &e->t, sizeof e->t);
+        for (uint32_t lv = 0; lv < e->pub.levels; lv++)
+            for (VkImageAspectFlags a = VK_IMAGE_ASPECT_COLOR_BIT; a <= VK_IMAGE_ASPECT_STENCIL_BIT; a <<= 1) {
+                if (!(e->pub.aspect & a)) continue;
+                uint64_t size = stand_size(e, lv, a);
+                stand_w64(f, size);
+                stand_copy(e, f, lv, a, size, 0);
+            }
+        saved++;
+    }
+    free(all);
+    unlock();
+    stand_w32(f, 0);
+    rt_log("stand: %u of %u images saved (%u multisampled and %u of unknown size left out)", saved, total, msaa, unknown);
+}
+
+void vk_stand_images_load(FILE *f) {
+    uint32_t loaded = 0, failed = 0;
+    lock();
+    while (stand_r32(f)) {
+        tex_t t;
+        stand_r(f, &t, sizeof t);
+        Tex *e = entry_of(&t);
+        if (!e) rt_fatal("stand: cannot create the image of texture %#llx", (unsigned long long)t.serial);
+        for (uint32_t lv = 0; lv < e->pub.levels; lv++)
+            for (VkImageAspectFlags a = VK_IMAGE_ASPECT_COLOR_BIT; a <= VK_IMAGE_ASPECT_STENCIL_BIT; a <<= 1) {
+                if (!(e->pub.aspect & a)) continue;
+                uint64_t size = stand_r64(f);
+                if (size != stand_size(e, lv, a)) {
+                    failed++;
+                    _fseeki64(f, (int64_t)size, SEEK_CUR);
+                    continue;
+                }
+                stand_copy(e, f, lv, a, size, 1);
+            }
+        if (e->pub.mirrored) {   // the restored content is newer than the storage bytes
+            vk_mem_changed(e->pub.addr, e->t.L.size, 0, &e->wgen);
+            e->uploaded = 1;
+        }
+        loaded++;
+    }
+    unlock();
+    rt_log("stand: %u images restored (%u levels of another size left out)", loaded, failed);
+}
+
+typedef struct { int32_t id, has_view; view_t v; tex_t t; } StandTexSlot;
+typedef struct { int32_t id, pad; samp_par p; } StandSampSlot;
+
+void vk_stand_slots_save(FILE *f) {
+    lock();
+    for (int i = 0; i < ntslots; i++) {
+        if (!tslots[i].used) continue;
+        StandTexSlot s = {.id = i, .has_view = tslots[i].has_view, .v = tslots[i].v, .t = tslots[i].t};
+        stand_w32(f, 1);
+        stand_w(f, &s, sizeof s);
+    }
+    stand_w32(f, 0);
+    for (int i = 0; i < nsslots; i++) {
+        if (!sslots[i].used) continue;
+        StandSampSlot s = {.id = i, .p = sslots[i].p};
+        stand_w32(f, 1);
+        stand_w(f, &s, sizeof s);
+    }
+    stand_w32(f, 0);
+    unlock();
+}
+
+void vk_stand_slots_load(FILE *f) {
+    static nvn_hmap tex = {.klen = 4}, smp = {.klen = 4};
+    while (stand_r32(f)) {
+        StandTexSlot s, *old;
+        stand_r(f, &s, sizeof s);
+        old = nvn_hm_get(&tex, &s.id);
+        if (old && !memcmp(old, &s, sizeof s)) continue;
+        if (!old) {
+            if (!(old = malloc(sizeof *old))) rt_fatal("stand: out of memory");
+            nvn_hm_put(&tex, &s.id, old);
+        }
+        *old = s;
+        gfx_backend()->texture_register(s.id, &s.t, s.has_view ? &s.v : NULL);
+    }
+    while (stand_r32(f)) {
+        StandSampSlot s, *old;
+        stand_r(f, &s, sizeof s);
+        old = nvn_hm_get(&smp, &s.id);
+        if (old && !memcmp(old, &s, sizeof s)) continue;
+        if (!old) {
+            if (!(old = malloc(sizeof *old))) rt_fatal("stand: out of memory");
+            nvn_hm_put(&smp, &s.id, old);
+        }
+        *old = s;
+        gfx_backend()->sampler_register(s.id, &s.p);
+    }
 }

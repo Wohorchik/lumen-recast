@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "stand.h"
 #include "host.h"
 #include "report.h"
 #include "platform/platform.h"
@@ -622,6 +623,8 @@ int main(int argc, char **argv) {
     if (cfg.shot && !cfg.seconds) return usage(argv[0]);
     if (cfg.seconds && mode) return usage(argv[0]);
     log_open(!mode);
+    const char *stand = cfg_get("TOTK_STAND_PLAY");   // stand.c: replay a captured frame, no game code
+    if (stand && *stand) return nvn_stand_play(stand);
     if (!mode) {
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints
         report_config_ready();   // the exefs path is known: status.json gets the build id
