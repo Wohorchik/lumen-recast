@@ -1518,18 +1518,17 @@ void vk_dlaa_pass(VkExec *ex) {
     }
 }
 
-// TOTK_DLSS, read at each present (the menu switches it live): the texture bias of the mode (resolution.c) while
-// DLSS runs.
+// TOTK_DLSS, read at each present (the menu switches it live): the texture bias of the mode (resolution.c) while DLSS
+// runs. TOTK_DLSS_LOD_BIAS (-1 to 0, default 0) goes on top of a mode below native: NVIDIA's guide asks for
+// log2(scene / output) - 1 there, and 0 to -1 for scenes that flicker (totk-pc-recomp 7064a56).
 static void dlss_mode(void) {
-    static char mode[32];
-    static int bias_on = -1;
-    const char *m = cfg_value("TOTK_DLSS");
-    if (strcmp(m, mode)) {
-        snprintf(mode, sizeof mode, "%s", m);
-        bias_on = -1;
+    static float bias;   // what the material samplers have (vk_texture.c starts at 0)
+    float b = 0.0f;
+    if (dl_active()) {
+        b = res_dlss_lod_bias();
+        if (b < 0) b += (float)fmin(0.0, fmax(-1.0, cfg_double("TOTK_DLSS_LOD_BIAS")));
     }
-    int b = dl_active();
-    if (b != bias_on) bias_on = b, vk_sampler_dlss_bias(b ? res_dlss_lod_bias() : 0.0f);
+    if (b != bias) bias = b, vk_sampler_dlss_bias(b);
 }
 
 
