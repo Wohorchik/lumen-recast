@@ -89,10 +89,12 @@ def move_slots(data, at):
             if one is not None and two is not None:
                 swap(data, one, two, TRANSLATE, 12)
                 swap(data, one, two, TEXT_POSITION, 1)
-    # the selection rings sit on the slots: slot 0 has P_sel_ef_03, slots 1..3 P_sel_ef_00..02 (last_01)
-    for a, b in (('P_sel_ef_03', 'P_sel_ef_02'), ('P_sel_ef_00', 'P_sel_ef_01')):
-        if a in at and b in at:
-            swap(data, at[a], at[b], TRANSLATE, 12)
+    # The selection rings are siblings of the slots and sit on them: slot 0 has P_sel_ef_03, slots 1..3
+    # P_sel_ef_00..02 (last_01; last_00 has only the first), so each takes its slot's new place.
+    for slot, ring in enumerate(('P_sel_ef_03', 'P_sel_ef_00', 'P_sel_ef_01', 'P_sel_ef_02')):
+        if ring in at:
+            pane = at[f'N_waza_pl_0{slot}']
+            data[at[ring] + TRANSLATE:at[ring] + TRANSLATE + 12] = data[pane + TRANSLATE:pane + TRANSLATE + 12]
 
 
 def renamed(prefix):
