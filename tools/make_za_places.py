@@ -128,10 +128,14 @@ def main(args):
     mods = []
     while '--mod' in args:
         at = args.index('--mod')
+        if at + 1 >= len(args) or not (Path(args[at + 1]) / 'ui').is_dir():
+            sys.exit('--mod needs the RomFS root of a mod with UI files (the folder holding ui/)')
         mods.append(Path(args[at + 1]))
         del args[at:at + 2]
     if '--ooz' in args:
         at = args.index('--ooz')
+        if at + 1 >= len(args):
+            sys.exit(__doc__)
         sys.path.insert(0, args[at + 1])
         del args[at:at + 2]
     if len(args) != 3:
