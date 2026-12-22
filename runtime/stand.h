@@ -13,6 +13,9 @@
 void nvn_stand_submit(const uint64_t *handles, int n);      // before the back end replays a submission
 void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents);   // after the present was queued
 int nvn_stand_play(const char *dir);                        // process exit code
+// Before the guest memory is reserved: the capture's stack/heap and alias addresses when TOTK_STAND_PLAY is set.
+int nvn_stand_peek(uint64_t *low, uint64_t *alias);
+void nvn_stand_submitted(void);                             // after the back end took the submission
 
 // ---- the pieces each layer writes and reads
 static inline void stand_w(FILE *f, const void *p, size_t n) {

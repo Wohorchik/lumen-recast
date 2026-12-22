@@ -16,6 +16,7 @@
 #include "host.h"
 #include "layout.h"
 #include "platform/platform.h"
+#include "stand.h"
 
 #define PAGE 0x1000ull
 #define GiB (1ull << 30)
@@ -228,6 +229,16 @@ void mem_init(void) {
     // Stack and heap block, then the alias region above it, both searched below the module window.
     uint64_t low = 0, alias = 0;
     low_size = LOW_BASE + align_up(res_tex_heap_extra_bytes(), GiB);
+    // A replay (stand.c, environment only) needs both where the capture had them: guest memory holds pointers, so it
+    // cannot be moved. A taken address re-runs the process like any other taken region.
+    uint64_t cap_low = 0, cap_alias = 0;
+    if (nvn_stand_peek(&cap_low, &cap_alias)) {
+        if (cap_low + low_size > cap_alias)
+            rt_fatal("stand: the capture has the alias region at %#llx, inside this run's stack and heap block %#llx + %#llx",
+                     (unsigned long long)cap_alias, (unsigned long long)cap_low, (unsigned long long)low_size);
+        if (!reserve_at(cap_low, low_size, 1)) reexec_or_fail("the capture's stack and heap block");
+        low = cap_low;
+    }
     for (uint64_t at = LOW_SEARCH_FROM; at + low_size <= mods_lo && !low; at += GiB)
         if (reserve_at(at, low_size, 1)) low = at;
     if (!low) {
@@ -235,7 +246,15 @@ void mem_init(void) {
         snprintf(what, sizeof what, "a %llu GiB stack and heap block below 2^39", (unsigned long long)(low_size / GiB));
         reexec_or_fail(what);
     }
-    for (uint64_t at = align_up(low + low_size, ALIAS_ALIGN); at + ALIAS_SIZE <= mods_lo && !alias; at += ALIAS_ALIGN)
+    if (cap_alias) {
+        if (!reserve_at(cap_alias, ALIAS_SIZE, 1)) reexec_or_fail("the capture's alias region");
+        alias = cap_alias;
+    }
+    // TOTK_STAND_ALIAS_AT (tests of the above): search the alias region from a higher address.
+    const char *from = getenv("TOTK_STAND_ALIAS_AT");
+    uint64_t first = align_up(low + low_size, ALIAS_ALIGN);
+    if (from && align_up(strtoull(from, NULL, 0), ALIAS_ALIGN) > first) first = align_up(strtoull(from, NULL, 0), ALIAS_ALIGN);
+    for (uint64_t at = first; at + ALIAS_SIZE <= mods_lo && !alias; at += ALIAS_ALIGN)
         if (reserve_at(at, ALIAS_SIZE, 1)) alias = at;
     if (!alias) reexec_or_fail("a 64 GiB alias region below 2^39");
 

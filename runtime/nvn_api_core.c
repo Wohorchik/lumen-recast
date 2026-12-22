@@ -672,6 +672,7 @@ NVN_API(nvnQueueSubmitCommands) {
         nvn_submit_prepare(h, n);
         nvn_stand_submit(h, n);   // stand.c: off unless TOTK_STAND_CAPTURE
         f = gfx_backend()->submit(h, n);
+        nvn_stand_submitted();
         nvn_submit_fence_syncs(h, n, f);
         last_fence_raise(f);
     }

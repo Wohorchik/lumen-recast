@@ -30,6 +30,9 @@ static FILE *cap;
 static uint64_t *hash[4];          // per page of each range: 0 not committed, else the hash of its content
 static StandHdr hdr;
 static int nsubmit;
+static int inflight;                      // submissions between the hook and the back end's submit
+static _Thread_local int counted;         // this thread is one of them
+#define STAND_FORMAT 1                    // StandHdr.pad; 0: captures from before the field, same layout
 static PlatMutex cap_lock = PLAT_MUTEX_INIT;   // the file: submissions of several game threads, and the present
 
 static void ranges(StandHdr *h) {
@@ -167,9 +170,20 @@ static int capture_on(void) {
 }
 
 void nvn_stand_submit(const uint64_t *handles, int n) {
-    // dumping is read first: it is cleared only after armed is set, so a submission cannot see both as 0.
-    if (!capture_on() || (!__atomic_load_n(&dumping, __ATOMIC_ACQUIRE) && !armed)) return;
-    plat_mutex_lock(&cap_lock);   // waits here, ahead of the GPU submit, while the starting state is being saved
+    if (!capture_on()) return;
+    // Counted until the back end has the submission (nvn_stand_submitted): the dump waits for those already past this
+    // point. Counter and dumping are both seq_cst, so one side always sees the other. dumping is read before armed: it is
+    // cleared only after armed is set, so a submission cannot see both as 0.
+    for (;;) {
+        __atomic_add_fetch(&inflight, 1, __ATOMIC_SEQ_CST);
+        counted = 1;
+        if (!__atomic_load_n(&dumping, __ATOMIC_SEQ_CST)) break;
+        nvn_stand_submitted();
+        plat_mutex_lock(&cap_lock);   // waits here, ahead of the GPU submit, while the starting state is being saved
+        plat_mutex_unlock(&cap_lock);
+    }
+    if (!armed) return;
+    plat_mutex_lock(&cap_lock);
     if (!armed) { plat_mutex_unlock(&cap_lock); return; }
     uint64_t t0 = plat_now_ms();
     stand_w32(cap, 'S');
@@ -182,6 +196,12 @@ void nvn_stand_submit(const uint64_t *handles, int n) {
     plat_mutex_unlock(&cap_lock);
 }
 
+void nvn_stand_submitted(void) {
+    if (!counted) return;
+    counted = 0;
+    __atomic_sub_fetch(&inflight, 1, __ATOMIC_SEQ_CST);
+}
+
 void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
     if (!capture_on()) return;
     if (!armed && presents == cap_frame - 1) {
@@ -192,10 +212,14 @@ void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
         if (!(cap = fopen(path, "wb"))) rt_fatal("stand: cannot write %s", path);
         setvbuf(cap, NULL, _IOFBF, 4u << 20);
         plat_mutex_lock(&cap_lock);
-        __atomic_store_n(&dumping, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&dumping, 1, __ATOMIC_SEQ_CST);
+        // Bounded: a submission waiting for something this thread holds must not hang the game.
+        while (__atomic_load_n(&inflight, __ATOMIC_SEQ_CST) && plat_now_ms() - t0 < 2000) Sleep(1);
+        if (__atomic_load_n(&inflight, __ATOMIC_SEQ_CST)) rt_log("stand: a submission is still in flight after 2 s");
         gfx_backend()->finish();
         memcpy(&hdr.magic, "STAND01\n", 8);
         ranges(&hdr);
+        hdr.pad = STAND_FORMAT;
         nvn_stand_state_get(&hdr.depth_minus_w, &hdr.serial);
         stand_w(cap, &hdr, sizeof hdr);
         uint64_t bytes = mem_save(cap), m = (uint64_t)_ftelli64(cap);
@@ -231,6 +255,20 @@ void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) {
 }
 
 // ---------------------------------------------------------------- player
+int nvn_stand_peek(uint64_t *low, uint64_t *alias) {
+    const char *dir = getenv("TOTK_STAND_PLAY");
+    if (!dir || !*dir) return 0;
+    char path[1024];
+    snprintf(path, sizeof path, "%s/frame.bin", dir);
+    StandHdr h;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;   // nvn_stand_play reports it
+    int ok = fread(&h, sizeof h, 1, f) == 1 && !memcmp(&h.magic, "STAND01\n", 8);
+    fclose(f);
+    if (ok) *low = h.lo[2], *alias = h.lo[3];
+    return ok;
+}
+
 typedef struct { int64_t mem, submits; } Marks;
 
 static int dry(void) {
@@ -298,11 +336,19 @@ int nvn_stand_play(const char *dir) {
     StandHdr h, mine;
     stand_r(f, &h, sizeof h);
     if (memcmp(&h.magic, "STAND01\n", 8)) rt_fatal("stand: %s is not a capture", path);
+    if (h.pad != 0 && h.pad != STAND_FORMAT) rt_fatal("stand: capture format %d, this build reads %d", h.pad, STAND_FORMAT);
     ranges(&mine);
     for (int r = 0; r < 4; r++)
         if (mine.lo[r] != h.lo[r] || mine.size[r] != h.size[r])
-            rt_fatal("stand: address range %d is %#llx here and %#llx in the capture", r, (unsigned long long)mine.lo[r],
-                     (unsigned long long)h.lo[r]);
+            rt_fatal("stand: address range %d is %#llx + %#llx here and %#llx + %#llx in the capture", r,
+                     (unsigned long long)mine.lo[r], (unsigned long long)mine.size[r], (unsigned long long)h.lo[r],
+                     (unsigned long long)h.size[r]);
+    // Where the pictures go, and how many times the frame is replayed (the first is the cold one).
+    const char *out = getenv("TOTK_STAND_OUT"), *np = getenv("TOTK_STAND_PASSES");
+    if (!out || !*out) out = dir;
+    CreateDirectoryA(out, NULL);
+    int passes = np ? atoi(np) : 8;
+    if (passes < 1 || passes > 100) passes = 8;
     int64_t mem_at = _ftelli64(f);
     mem_load(f, 0);
     nvn_stand_state_set(h.depth_minus_w, h.serial);
@@ -323,7 +369,7 @@ int nvn_stand_play(const char *dir) {
     // the same state back and replay it again: repeatability and the render time of a warm frame. The presented texture
     // is blanked before every pass, so a matching picture was drawn by that pass.
     find_present(f, sub_at, &present);
-    for (int pass = 0; pass < 8; pass++) {
+    for (int pass = 0; pass < passes; pass++) {
         if (pass) {
             _fseeki64(f, mem_at, SEEK_SET);
             mem_load(f, 1);
@@ -348,7 +394,7 @@ int nvn_stand_play(const char *dir) {
         if (pass > 2) continue;
         char name[32];
         snprintf(name, sizeof name, dry() ? "dry-pass%d.png" : pass == 0 ? "replay.png" : "replay-pass%d.png", pass);
-        shot(&present, dir, name);
+        shot(&present, out, name);
     }
     fclose(f);
     fflush(stderr);
@@ -358,5 +404,7 @@ int nvn_stand_play(const char *dir) {
 #else
 void nvn_stand_submit(const uint64_t *handles, int n) { (void)handles, (void)n; }
 void nvn_stand_present(const tex_t *t, const int crop[4], uint64_t presents) { (void)t, (void)crop, (void)presents; }
+void nvn_stand_submitted(void) {}
+int nvn_stand_peek(uint64_t *low, uint64_t *alias) { (void)low, (void)alias; return 0; }
 int nvn_stand_play(const char *dir) { (void)dir; rt_log("stand: Windows only"); return 2; }
 #endif
