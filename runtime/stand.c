@@ -153,8 +153,8 @@ static void shot(const tex_t *t, const char *dir, const char *name) {
 
 static int capture_on(void) {
     if (cap_on < 0) {
-        cap_dir = cfg_get("TOTK_STAND_CAPTURE");
-        const char *n = cfg_get("TOTK_STAND_FRAME");
+        cap_dir = getenv("TOTK_STAND_CAPTURE");   // environment only: lumen.ini cannot turn capture on
+        const char *n = getenv("TOTK_STAND_FRAME");
         cap_frame = n ? strtoull(n, NULL, 0) : 0;
         cap_on = cap_dir && *cap_dir && cap_frame > 1;
         if (cap_on && gfx_replay_async()) {
