@@ -20,6 +20,7 @@ holds them. --wait-pid lets the launcher start the updater and quit: the update 
 """
 import argparse
 import base64
+import errno
 import hashlib
 import json
 import os
@@ -51,6 +52,14 @@ PROTECTED_SUFFIX = ('.sav',)
 
 class UpdateError(Exception):
     pass
+
+
+NO_SPACE = 'not enough free disk space for the update; free some space and update again'
+
+
+def error_text(e):
+    """The message for a failed file operation."""
+    return NO_SPACE if getattr(e, 'errno', None) == errno.ENOSPC else str(e)
 
 
 def is_protected(rel):
@@ -196,7 +205,7 @@ def http_fetch(url, dest=None, limit=MAX_MANIFEST):
     except UpdateError:
         raise
     except Exception as e:
-        raise UpdateError(f'download failed: {e}')
+        raise UpdateError(f'download failed: {error_text(e)}')
     finally:
         if out:
             out.close()
@@ -414,7 +423,7 @@ class Updater:
         except Exception as e:
             self._restore(bdir)
             self._write_state(status='rolled-back', error=str(e))
-            raise UpdateError(f'update failed, previous version restored: {e}')
+            raise UpdateError(f'update failed, previous version restored: {error_text(e)}')
         self._write_state(status='done', version=m['version'], backup=bdir.name,
                           requires_rebuild=bool(m.get('requires_rebuild')),
                           runtime_abi=m.get('runtime_abi'), shader_cache_schema=m.get('shader_cache_schema'),
@@ -539,6 +548,8 @@ def main(argv=None):
             res = getattr(u, a.cmd)()
     except UpdateError as e:
         res, failed = {'error': str(e)}, True
+    except OSError as e:
+        res, failed = {'error': error_text(e)}, True
     if a.cmd in ('apply', 'rollback'):
         # nobody reads stdout of a run the launcher started and left: the relaunched launcher reads this file
         try:

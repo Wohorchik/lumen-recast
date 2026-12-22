@@ -68,6 +68,13 @@ const char *kHeader = "# TotK launcher slots v1";
 
 }  // namespace
 
+fs::path path_inside(const fs::path &base, const fs::path &p) {
+    if (!p.is_absolute()) return p;
+    const fs::path r = p.lexically_relative(base);
+    if (r.empty() || *r.begin() == ".." || *r.begin() == ".") return p;
+    return fs::path(r.generic_string());
+}
+
 bool valid_slot_name(const std::string &name) {
     if (name.empty() || name.size() > 40) return false;
     for (char c : name)
@@ -145,6 +152,7 @@ bool SlotStore::load() {
     }
     std::string line;
     int lineno = 0;
+    bool old_form = false;   // a path inside the game folder still written in full
     while (std::getline(in, line)) {
         lineno++;
         if (!line.empty() && line.back() == '\r') line.pop_back();
@@ -163,9 +171,13 @@ bool SlotStore::load() {
         s.id = f[0];
         s.name = f[1];
         s.folder = fs::path(f[2]);
+        if (s.folder.is_relative()) s.folder = root_.parent_path() / s.folder;
+        else old_form |= path_inside(root_.parent_path(), s.folder).is_relative();
         s.adopted = f[3] == "1";
         slots_.push_back(s);
     }
+    in.close();
+    if (old_form) save(), error_.clear();   // rewritten now: after the game folder moves the full paths are no use
     recovery_ = recover();
     return true;
 }
@@ -216,7 +228,7 @@ bool SlotStore::save() {
         }
         out << kHeader << "\n";
         for (const Slot &s : slots_)
-            out << s.id << '\t' << s.name << '\t' << s.folder.string() << '\t' << (s.adopted ? "1" : "0") << "\n";
+            out << s.id << '\t' << s.name << '\t' << path_inside(root_.parent_path(), s.folder).string() << '\t' << (s.adopted ? "1" : "0") << "\n";
         if (!out) {
             error_ = "write failed: " + tmp.string();
             return false;
@@ -583,6 +595,23 @@ std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
         for (fs::directory_iterator r(it->path() / id / "rescue", er), rend; !er && r != rend; r.increment(er))
             add(r->path(), label.substr(0, 15), "спасено при откате");
     }
+    // Copies taken before a new build first started (backup.hpp): <profile>/backups/save-<stamp>/{save,save-tx}. A
+    // finished commit waiting in save-tx/ready-<n> was newer than save/<uid>.
+    for (fs::directory_iterator it(s->folder / "backups", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string label = it->path().filename().u8string();
+        if (label.rfind("save-", 0) != 0) continue;
+        std::error_code e;
+        fs::path newest;
+        for (fs::directory_iterator r(it->path() / "save-tx", e), rend; !e && r != rend; r.increment(e)) {
+            const std::string name = r->path().filename().u8string();
+            if (name.rfind("ready-", 0) == 0 && (newest.empty() || name > newest.filename().u8string())) newest = r->path();
+        }
+        std::error_code er;
+        for (fs::directory_iterator u(it->path() / "save", er), uend; newest.empty() && !er && u != uend; u.increment(er))
+            add(u->path(), label.substr(5, 15), "перед обновлением");
+        if (!newest.empty()) add(newest, label.substr(5, 15), "перед обновлением");
+    }
+    ec.clear();
     // The game's own copies: <profile>/save-backup/<stamp>/
     for (fs::directory_iterator it(s->folder / "save-backup", ec), end; !ec && it != end; it.increment(ec))
         add(it->path(), local_from_utc(it->path().filename().u8string().substr(0, 15)), "копия игры");

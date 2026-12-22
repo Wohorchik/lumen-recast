@@ -82,6 +82,17 @@ Never attach game files, keys (`prod.keys`, `title.keys`), dumps, RomFS or ExeFS
 
 Lumen Recast is an unofficial fan project. It is not made, endorsed or supported by Nintendo, Game Freak, The Pokémon Company or Creatures Inc. *Pokémon* and *Pokémon Legends: Z-A* are trademarks of their owners. You must own a legal copy of the game to use this software with it. The game, keys and firmware are not included.
 
+## Moving saves to a new version
+
+Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them. If you unpack it into a new folder:
+
+1. Install the game in the new version, close the game.
+2. In the launcher's settings, find the save slots. If the list is empty, type a name and press «Новый слот», then «Сделать активным».
+3. Press «Импорт из папки» twice and pick `build\lumen-prepare\profile` of the old folder. Repeat into another slot for each further slot.
+4. Press «Сохранить и назад».
+
+Do not delete the old folder until you have seen your save in the new one. Before a new build first starts, the launcher also copies the saves to `profile\backups`; these copies are listed under «Копии» and can be restored there.
+
 ## Updating from an older build
 
 Settings written by an older build still work: `lumen.ini` is copied from `totk.ini` once, `LUMEN_*` environment variables are aliases of the old `TOTK_*` ones.
@@ -169,6 +180,17 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 ## Отказ от ответственности
 
 Lumen Recast это неофициальный фанатский проект. Он не создан, не одобрен и не поддерживается Nintendo, Game Freak, The Pokémon Company и Creatures Inc. *Pokémon* и *Pokémon Legends: Z-A* являются товарными знаками их владельцев. Чтобы использовать это программное обеспечение с игрой, у вас должна быть законная копия игры. Игра, ключи и прошивка в проект не входят.
+
+## Перенос сохранения в новую версию
+
+Сохранения лежат в `build\lumen-prepare\profile` внутри папки Lumen Recast (остальные слоты в `build\lumen-prepare\saves`). Если распаковать новую версию поверх старой папки, они останутся на месте. Если распаковать в новую папку:
+
+1. Установите игру в новой версии и закройте её.
+2. В настройках лаунчера найдите слоты сохранений. Если список пуст, введите название, нажмите «Новый слот», затем «Сделать активным».
+3. Дважды нажмите «Импорт из папки» и выберите `build\lumen-prepare\profile` из старой папки. Остальные слоты переносите так же, каждый в свой слот.
+4. Нажмите «Сохранить и назад».
+
+Не удаляйте старую папку, пока не увидите своё сохранение в новой. Перед первым запуском новой сборки лаунчер также копирует сохранения в `profile\backups`; эти копии видны в списке «Копии», и их можно восстановить оттуда.
 
 ## Обновление со старой сборки
 

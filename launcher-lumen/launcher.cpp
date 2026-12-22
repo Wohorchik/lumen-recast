@@ -536,6 +536,8 @@ static std::string prepare_why(DWORD code) {
     return why;
 }
 
+static Item *profile_item();
+
 static bool launch_game(std::string *err) {
     Game &g = g_game;
     if (!cpu_runs_game()) {
@@ -569,6 +571,21 @@ static bool launch_game(std::string *err) {
         !CreateDirectoryW(profile.c_str(), nullptr)) {
         *err = "Не удалось создать папку профиля " + narrow(profile);
         return false;
+    }
+    // A full path to a folder inside the game folder (an older launcher wrote slots so) stops working when the game
+    // folder is moved: written relative from now on.
+    if (!set_profile.empty() && g.ini_ok) {
+        const std::string rel =
+            path_inside(std::filesystem::path(g.dir), std::filesystem::path(widen(set_profile))).u8string();
+        if (rel != set_profile) {
+            set_profile = rel;
+            g.ini.set("profile_dir", rel, "files");
+            if (g.ini.dirty() && !g.ini.save(g.ini_path)) g.ini.load(g.ini_path);   // the full path still works here
+            if (Item *pi = profile_item()) {
+                pi->value = pi->loaded = rel;
+                snprintf(pi->buf, sizeof pi->buf, "%s", rel.c_str());
+            }
+        }
     }
     // The saves are copied before this build touches them for the first time (backup.hpp).
     std::wstring used = set_profile.empty() ? profile : join(g.dir, widen(set_profile));
@@ -1414,6 +1431,14 @@ static bool settle_imports(std::string *err) {
     return false;
 }
 
+// Whether the profile_dir setting names folder ("" is "profile" in the game folder).
+static bool profile_is(const std::string &value, const std::filesystem::path &folder) {
+    const std::filesystem::path dir(g_game.dir);
+    const std::filesystem::path used = value.empty() ? dir / L"profile" : dir / std::filesystem::path(widen(value));
+    std::error_code ec;
+    return folder == used || std::filesystem::equivalent(folder, used, ec);
+}
+
 static void slots_block(float s) {
     SlotStore &st = slots_store();
     Item *pi = profile_item();
@@ -1436,14 +1461,14 @@ static void slots_block(float s) {
     }
     const Slot *pick = st.find(g_slot_pick);
     if (pick) {
-        bool active = pi && pi->value == pick->folder.u8string();
+        bool active = pi && profile_is(pi->value, pick->folder);
         ImGui::TextDisabled("%s", active ? "Активный слот: этот" : "Этот слот не активен");
     }
     ImGui::SetNextItemWidth(360 * s);
     ImGui::InputText("Название", g_slot_name, sizeof g_slot_name);
     std::string name = g_slot_name;
     if (button("Сделать активным", true, 180 * s) && pick && pi) {
-        pi->value = pick->folder.u8string();
+        pi->value = path_inside(std::filesystem::path(g_game.dir), pick->folder).u8string();
         strncpy(pi->buf, pi->value.c_str(), sizeof pi->buf - 1);
         pi->buf[sizeof pi->buf - 1] = 0;
         slot_say("Слот «" + pick->name + "» выбран. Нажмите «Сохранить и назад».", false);
@@ -1465,8 +1490,17 @@ static void slots_block(float s) {
         else { slot_store_save(); slot_say("Слот скопирован.", false); }
     }
     ImGui::SameLine();
+    // Deleting the slot the game starts with takes a second click: the next start would begin a new game.
+    static std::string remove_armed;
     if (button("Удалить", false, 120 * s) && pick) {
-        if (!st.remove(pick->id, name, stamp_now())) slot_say(st.last_error(), true);
+        const bool active = !pick->adopted && pi &&
+                            (profile_is(pi->value, pick->folder) || profile_is(pi->loaded, pick->folder));
+        if (active && name == pick->name && remove_armed != pick->id) {
+            remove_armed = pick->id;
+            slot_say("Это активный слот: после удаления игра начнётся заново, пока вы не выберете другой слот. "
+                     "Чтобы всё равно удалить, нажмите «Удалить» ещё раз.", true);
+        }
+        else if (!st.remove(pick->id, name, stamp_now())) slot_say(st.last_error(), true);
         else { slot_store_save(); g_slot_pick.clear(); slot_say("Слот удалён (папка в _deleted).", false); }
     }
     // Save files: open the folder, export to a folder the player picks, import from one (replaces the slot's save,

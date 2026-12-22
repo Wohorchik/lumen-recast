@@ -454,6 +454,32 @@ int main() {
         SlotStore c(br, [](const std::string &) { return false; });
         CHECK(c.load() && c.create("two") && c.slots()[0].id == "slot-2", "a lost list does not reuse slot folders");
     }
+    // 12. slot paths survive a moved game folder; copies made before an update are listed
+    {
+        const fs::path g1 = fs::absolute(root / "game1"), g2 = fs::absolute(root / "game2");
+        const auto idle = [](const std::string &) { return false; };
+        {
+            SlotStore a(g1 / "saves", idle);
+            a.create("one");
+            CHECK(get(g1 / "saves" / "slots.txt").find("game1") == std::string::npos, "slot path written relative");
+            put(g1 / "saves" / "slots.txt", "slot-1\tone\t" + a.slots()[0].folder.string() + "\t0\n");
+            SlotStore old(g1 / "saves", idle);
+            CHECK(old.load() && old.slots()[0].folder == a.slots()[0].folder &&
+                      get(g1 / "saves" / "slots.txt").find("game1") == std::string::npos,
+                  "a full path is read and rewritten relative");
+        }
+        fs::rename(g1, g2);
+        SlotStore b(g2 / "saves", idle);
+        CHECK(b.load() && b.slots().size() == 1 && fs::is_directory(b.slots()[0].folder), "moved game folder: slot found");
+        CHECK(path_inside(g2, root / "elsewhere") == root / "elsewhere", "a folder outside keeps its full path");
+        const fs::path prof2 = b.slots()[0].folder;
+        put(prof2 / "backups" / "save-20260105-000000" / "save" / "abc" / "main", "before update");
+        auto copies = b.save_copies("slot-1");
+        CHECK(copies.size() == 1 && copies[0].stamp == "20260105-000000", "copy made before an update listed");
+        put(prof2 / "backups" / "save-20260105-000000" / "save-tx" / "ready-0000000002" / "main", "finished");
+        copies = b.save_copies("slot-1");
+        CHECK(copies.size() == 1 && get(copies[0].dir / "main") == "finished", "its finished commit is the copy");
+    }
     crash_tests(root / "crash");
     format_tests();
     real_tests(root);
