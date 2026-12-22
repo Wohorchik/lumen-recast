@@ -360,10 +360,12 @@ static int image2d(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage, 
 // deferred frees, stamped with that recording's value. The DLSS feature is kept here with the same value and released
 // once the GPU has passed it (idea: Hexveil404/PokeZ-ARecomp e35fdae, MIT).
 static struct { NgxHandle *feat; uint64_t fence; } retired[16];
+static int nretired;   // retired[] and this: only the recording thread (under the submit lock) touches them
 static void release_retired(void) {
+    if (!nretired) return;
     uint64_t done = vk_sync_fence_done();
     for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
-        if (retired[i].feat && retired[i].fence <= done) N.release(retired[i].feat), retired[i].feat = NULL;
+        if (retired[i].feat && retired[i].fence <= done) N.release(retired[i].feat), retired[i].feat = NULL, nretired--;
 }
 static void retire_feature(NgxHandle *feat) {
     uint64_t fence = vk_exec_recording_fence();
@@ -371,7 +373,7 @@ static void retire_feature(NgxHandle *feat) {
     for (int pass = 0; pass < 2; pass++) {
         for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
             if (!retired[i].feat) {
-                retired[i].feat = feat, retired[i].fence = fence;
+                retired[i].feat = feat, retired[i].fence = fence, nretired++;
                 return;
             }
         release_retired();
@@ -1409,6 +1411,9 @@ static int za_sub_wanted(void) {
 
 void vk_dlaa_pass(VkExec *ex) {
     const VkExecTarget *c = &ex->color[0], *z = &ex->depth;
+    // Every pass comes here, so retired features go while DLSS is off too. Not from the present: with synchronous
+    // replay that can run on another guest thread than the recording one.
+    release_retired();
     zaaa_pass(ex);
     // TOTK_DLAA_SEQFRAME=<frame> (diagnostic, default off): every pass of that frame, in order, with its serial, colour 0
     // format and size, colour count and whether it has a depth target. Before any early return below, so the frame's
@@ -1586,7 +1591,6 @@ static void dlss_flip_test(void) {
 }
 
 void vk_dlaa_frame(void) {
-    release_retired();   // here too: with DLSS off no evaluate comes (presents run on the thread that records)
     vk_dlaa_swap_img = NULL, vk_dlaa_swap_view = VK_NULL_HANDLE;
     vk_dlaa_hdr_img = NULL, vk_dlaa_hdr_view = VK_NULL_HANDLE;
     D.hdr_have = D.hdr_ready = D.hdrup = D.hdr_tm = 0;
