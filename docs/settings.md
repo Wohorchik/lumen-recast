@@ -195,6 +195,7 @@ The same trace logs up to eight stencil sampled-view bindings to identify draws 
 
 | Setting | What it does | Effect of changing it | Safety |
 | --- | --- | --- | --- |
+| `dlaa_decal_fix` (default `0`) | `1` with DLSS upscaling: draws with the scene depth that come after the first small pass keep the camera jitter until DLSS has run. | Stops the flicker of flat transparent marks on floors. |
 | `dlaa_jitter` (default `1`) | `0` turns off the camera jitter fed to DLSS. | DLSS gets no jitter between frames; a test setting. | Caution |
 | `dlaa_maskdebug` (default `0`) | `1` shows the reactive mask in place of the picture. | The frame shows a debug image while it is set. | Caution |
 | `dlaa_mv` (default `1`) | `0` sends zero motion vectors to DLSS. | DLSS sees no motion, so moving content can smear; a test setting. | Caution |
