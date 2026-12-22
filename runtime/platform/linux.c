@@ -483,6 +483,11 @@ void plat_timer_1ms(void) { prctl(PR_SET_TIMERSLACK, 1000ul, 0, 0, 0); }
 
 unsigned plat_power_full(void) { return 0; }   // Windows only (EcoQoS)
 
+int plat_process_tune(char *why, size_t n) {   // Windows only
+    (void)why, (void)n;
+    return -1;
+}
+
 // clock_nanosleep wakes within the timer slack (50 us by default) of its deadline; the last PLAT_SPIN_NS are spent
 // yielding so the deadline is met closely, as on Windows.
 #define PLAT_SPIN_NS 100000u

@@ -590,6 +590,10 @@ int main(int argc, char **argv) {
     if (cfg_bool("TOTK_TIMER_1MS")) plat_timer_1ms();
     unsigned power_err = plat_power_full();   // full speed even when Windows sees the game as in the background
     if (power_err) rt_log("platform: power throttling opt-out failed (error %u)", power_err);
+    if (cfg_bool("TOTK_PROC_TUNE")) {   // priority above normal and a soft working-set floor (totk-pc-recomp b990fb7)
+        char why[160];
+        if (plat_process_tune(why, sizeof why) >= 0) rt_log("platform: %s", why);
+    }
     cfg = (RtConfig){.exefs = rt_default_exefs, .romfs = rt_default_romfs, .profile = rt_default_profile,
                      .gpu = cfg_get("TOTK_GPU")};
     portable_paths(&cfg);   // command-line paths below still win

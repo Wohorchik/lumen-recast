@@ -151,10 +151,13 @@ static uint32_t *oq_seg;                 // replay: slots closed since the last 
 static uint32_t oq_nseg, oq_capseg;
 static int oq_lost;                      // replay: the segment missed a draw (ring full)
 static uint64_t oq_count;                // completion thread: samples since the last reset
+static uint32_t oq_nqueued, oq_capqueued;   // replay: segments not yet handed to the completion thread
+static uint64_t oq_queued_fence;            // and their submission
 
 // end: one past the last slot the segment holds, as an index into the ring: what the completion thread publishes as
 // read, which is what the replay may then reset.
 typedef struct { uint64_t addr, end; int reset, lost; uint32_t n; uint32_t q[]; } OqSegment;
+static OqSegment **oq_queued;
 
 static int oq_ready(void) {
     if (oq_state) return oq_state > 0;
@@ -235,38 +238,11 @@ void vk_exec_xfer_shutdown(void) {
     if (oq_state > 0) vkDestroyQueryPool(vk_ctx()->device, oq_pool, NULL);
     oq_pool = VK_NULL_HANDLE, oq_state = 0, oq_next = 0, oq_counting = oq_reported = oq_keep = 0, oq_open = -1;
     oq_nseg = 0, oq_lost = 0, oq_count = 0, oq_read_hi = 0, oq_reset_hi = 0;
+    while (oq_nqueued) free(oq_queued[--oq_nqueued]);
 }
 
-static void oq_cb(void *arg) {
-    OqSegment *s = arg;
-    VkDevice dev = vk_ctx()->device;
-    uint64_t sum = 0, v[64 * 2];
-    for (uint32_t i = 0; i < s->n;) {
-        uint32_t j = i + 1;
-        while (j < s->n && j - i < 64 && s->q[j] == s->q[j - 1] + 1) j++;
-        // The fence has passed, so a query that is still unavailable will not become available: waiting would block the
-        // completion thread, and with it every later callback, for good. It counts as visible (one sample).
-        VkResult r = vkGetQueryPoolResults(dev, oq_pool, s->q[i], j - i, sizeof v, v, 2 * sizeof v[0],
-                                           VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
-        if (r != VK_SUCCESS && r != VK_NOT_READY) {
-            vk_device_fault_report(r);
-            rt_fatal("vk: occlusion query results failed (%d)", (int)r);
-        }
-        for (uint32_t k = i; k < j; k++) {
-            if (v[2 * (k - i) + 1]) sum += v[2 * (k - i)];
-            else {
-                sum += 1;
-                LOG_ONCE("vk: occlusion query slot %u not available after its fence, counted as visible", s->q[k]);
-            }
-        }
-        i = j;
-    }
-    // The slots of this segment may now be reset: the replay records the reset at the head of its next pass, and only
-    // then hands them out again. Segments are read in submit order, the same order the ring hands out slots, so every
-    // slot below s->end has been read and the watermark only moves forward.
-    uint64_t hi = s->end;
-    uint64_t has = __atomic_load_n(&oq_read_hi, __ATOMIC_RELAXED);
-    while (hi > has && !__atomic_compare_exchange_n(&oq_read_hi, &has, hi, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
+// One segment's share of the count, in submit order: a reset drops it and zeroes the count, a report writes the count.
+static void oq_apply(OqSegment *s, uint64_t sum) {
     if (s->reset) oq_count = 0;
     else {
         oq_count += sum;
@@ -284,10 +260,80 @@ static void oq_cb(void *arg) {
             rt_log("vk: oq segment %u: %s addr %#llx queries %u sum %llu lost %d count %llu", nseg, s->reset ? "reset" : "report",
                    (unsigned long long)s->addr, s->n, (unsigned long long)sum, s->lost, (unsigned long long)oq_count);
     }
-    free(s);
 }
 
-// Hands the segment to the completion thread with a report (addr; 0: no CPU-visible memory) or a reset.
+// The segments handed to the completion thread together: one, or with TOTK_OQ_BATCH=1 all of a submission's since the
+// last event or other counter report. Their slots follow each other in the ring, so one read covers many segments.
+typedef struct { uint32_t n; OqSegment *s[]; } OqBatch;
+
+#define OQ_READ 256
+static void oq_cb(void *arg) {
+    OqBatch *b = arg;
+    VkDevice dev = vk_ctx()->device;
+    uint64_t v[OQ_READ * 2], val[OQ_READ];
+    uint32_t slot[OQ_READ];
+    uint32_t i = 0, k = 0;   // next query to gather: segment i, its query k
+    uint32_t ai = 0, ak = 0;   // next query to add up
+    uint64_t sum = 0;
+    while (ai < b->n) {
+        uint32_t m = 0;
+        while (i < b->n && m < OQ_READ) {
+            if (k == b->s[i]->n) { i++, k = 0; continue; }
+            slot[m++] = b->s[i]->q[k++];
+        }
+        for (uint32_t r = 0; r < m;) {
+            uint32_t e = r + 1;
+            while (e < m && slot[e] == slot[e - 1] + 1) e++;
+            // The fence has passed, so a query that is still unavailable will not become available: waiting would block
+            // the completion thread, and with it every later callback, for good. It counts as visible (one sample).
+            VkResult res = vkGetQueryPoolResults(dev, oq_pool, slot[r], e - r, sizeof v, v, 2 * sizeof v[0],
+                                                 VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT);
+            if (res != VK_SUCCESS && res != VK_NOT_READY) {
+                vk_device_fault_report(res);
+                rt_fatal("vk: occlusion query results failed (%d)", (int)res);
+            }
+            for (uint32_t x = r; x < e; x++) {
+                if (v[2 * (x - r) + 1]) val[x] = v[2 * (x - r)];
+                else {
+                    val[x] = 1;
+                    LOG_ONCE("vk: occlusion query slot %u not available after its fence, counted as visible", slot[x]);
+                }
+            }
+            r = e;
+        }
+        // Add the values up and apply every segment that is now complete.
+        for (uint32_t x = 0; ai < b->n;) {
+            OqSegment *s = b->s[ai];
+            while (ak < s->n && x < m) sum += val[x++], ak++;
+            if (ak < s->n) break;
+            // The slots of this segment may now be reset: the replay records the reset at the head of its next pass, and
+            // only then hands them out again. Segments are read in submit order, the same order the ring hands out
+            // slots, so every slot below s->end has been read and the watermark only moves forward.
+            uint64_t hi = s->end;
+            uint64_t has = __atomic_load_n(&oq_read_hi, __ATOMIC_RELAXED);
+            while (hi > has && !__atomic_compare_exchange_n(&oq_read_hi, &has, hi, false, __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {}
+            oq_apply(s, sum);
+            sum = 0, ai++, ak = 0;
+        }
+    }
+    for (uint32_t x = 0; x < b->n; x++) free(b->s[x]);   // not as they are applied: the gather may still be at one
+    free(b);
+}
+
+// Hands the queued segments to the completion thread as one callback. Called at the end of a submission's recording
+// (vk_exec.c) and ahead of an event signal or a counter report of another type, so these keep their order.
+void vk_exec_oq_flush(void) {
+    if (!oq_nqueued) return;
+    OqBatch *b = malloc(sizeof *b + sizeof *b->s * oq_nqueued);
+    if (!b) rt_fatal("vk: out of memory");
+    b->n = oq_nqueued;
+    memcpy(b->s, oq_queued, sizeof *oq_queued * oq_nqueued);
+    oq_nqueued = 0;
+    vk_completion_add(oq_queued_fence, oq_cb, b);
+}
+
+// Hands the segment to the completion thread with a report (addr; 0: no CPU-visible memory) or a reset: at once, or with
+// TOTK_OQ_BATCH=1 at the next vk_exec_oq_flush (from totk-pc-recomp af36a3f and 8af7146).
 static void oq_segment(VkExec *ex, uint64_t addr, int reset) {
     oq_close(ex);
     OqSegment *s = malloc(sizeof *s + sizeof *s->q * oq_nseg);
@@ -295,7 +341,20 @@ static void oq_segment(VkExec *ex, uint64_t addr, int reset) {
     s->addr = addr, s->end = oq_next, s->reset = reset, s->lost = oq_lost, s->n = oq_nseg;
     memcpy(s->q, oq_seg, sizeof *s->q * oq_nseg);
     oq_nseg = 0, oq_lost = 0;
-    vk_completion_add(ex->fence, oq_cb, s);
+    static int batch = -1;
+    if (batch < 0) {
+        batch = rt_knob("OQ_BATCH", "0") == 1;
+        if (batch) rt_log("vk: TOTK_OQ_BATCH=1: a submission's occlusion segments are completed together");
+    }
+    if (oq_nqueued && oq_queued_fence != ex->fence) vk_exec_oq_flush();
+    if (oq_nqueued == oq_capqueued) {
+        oq_capqueued = oq_capqueued ? oq_capqueued * 2 : 64;
+        oq_queued = realloc(oq_queued, sizeof *oq_queued * oq_capqueued);
+        if (!oq_queued) rt_fatal("vk: out of memory");
+    }
+    oq_queued[oq_nqueued++] = s;
+    oq_queued_fence = ex->fence;
+    if (!batch) vk_exec_oq_flush();
 }
 
 static void reset_counter(VkExec *ex, const p_reset_counter *p) {
@@ -320,6 +379,7 @@ static void signal_event(VkExec *ex, const p_signal_event *p) {
     EventWrite *e = malloc(sizeof *e);
     if (!e) rt_fatal("vk: out of memory");
     *e = (EventWrite){p->val, p->mode, p->value};
+    vk_exec_oq_flush();   // earlier samples-passed counts are written before the event
     vk_completion_add(ex->fence, event_cb, e);
 }
 
@@ -348,6 +408,7 @@ static void report_counter(VkExec *ex, const p_report_counter *p) {
         uint64_t *a = malloc(sizeof *a);
         if (!a) rt_fatal("vk: out of memory");
         *a = p->addr;
+        vk_exec_oq_flush();   // counter writes stay in report order
         vk_completion_add(ex->fence, counter_cb, a);
     }
     pending[pending_head++ % PENDING] = (typeof(pending[0])){p->addr, ex->fence, samples};
