@@ -713,7 +713,7 @@ def check_bundle_za(out):
         sys.exit('bundle check: missing in the release folder: ' + ', '.join(missing))
     py = out / 'python' / 'python.exe'
     code = ('import sys; sys.path[:0] = ["tools", "installer"]; '
-            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz, za_dlc, make_za_places, za_trpfs; print("imports ok")')
+            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz, za_dlc, make_za_icons, make_za_places, za_trpfs; print("imports ok")')
     r = subprocess.run([py, '-c', code], cwd=out, env=clean_env(out / 'python'), capture_output=True, text=True,
                        timeout=300)
     if r.returncode or 'imports ok' not in r.stdout:

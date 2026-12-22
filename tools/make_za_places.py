@@ -34,9 +34,9 @@ from za_trpfs import Trpfs, fnv64   # noqa: E402
 FOLDER = 'romfs-places-xbox'
 STAMP = 'stamp.txt'
 TITLE = '0100f43008c44000'   # a mod may keep its RomFS under atmosphere/contents/<title id>/
-# lumen.ini lang (a Switch language code) -> the archives' suffix; a language the game lacks shows English
-SUFFIX = {'ja': 'jpn', 'fr': 'fre', 'fr-ca': 'fre', 'de': 'ger', 'it': 'ita', 'es': 'spa', 'es-419': 'ltm', 'ko': 'kor',
-          'zh-cn': 'sch', 'zh-hans': 'sch', 'zh-tw': 'tch', 'zh-hant': 'tch'}
+# Switch language code -> the archives' suffix; the others show English
+SUFFIX = {'ja': 'jpn', 'fr': 'fre', 'fr-CA': 'fre', 'de': 'ger', 'it': 'ita', 'es': 'spa', 'es-419': 'ltm', 'ko': 'kor',
+          'zh-Hans': 'sch', 'zh-CN': 'sch', 'zh-Hant': 'tch', 'zh-TW': 'tch'}
 LANGS = ('', '_eng', '_fre', '_ger', '_ita', '_kor', '_ltm', '_sch', '_spa', '_tch', '_jpn', '_jpn_kanji')
 PANES = (b'pan1', b'pic1', b'txt1', b'prt1', b'bnd1', b'wnd1', b'ali1', b'cpt1', b'scr1')
 NAME, TRANSLATE = 12, 44      # offsets in a pane section: the name (24 bytes), the translation (3 floats)
@@ -170,14 +170,19 @@ def generate(romfs_bin, index_json, out, mods, lang):
                 game[file_hash] = ooz.decompress(payload, size) if kind == 3 else payload
     for file_hash, data in game.items():
         path, layout, edit = wanted[file_hash]
+        done.add(file_hash)
         source = next((mod / path for mod in mods if (mod / path).is_file()), None)
         if source:
             data = source.read_bytes()
+            try:
+                write(path, data, layout, edit)
+            except Exception as e:   # another layout or no archive at all: the mod's file is served as it is
+                print(f'warning: {source} keeps the Switch places ({type(e).__name__}: {e})', file=sys.stderr)
+                continue
             from_mods.append(f'{path}\t{hashlib.sha256(data).hexdigest()}\n')
         else:
             data = game.get(fnv64(f'{path[:-len(".arc")]}_{lang}.arc'), data)   # only a base archive has one
-        write(path, data, layout, edit)
-        done.add(file_hash)
+            write(path, data, layout, edit)
     missing = [stem for stem, (folder, _, _) in LAYOUTS.items()
                if not any(fnv64(f'ui/data/{folder}/{stem}{suffix}.arc') in done for suffix in LANGS)]
     if missing:
@@ -189,31 +194,66 @@ def generate(romfs_bin, index_json, out, mods, lang):
 
 
 def settings(game_dir):
-    """The keys of lumen.ini (an older install: totk.ini), each overridden by TOTK_<KEY> as in runtime/cfg.c."""
+    """lumen.ini (an older install: totk.ini), each key overridden by TOTK_<KEY>, as runtime/cfg.c reads them: a key
+    may carry the TOTK_ prefix, an empty value sets nothing, the later of two lines wins."""
     values = {}
+
+    def add(key, value):
+        key = key.strip().upper()
+        key = key[5:] if key.startswith('TOTK_') else key
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+        if key and value:
+            values[key.lower()] = value
+
     for name in ('lumen.ini', 'totk.ini'):
         ini = game_dir / name
         if ini.is_file():
             for line in ini.read_text(encoding='utf-8-sig', errors='replace').splitlines():
                 key, eq, value = line.partition('=')
                 if eq and not key.lstrip().startswith(('#', ';', '[')):
-                    values[key.strip().lower()] = value.strip().strip('"')
+                    add(key, value)
             break
-    for key in ('lang', 'mods_dir', 'mods_order', 'mods_disabled', 'romfs', 'romfs_index'):
-        if os.environ.get('TOTK_' + key.upper()):
-            values[key] = os.environ['TOTK_' + key.upper()]
+    for key, value in os.environ.items():
+        if key.upper().startswith('TOTK_'):
+            add(key, value)
     return values
 
 
-def language(code):
-    """The archive suffix of lumen.ini's lang; unset, of the Windows user locale, as the runtime picks the language."""
-    if not code and os.name == 'nt':
-        import ctypes
-        name = ctypes.create_unicode_buffer(85)
-        if ctypes.windll.kernel32.GetUserDefaultLocaleName(name, len(name)):
-            code = name.value
-    code = (code or '').lower()
-    return SUFFIX.get(code) or SUFFIX.get(code.split('-')[0]) or 'eng'
+def switch_language(tag):
+    """The Switch language for a BCP 47 tag (runtime/ov_system.c switch_language)."""
+    lang, *parts = tag.replace('_', '-').split('-')
+    lang = lang.lower()
+    region = script = ''
+    for part in parts:
+        if len(part) == 2 and part.isalpha():
+            region = part.upper()
+        elif len(part) == 3 and part.isdigit():
+            region = part
+        elif len(part) == 4 and not script:
+            script = part.title()
+    if lang == 'fr':
+        return 'fr-CA' if region == 'CA' else 'fr'
+    if lang == 'es':
+        return 'es-419' if region and region != 'ES' else 'es'
+    if lang == 'zh':
+        return 'zh-Hant' if script == 'Hant' or region in ('TW', 'HK', 'MO') else 'zh-Hans'
+    return lang if lang in ('ja', 'de', 'it', 'nl', 'ru', 'ko', 'pt') else 'en-US'
+
+
+def language(values):
+    """The archive suffix of the language the runtime reports: lang, else locale, else the Windows user locale."""
+    code = values.get('lang')
+    if not code:
+        tag = values.get('locale')
+        if not tag and os.name == 'nt':
+            import ctypes
+            name = ctypes.create_unicode_buffer(85)
+            if ctypes.windll.kernel32.GetUserDefaultLocaleName(name, len(name)):
+                tag = name.value
+        code = switch_language(tag or 'en-US')
+    return SUFFIX.get(code, 'eng')
 
 
 def mod_roots(game_dir, values):
@@ -261,7 +301,7 @@ def sync(game_dir):
         return f'move places skipped: no romfs.bin and index.json in {romfs}'
     if not (ooz_dir / 'ooz.pyd').is_file() and not any(ooz_dir.glob('ooz*.so')):
         return 'move places skipped: no ooz (the game keeps the Switch places)'
-    lang, mods = language(values.get('lang')), mod_roots(game_dir, values)
+    lang, mods = language(values), mod_roots(game_dir, values)
     stamp = hashlib.sha256()
     for script in (Path(__file__), Path(__file__).with_name('za_trpfs.py')):
         stamp.update(script.read_bytes())

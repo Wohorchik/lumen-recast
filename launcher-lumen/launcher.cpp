@@ -563,7 +563,7 @@ static std::string prepare_why(DWORD code) {
 
 // The Z-A move diamonds of a pad played by label follow the mods and the language (tools/make_za_places.py): renewed
 // before the game starts when they changed, else done at once. A failure never stops the start (logs\places.log).
-static void refresh_move_places(const std::wstring &game_dir) {
+static void refresh_move_places(const std::wstring &game_dir, std::vector<wchar_t> &env) {
     const std::wstring py = exe_dir() + L"\\python\\python.exe", script = exe_dir() + L"\\tools\\make_za_places.py";
     if (!file_exists(py) || !file_exists(script)) return;
     std::wstring cmd = L"\"" + py + L"\" -X utf8 \"" + script + L"\" --game-dir \"" + game_dir + L"\"";
@@ -577,8 +577,8 @@ static void refresh_move_places(const std::wstring &game_dir) {
     si.dwFlags = STARTF_USESTDHANDLES;
     si.hStdOutput = si.hStdError = log;
     PROCESS_INFORMATION pi = {};
-    if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, game_dir.c_str(), &si,
-                       &pi)) {
+    if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                       env.data(), game_dir.c_str(), &si, &pi)) {
         if (WaitForSingleObject(pi.hProcess, 60000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
@@ -655,7 +655,6 @@ static bool launch_game(std::string *err) {
         return false;
     }
     CreateDirectoryW((g.dir + L"\\logs").c_str(), nullptr);
-    refresh_move_places(g.dir);
     SYSTEMTIME t;
     GetLocalTime(&t);
     wchar_t stamp[64];
@@ -698,6 +697,7 @@ static bool launch_game(std::string *err) {
     }
     env.push_back(0);
     if (env.size() == 1) env.push_back(0);
+    refresh_move_places(g.dir, env);   // with the game's environment: the settings it will see
 
     std::wstring exe = game_exe_in(g.dir);
     std::wstring cmd = L"\"" + exe + L"\"";
