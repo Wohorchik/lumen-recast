@@ -229,6 +229,7 @@ bool SlotStore::save() {
         out << kHeader << "\n";
         for (const Slot &s : slots_)
             out << s.id << '\t' << s.name << '\t' << path_inside(root_.parent_path(), s.folder).string() << '\t' << (s.adopted ? "1" : "0") << "\n";
+        out.close();   // a full disk shows up only when the buffer is written out
         if (!out) {
             error_ = "write failed: " + tmp.string();
             return false;
