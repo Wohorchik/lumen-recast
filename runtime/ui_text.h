@@ -22,6 +22,7 @@ typedef enum {
     UI_MENU_AFTER_RESTART,    // note on a setting that is read at start
     UI_MENU_SET_BY_ENV,       // note on a setting an environment variable fixes
     UI_MENU_SAVE_FAILED,
+    UI_MENU_GAME_SAVE_FAILED,   // over the game while a save Commit could not be written (fs_save_failed)
     UI_MENU_VERSION,          // "Lumen Recast %s, game %s": the port version and the game update, beside the title
 
     // Screen
