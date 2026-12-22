@@ -96,6 +96,9 @@ static volatile int32_t save_writers, save_dirty;
 static volatile int64_t save_changed_ns;
 static void save_wait_commit(void);
 static void save_touched(void) {
+    // The time is stamped before the wait too: a retry of a failed commit that claimed just after the wait looked
+    // then sees the change and keeps off (work_kept).
+    plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     save_wait_commit();   // every change to save data comes here first: none lands in a commit's snapshot
     plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     plat_xchg32(&save_dirty, 1);
@@ -609,25 +612,28 @@ static void commit_result(uint32_t r) {
 }
 
 static void save_retry(void) {
+    // Same order as a Commit (save_commit claims, its thread then takes tx_lock); the other order deadlocks the two.
+    commit_claim();   // no change to save data lands in the copy
     plat_mutex_lock(&tx_lock);
     if (fs_save_failed()) {
-        commit_claim();   // no change to save data lands in the copy
         if (!plat_cas32(&save_writers, 0, 0) && work_kept()) {
             commit_result(save_commit_locked());
             if (!fs_save_failed() && !save_mounts) remove_tree(work_root);
         }
-        commit_release();
     }
     plat_mutex_unlock(&tx_lock);
+    commit_release();
 }
 
 static void retry_main(void *arg) {
     (void)arg;
-    while (fs_save_failed()) {
-        plat_sleep_ms(SAVE_RETRY_MS);
-        save_retry();
-    }
-    plat_xchg32(&retry_running, 0);
+    do {
+        while (fs_save_failed()) {
+            plat_sleep_ms(SAVE_RETRY_MS);
+            save_retry();
+        }
+        plat_xchg32(&retry_running, 0);
+    } while (fs_save_failed() && !plat_xchg32(&retry_running, 1));   // a commit failed while this thread was leaving
 }
 
 void fs_save_flush(void) {
@@ -642,7 +648,7 @@ static uint32_t commit_run(void) {
     plat_dec32(&save_writers);
     plat_mutex_unlock(&tx_lock);
     commit_release();
-    if (fs_save_failed() && !plat_xchg32(&retry_running, 1) && plat_thread_spawn(retry_main, NULL, "save retry", 0))
+    if (fs_save_failed() && !plat_xchg32(&retry_running, 1) && !plat_thread_spawn(retry_main, NULL, "save retry", 0))
         plat_xchg32(&retry_running, 0);
     return r;
 }

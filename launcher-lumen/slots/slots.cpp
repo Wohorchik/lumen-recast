@@ -204,6 +204,13 @@ std::string SlotStore::recover() {
     return all;
 }
 
+bool SlotStore::recover_folder(const fs::path &folder, std::string *note) {
+    std::string err;
+    if (save_tx_recover(folder, rescue_dir("unlisted"), note, &err)) return true;
+    *note = err;
+    return false;
+}
+
 // A list that could not be read is never written over: its slots would be forgotten.
 bool SlotStore::list_broken() {
     if (broken_) error_ = "slots.txt could not be read; fix or rename it and restart the launcher";
@@ -229,6 +236,7 @@ bool SlotStore::save() {
         out << kHeader << "\n";
         for (const Slot &s : slots_)
             out << s.id << '\t' << s.name << '\t' << path_inside(root_.parent_path(), s.folder).string() << '\t' << (s.adopted ? "1" : "0") << "\n";
+        out.close();   // a full disk shows up only when the buffer is written out
         if (!out) {
             error_ = "write failed: " + tmp.string();
             return false;
