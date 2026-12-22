@@ -88,7 +88,8 @@ static double za_effective_hz(double requested);
 void frame_step_init(void) {
     int fps60 = rt_patch_set("fps60"), realtime = rt_patch_set("realtime"), cloth = rt_patch_set("cloth");
     if (realtime < 0) {
-        rt_log("frame rate: no patch table, shipping 30 fps whole-vsync steps");
+        rt_log("frame rate: no real-time step patch set, whole-vsync steps; fps60 patch %s",
+               fps60 < 0 ? "absent (30 fps)" : "present");
         return;
     }
     if (!rt_patch_enabled(realtime) && rt_patch_enabled(cloth)) {
