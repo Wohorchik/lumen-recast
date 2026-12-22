@@ -498,8 +498,14 @@ static void work_create(void) {
     rt_log("host save working copy: %d files, %.1f MiB", n, bytes / 1048576.0);
 }
 
+static int work_kept(void);
+
 // The last save unmount: changes no Commit took are dropped.
 static void work_discard(void) {
+    if (work_kept()) {
+        rt_log("fs: save unmounted; its failed commit keeps the working copy");
+        return;
+    }
     if (plat_xchg32(&save_dirty, 0)) rt_log("fs: save unmounted without Commit; changes discarded");
     if (remove_tree(work_root)) rt_log("fs: save working copy not fully deleted (a file still open?)");
 }
@@ -554,6 +560,20 @@ static PlatMutex pend_lock = PLAT_MUTEX_INIT;
 static PlatCond pend_cv = PLAT_COND_INIT;
 static volatile int32_t commit_pending;
 
+static void commit_claim(void) {   // waits for a running commit, then marks one as running
+    plat_mutex_lock(&pend_lock);
+    while (commit_pending) plat_cond_wait(&pend_cv, &pend_lock);
+    plat_xchg32(&commit_pending, 1);
+    plat_mutex_unlock(&pend_lock);
+}
+
+static void commit_release(void) {
+    plat_mutex_lock(&pend_lock);
+    commit_pending = 0;
+    plat_mutex_unlock(&pend_lock);
+    plat_cond_broadcast(&pend_cv);
+}
+
 static void save_wait_commit(void) {
     if (!plat_cas32(&commit_pending, 0, 0)) return;
     plat_mutex_lock(&pend_lock);
@@ -561,17 +581,69 @@ static void save_wait_commit(void) {
     plat_mutex_unlock(&pend_lock);
 }
 
-void fs_save_flush(void) { save_wait_commit(); }
+// ---- a failed commit
+// The game was answered 0 before the commit ran, so a failure (a full disk) is shown to the player
+// (fs_save_failed, ui/menu.cpp) until a commit succeeds. Until then the working copy is tried again every
+// SAVE_RETRY_MS and on every exit path, as long as it holds exactly what the game committed, and the last Unmount and
+// the next mount keep it.
+#define SAVE_RETRY_MS 10000
+static volatile int32_t save_failed, retry_running;
+static volatile int64_t failed_changed_ns;   // save_changed_ns of the commit that failed
+
+int fs_save_failed(void) { return plat_cas32(&save_failed, 0, 0); }
+
+// tx_lock held: the working copy still is what the failed commit was asked to save.
+static int work_kept(void) {
+    return fs_save_failed() && plat_cas64(&save_changed_ns, 0, 0) == plat_cas64(&failed_changed_ns, 0, 0) &&
+           exists(work_root);
+}
+
+// tx_lock held, after save_commit_locked.
+static void commit_result(uint32_t r) {
+    if (!r) {
+        if (plat_xchg32(&save_failed, 0)) rt_log("fs: the save is written after the earlier failure");
+    } else if (!tx_dead) {
+        plat_xchg64(&failed_changed_ns, plat_cas64(&save_changed_ns, 0, 0));
+        plat_xchg32(&save_failed, 1);
+    }
+}
+
+static void save_retry(void) {
+    plat_mutex_lock(&tx_lock);
+    if (fs_save_failed()) {
+        commit_claim();   // no change to save data lands in the copy
+        if (!plat_cas32(&save_writers, 0, 0) && work_kept()) {
+            commit_result(save_commit_locked());
+            if (!fs_save_failed() && !save_mounts) remove_tree(work_root);
+        }
+        commit_release();
+    }
+    plat_mutex_unlock(&tx_lock);
+}
+
+static void retry_main(void *arg) {
+    (void)arg;
+    while (fs_save_failed()) {
+        plat_sleep_ms(SAVE_RETRY_MS);
+        save_retry();
+    }
+    plat_xchg32(&retry_running, 0);
+}
+
+void fs_save_flush(void) {
+    save_wait_commit();
+    if (fs_save_failed()) save_retry();   // the process is about to end: the last chance
+}
 
 static uint32_t commit_run(void) {
     plat_mutex_lock(&tx_lock);
     uint32_t r = save_commit_locked();
+    commit_result(r);
     plat_dec32(&save_writers);
     plat_mutex_unlock(&tx_lock);
-    plat_mutex_lock(&pend_lock);
-    commit_pending = 0;
-    plat_mutex_unlock(&pend_lock);
-    plat_cond_broadcast(&pend_cv);
+    commit_release();
+    if (fs_save_failed() && !plat_xchg32(&retry_running, 1) && plat_thread_spawn(retry_main, NULL, "save retry", 0))
+        plat_xchg32(&retry_running, 0);
     return r;
 }
 
@@ -588,8 +660,8 @@ static uint32_t save_commit(void) {
         if (!quiet++) rt_log("fs commit save: nothing changed (logged once)");
         return 0;
     }
+    commit_claim();   // a retry of a failed commit may have started meanwhile
     plat_inc32(&save_writers);   // fs_save_busy until the thread is done
-    plat_xchg32(&commit_pending, 1);
     if (plat_thread_spawn(commit_main, NULL, "save commit", 0)) {
         return 0;
     }
@@ -736,10 +808,10 @@ static uint32_t mount_save(const char *name, const uint64_t *uid) {
     ready();
     if (!my_uid(uid)) return FS_R_TARGET_NOT_FOUND;
     plat_mutex_lock(&tx_lock);
-    if (!save_mounts) work_create();
+    if (!save_mounts && !work_kept()) work_create();
     uint32_t r = mount_add(name, M_SAVE, work_root);
     if (!r) save_mounts++;
-    else if (!save_mounts) remove_tree(work_root);
+    else if (!save_mounts && !work_kept()) remove_tree(work_root);
     plat_mutex_unlock(&tx_lock);
     return r;
 }
@@ -1364,6 +1436,7 @@ static void probe_restart(const uint64_t *uid) {
     plat_mutex_unlock(&lock);
     save_mounts = tx_crash_at = tx_dead = 0;
     plat_xchg32(&save_dirty, 0);
+    plat_xchg32(&save_failed, 0);
     save_recover();
     CHECK(RES(S_MOUNT_SAVE, U("save"), U(uid)) == 0, "MountSaveData after a restart");
 }
