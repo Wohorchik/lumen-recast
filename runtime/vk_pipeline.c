@@ -1255,6 +1255,14 @@ static uint32_t target_wmask(const VkPipeState *s, int i) {
 
 uint32_t vk_pipeline_target_wmask(const VkPipeState *s, int i) { return target_wmask(s, i); }
 
+// Alpha to coverage needs a fragment shader that declares a 4-component output at Location 0; without one the coverage
+// stays full. Translated shaders always declare a vec4, so this checks that output 0 exists, not that alpha is stored.
+static int a2c_on(const VkPipeState *s) {
+    if (!s->ms.a2c || !s->fs) return 0;
+    GfxShaderIo out[32];
+    return (gfx_shader_outputs(s->fs, out) & 1) && out[0].comps >= 4;
+}
+
 static void gkey_fill(const VkPipeState *s, GKey *k) {
     memset(k, 0, sizeof *k);
     k->vs = s->vs, k->fs = s->fs;
@@ -1272,7 +1280,7 @@ static void gkey_fill(const VkPipeState *s, GKey *k) {
     k->fbl = s->fs ? s->feedback : 0;
     if (!P.dyn_clamp) k->clamp = s->depth_clamp && P.f_depth_clamp;
     if (!P.dyn_poly) k->poly_mode = (uint8_t)polygon_mode(s->poly.mode);
-    if (!P.dyn_a2c) k->a2c = s->ms.a2c != 0;
+    if (!P.dyn_a2c) k->a2c = (uint8_t)a2c_on(s);
     if (P.f_logic_op && s->color.logic_op != NVN_LOGIC_OP_COPY) k->logic_op = (uint8_t)(s->color.logic_op + 1);
     for (int i = 0; i < k->n_color; i++) {
         int on = (s->color.blend_en >> i & 1) && blendable(k->color[i]);
@@ -3126,7 +3134,7 @@ uint32_t vk_pipeline_set_dynamic(VkCommandBuffer cb, const VkPipeState *s) {
     }
     if (P.dyn_clamp) rec_bool(P.set_clamp, cb, s->depth_clamp != 0);
     if (P.dyn_poly) rec_polygon_mode(P.set_poly, cb, polygon_mode(pl->mode));
-    if (P.dyn_a2c) rec_bool((PFN_vkCmdSetDepthClampEnableEXT)P.set_a2c, cb, s->ms.a2c != 0);   // the same signature
+    if (P.dyn_a2c) rec_bool((PFN_vkCmdSetDepthClampEnableEXT)P.set_a2c, cb, a2c_on(s));   // the same signature
     int n = target_count(s);
     if (!n) return streams;
     VkBool32 en[8];
@@ -3175,7 +3183,7 @@ static void dyn_vals(const VkPipeState *s, DynVals *o) {
     unsigned mode = pl->mode <= NVN_POLYGON_MODE_FILL ? pl->mode : NVN_POLYGON_MODE_FILL;
     o->bias = (pl->offset_en >> mode & 1) != 0;
     o->discard = s->raster_discard != 0, o->restart = s->prim_restart != 0;
-    o->clamp = s->depth_clamp != 0, o->a2c = s->ms.a2c != 0;
+    o->clamp = s->depth_clamp != 0, o->a2c = a2c_on(s);
     o->poly = polygon_mode(pl->mode);
     o->n = target_count(s);
     for (int i = 0; i < o->n; i++) {
