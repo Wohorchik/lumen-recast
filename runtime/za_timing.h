@@ -34,6 +34,20 @@ static inline int za_timeline_scale(float old, float t, float s1, float s2, uint
     return 1;
 }
 
+// A ladder climb as the player's body shows it: straight up or down (x and z unchanged to 0.1 mm, y by 3 mm to 15 cm a
+// present) for 6 presents in a row. p NULL (no body): the run starts over. Returns 1 while climbing.
+typedef struct { float last[3]; int have, run; } ZaClimb;
+
+static inline int za_climb_step(ZaClimb *s, const float *p) {
+    if (!p) { s->have = s->run = 0; return 0; }
+    float dx = p[0] - s->last[0], dy = fabsf(p[1] - s->last[1]), dz = p[2] - s->last[2];
+    int climb = s->have && fabsf(dx) < 1e-4f && fabsf(dz) < 1e-4f && dy > 0.003f && dy < 0.15f;
+    memcpy(s->last, p, sizeof s->last);
+    s->have = 1;
+    s->run = climb ? (s->run < 6 ? s->run + 1 : 6) : 0;
+    return s->run >= 6;
+}
+
 // The NPC animation gate B: the accumulated time + dt, clamped to 1 s; the returned bits have bit 32 set.
 static inline uint64_t za_gate_b_result(float acc, float dt) {
     float t = acc + dt;
