@@ -84,6 +84,10 @@ class Tests(unittest.TestCase):
         for n in ('profile/save/slot0.sav', 'mods/m1/file', 'build/lumen-prepare/lumen.exe', 'lumen.ini', 'logs/totk.log'):
             self.assertEqual((self.w.root / n).read_text(), 'mine', n)
 
+    def test_disk_full_is_named(self):
+        self.assertEqual(lu.error_text(OSError(errno.ENOSPC, 'x')), lu.NO_SPACE)
+        self.assertIn('denied', lu.error_text(OSError(errno.EACCES, 'denied')))
+
     def test_check_and_apply(self):
         u = self.w.updater()
         self.assertTrue(u.check()['update_available'])
