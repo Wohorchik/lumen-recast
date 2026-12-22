@@ -671,8 +671,12 @@ void vk_exec_pass_begin(VkExec *ex) {
         vk_exec_draw_shaders(&m->first[0], &m->first[1]);
         ex->mark_draws0 = vk_exec_frame.draws;
     }
+    // A pipeline's colorAttachmentCount ends at its last target with a format (vk_pipeline.c target_count); the pass
+    // must declare the same, while NVN's declared count (pass_ncolor) can have empty slots at its end.
+    uint32_t nca = ex->pass_ncolor;
+    while (nca && !ex->color[nca - 1].image) nca--;
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {ex->pass_w, ex->pass_h}},
-                          .layerCount = ex->pass_layers, .colorAttachmentCount = ex->pass_ncolor,
+                          .layerCount = ex->pass_layers, .colorAttachmentCount = nca,
                           .pColorAttachments = ca,
                           .pDepthAttachment = ex->pass_depth ? &da : NULL,
                           .pStencilAttachment = ex->pass_stencil ? &sa : NULL};
