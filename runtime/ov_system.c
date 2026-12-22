@@ -652,15 +652,33 @@ static void ov_to_calendar_utc(Cpu *c) {
     ret_x(c, v);
 }
 
+// Seconds since 1970 of calendar fields read as UTC; months out of 1..12 carry into the year, like timegm.
+static int64_t seconds_from_calendar(const CalendarTime *ct) {
+    int64_t mon = ct->month - 1, y = ct->year + floor_div(mon, 12);
+    mon -= floor_div(mon, 12) * 12;
+    return (days_from_civil(y, (unsigned)mon + 1, 1) + ct->day - 1) * 86400 + ct->hour * 3600 + ct->minute * 60 +
+           ct->second;
+}
+
+// Result ToPosixTime(int *outCount, PosixTime *out, int capacity, const CalendarTime &c, const TimeZoneRule &):
+// the rule is the empty one LoadTimeZoneRule gives (ov_offline.c), which reads as UTC. Without this override the SDK
+// code ran with no time zone service and left *out unwritten: the game showed a stale pointer as the date.
+static void ov_to_posix(Cpu *c) {
+    int32_t *count = arg_p(c, 0);
+    int64_t *out = arg_p(c, 1);
+    int32_t capacity = (int32_t)arg_x(c, 2);
+    const CalendarTime *ct = arg_p(c, 3);
+    if (!count || !ct || (capacity > 0 && !out)) { ret_x(c, TIME_R_INVALID); return; }
+    if (capacity > 0) *out = seconds_from_calendar(ct);
+    *count = capacity > 0 ? 1 : 0;
+    ret_x(c, 0);
+}
+
 // PosixTime ToPosixTimeFromUtc(const CalendarTime &c): months out of 1..12 carry into the year, like timegm
 static void ov_to_posix_utc(Cpu *c) {
     const CalendarTime *ct = arg_p(c, 0);
     if (!ct) rt_fatal("nn::time::ToPosixTimeFromUtc: null calendar time");
-    int64_t mon = ct->month - 1, y = ct->year + floor_div(mon, 12);
-    mon -= floor_div(mon, 12) * 12;
-    int64_t t = (days_from_civil(y, (unsigned)mon + 1, 1) + ct->day - 1) * 86400 + ct->hour * 3600 + ct->minute * 60 +
-                ct->second;
-    ret_x(c, (uint64_t)t);
+    ret_x(c, (uint64_t)seconds_from_calendar(ct));
 }
 
 // ClockSnapshot::ClockSnapshot()
@@ -903,6 +921,7 @@ HOST_OVERRIDE("_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAd
               ov_to_calendar);
 HOST_OVERRIDE("_ZN2nn4time19ToCalendarTimeInUtcERKNS0_9PosixTimeE", ov_to_calendar_utc);
 HOST_OVERRIDE("_ZN2nn4time18ToPosixTimeFromUtcERKNS0_12CalendarTimeE", ov_to_posix_utc);
+HOST_OVERRIDE("_ZN2nn4time11ToPosixTimeEPiPNS0_9PosixTimeEiRKNS0_12CalendarTimeERKNS0_12TimeZoneRuleE", ov_to_posix);
 HOST_OVERRIDE("_ZN2nn4time13ClockSnapshotC1Ev", ov_snapshot_init);
 HOST_OVERRIDE("_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_", ov_snapshot_create);
 HOST_OVERRIDE("_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshotES5_", ov_span_between);
