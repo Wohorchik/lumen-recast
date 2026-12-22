@@ -982,7 +982,14 @@ void vk_dlaa_viewport(VkExec *ex, VkViewport *v) {
     }
     if (ex->depth.image && pass_colors(ex) >= 3 && v->height < 0)   // the G-buffer's viewport: the scene's drawn rectangle
         D.rect_w = (uint32_t)(v->width + 0.5f), D.rect_h = (uint32_t)(-v->height + 0.5f);
-    if (!D.jit_ok || D.ended || !ex->depth.image || ex->depth.image != D.jdepth) return;
+    // TOTK_DLAA_DECAL_FIX=1 (default off): Z-A draws transparent meshes on the floor (the Pokemon Centre's line and
+    // ball) with the scene depth after the first small pass, where D.ended is already set. Without the jitter the depth
+    // under them has, their depth test fails on part of the jitter cycle and they flicker. So on Z-A's path keep
+    // jittering draws with the scene depth until DLSS has run (zasub is cleared there).
+    static int fix = -1;
+    if (fix < 0) fix = rt_knob("DLAA_DECAL_FIX", "0");
+    int late = D.ended && D.zasub && RT_KNOB_ON(fix);
+    if (!D.jit_ok || (D.ended && !late) || !ex->depth.image || ex->depth.image != D.jdepth) return;
     v->x += D.jx, v->y += D.jy;
     D.ux = D.jx, D.uy = D.jy, D.jit_used = 1;
 }
