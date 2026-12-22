@@ -285,7 +285,6 @@ int main() {
     CHECK(fs::exists(z), "zip file exists");
     CHECK(!st.export_zip(id, root / "out", "20260102-000000"), "second export with same name refused");
     {
-        std::string tmpd = (root / "unz").string();
         std::string e;
         CHECK(zip_extract(z, root / "unz", &e), "zip extracts");
         std::string man = get(root / "unz" / "manifest.json");
@@ -468,7 +467,7 @@ int main() {
             SlotStore a(g1 / "saves", idle);
             a.create("one");
             CHECK(get(g1 / "saves" / "slots.txt").find("game1") == std::string::npos, "slot path written relative");
-            put(g1 / "saves" / "slots.txt", "slot-1\tone\t" + a.slots()[0].folder.string() + "\t0\n");
+            put(g1 / "saves" / "slots.txt", "slot-1\tone\t" + a.slots()[0].folder.u8string() + "\t0\n");
             SlotStore old(g1 / "saves", idle);
             CHECK(old.load() && old.slots()[0].folder == a.slots()[0].folder &&
                       get(g1 / "saves" / "slots.txt").find("game1") == std::string::npos,

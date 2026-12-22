@@ -72,7 +72,7 @@ fs::path path_inside(const fs::path &base, const fs::path &p) {
     if (!p.is_absolute()) return p;
     const fs::path r = p.lexically_relative(base);
     if (r.empty() || *r.begin() == ".." || *r.begin() == ".") return p;
-    return fs::path(r.generic_string());
+    return fs::u8path(r.generic_u8string());   // .string() throws on non-ASCII with libc++
 }
 
 bool valid_slot_name(const std::string &name) {
@@ -92,7 +92,7 @@ const Slot *SlotStore::find(const std::string &id) const {
 
 std::string SlotStore::profile_dir(const std::string &id) const {
     const Slot *s = find(id);
-    return s ? s->folder.string() : std::string();
+    return s ? s->folder.u8string() : std::string();
 }
 
 bool SlotStore::guard(const std::string &id, const char *what) {
@@ -170,7 +170,7 @@ bool SlotStore::load() {
         Slot s;
         s.id = f[0];
         s.name = f[1];
-        s.folder = fs::path(f[2]);
+        s.folder = fs::u8path(f[2]);
         if (s.folder.is_relative()) s.folder = root_.parent_path() / s.folder;
         else old_form |= path_inside(root_.parent_path(), s.folder).is_relative();
         s.adopted = f[3] == "1";
@@ -235,7 +235,7 @@ bool SlotStore::save() {
         }
         out << kHeader << "\n";
         for (const Slot &s : slots_)
-            out << s.id << '\t' << s.name << '\t' << path_inside(root_.parent_path(), s.folder).string() << '\t' << (s.adopted ? "1" : "0") << "\n";
+            out << s.id << '\t' << s.name << '\t' << path_inside(root_.parent_path(), s.folder).u8string() << '\t' << (s.adopted ? "1" : "0") << "\n";
         out.close();   // a full disk shows up only when the buffer is written out
         if (!out) {
             error_ = "не удалось записать " + tmp.u8string();
