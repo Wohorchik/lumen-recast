@@ -234,6 +234,17 @@ def make_prompt_icons(root, out, romfs):
     return True
 
 
+def make_move_places(out):
+    """The move diamonds' places for a pad played by label (romfs-places-xbox next to romfs-index.bin), from the
+    player's own RomFS and mods. Never fails the setup: without them the game shows the Switch places. The launcher runs
+    the same step before every start, so a changed mod or language is picked up there."""
+    try:
+        import make_za_places
+        print(f'prepare: {make_za_places.sync(out)}', flush=True)
+    except (SystemExit, Exception) as e:
+        print(f'prepare: warning: the move places were not written: {no_secrets(e)}', file=sys.stderr, flush=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--root', type=Path, default=HERE.parent, help='the release folder (or the repository)')
@@ -400,6 +411,7 @@ def main(argv=None):
     # ---- the button prompt tables (after the build: it does not need them, and a failure here costs only the prompts)
     if not a.no_prompts:
         make_prompt_icons(root, out, romfs)
+    make_move_places(out)
 
     # The unpacked NSPs are large and only the extraction needed them.
     if work.is_dir():

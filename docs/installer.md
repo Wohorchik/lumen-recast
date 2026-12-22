@@ -24,6 +24,7 @@ The game folder after a successful run (`prepare_za.py` writes `.lumen-ready` la
 <game folder>/
   lumen.exe, SDL3.dll, libopus-0.dll, totk_xlate.exe, totk_xlate.id, and the runtime's other files from build_game.py
   romfs-index.bin
+  romfs-places-xbox/              the move diamonds for a pad played by label (only with ooz; controls.md)
   exefs/                         the 2.0.2 ExeFS: main, main.npdm, rtld, sdk
   romfs/                         romfs.bin and index.json: the base game with the update merged
   expected-local.json            SHA-256 of the modules of your own ExeFS (made on your machine, never shipped)
@@ -50,7 +51,8 @@ What `prepare_za.py` does, in order:
 3. **Lift.** `recomp/gen.py --exefs exefs --out <work>\gen --patches recomp\patches-v202.txt`. The script says "about 5 minutes". The patch table holds one set so far, `fps60`.
 4. **Copy.** `SDL3.dll`, `libopus-0.dll` and the shader translator `totk_xlate.exe` (+ `.id`) from the release's `bin\`; the first-start shader files from `shader-prep\` (a missing file only costs the warm-up, with a warning); `ooz` when you agreed.
 5. **Compile and link** `lumen.exe` with `tools/build_game.py --game za --version v202` against the release's prebuilt `libtotkrt.a`, with the bundled llvm-mingw and `ninja.exe` (the arguments are `--gen`, `--out`, `--expected`, `--exefs`, `--romfs`, `--runtime-lib`, `--toolchain`, `--ninja`, `--deps`).
-6. **Clean up.** The unpacked `*.unpacked.nsp` files in the work folder are deleted; `.lumen-ready` is written.
+6. **Move places.** With ooz, `tools/make_za_places.py` writes `romfs-places-xbox/` from your own RomFS and mods ([controls.md](controls.md)); the launcher renews it before a start when mods or the language changed. A failure does not stop the setup.
+7. **Clean up.** The unpacked `*.unpacked.nsp` files in the work folder are deleted; `.lumen-ready` is written.
 
 The shader warm-up runs at the game's first start (`runtime/boot.c`, with a progress window), not in this setup: `shader-prep/prepare_shaders.py` reads your own `arc/data.trpfs`, finds the shaders on `za-shader-list.bin` and runs `lumen.exe --prepare-shaders` (see [building.md](building.md), step 5).
 

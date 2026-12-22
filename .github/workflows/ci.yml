@@ -86,6 +86,7 @@ jobs:
           python tests/report_collect_test.py
           python tests/updater_test.py
           python tests/make_za_icons_test.py
+          python tests/make_za_places_test.py
 
   python-314:
     name: Python 3.14 tests

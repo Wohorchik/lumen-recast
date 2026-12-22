@@ -9,7 +9,10 @@ played by the bottom button. This writes copies of the player's own UI archives 
 The idea of renaming the battle diamond's panes is Hexveil404/PokeZ-ARecomp's (MIT, its "Xbox attack layout"); this is
 written independently and covers the other diamonds too.
 
-usage: make_za_places.py <romfs.bin> <index.json> <out> [--ooz FOLDER] [--mod ROMFS_ROOT ...] [--lang eng]
+usage: make_za_places.py --game-dir <game folder>
+       make_za_places.py <romfs.bin> <index.json> <out> [--ooz FOLDER] [--mod ROMFS_ROOT ...] [--lang eng]
+  --game-dir  what the setup and the launcher run: the RomFS, ooz, the language and the enabled mods are taken from the
+         folder of lumen.exe and its lumen.ini, and nothing is written when none of them changed since the last run.
   --lang the archives of the game's language (Russian mods take eng). The archive without a language suffix holds
          Japanese text images and the game shows its images once it is a loose file, so it is written from this one.
   --mod  the RomFS root of an enabled mod, the mod that wins first. Where a mod has one of these archives (a
@@ -20,6 +23,7 @@ usage: make_za_places.py <romfs.bin> <index.json> <out> [--ooz FOLDER] [--mod RO
 The output holds game data: never commit or share it.
 """
 import hashlib
+import os
 import struct
 import sys
 from pathlib import Path
@@ -28,6 +32,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from za_trpfs import Trpfs, fnv64   # noqa: E402
 
 FOLDER = 'romfs-places-xbox'
+STAMP = 'stamp.txt'
+TITLE = '0100f43008c44000'   # a mod may keep its RomFS under atmosphere/contents/<title id>/
+# lumen.ini lang (a Switch language code) -> the archives' suffix; a language the game lacks shows English
+SUFFIX = {'ja': 'jpn', 'fr': 'fre', 'fr-ca': 'fre', 'de': 'ger', 'it': 'ita', 'es': 'spa', 'es-419': 'ltm', 'ko': 'kor',
+          'zh-cn': 'sch', 'zh-hans': 'sch', 'zh-tw': 'tch', 'zh-hant': 'tch'}
 LANGS = ('', '_eng', '_fre', '_ger', '_ita', '_kor', '_ltm', '_sch', '_spa', '_tch', '_jpn', '_jpn_kanji')
 PANES = (b'pan1', b'pic1', b'txt1', b'prt1', b'bnd1', b'wnd1', b'ali1', b'cpt1', b'scr1')
 NAME, TRANSLATE = 12, 44      # offsets in a pane section: the name (24 bytes), the translation (3 floats)
@@ -126,36 +135,22 @@ def patch(data, layout, edit):
     return bytes(data)
 
 
-def main(args):
-    mods = []
-    while '--mod' in args:
-        at = args.index('--mod')
-        if at + 1 >= len(args) or not (Path(args[at + 1]) / 'ui').is_dir():
-            sys.exit('--mod needs the RomFS root of a mod with UI files (the folder holding ui/)')
-        mods.append(Path(args[at + 1]))
-        del args[at:at + 2]
-    if '--ooz' in args:
-        at = args.index('--ooz')
-        if at + 1 >= len(args):
-            sys.exit(__doc__)
-        sys.path.insert(0, args[at + 1])
-        del args[at:at + 2]
-    lang = 'eng'
-    if '--lang' in args:
-        at = args.index('--lang')
-        if at + 1 >= len(args) or '_' + args[at + 1] not in LANGS:
-            sys.exit(__doc__)
-        lang = args[at + 1]
-        del args[at:at + 2]
-    if len(args) != 3:
-        sys.exit(__doc__)
-    romfs_bin, index_json, out = args
+def wanted_paths(lang):
+    """fnv64 of an archive's path -> (path, layout in it, edit), for every language of every archive."""
+    return {fnv64(f'ui/data/{folder}/{stem}{suffix}.arc'): (f'ui/data/{folder}/{stem}{suffix}.arc', layout, edit)
+            for stem, (folder, layout, edit) in LAYOUTS.items() for suffix in LANGS}
+
+
+def generate(romfs_bin, index_json, out, mods, lang):
+    """Writes <out>/romfs-places-xbox/ from the game's RomFS and the mods' RomFS roots (the winning mod first)."""
     import ooz
 
     fs = Trpfs(romfs_bin, index_json)
-    wanted = {fnv64(f'ui/data/{folder}/{stem}{lang}.arc'): (f'ui/data/{folder}/{stem}{lang}.arc', layout, edit)
-              for stem, (folder, layout, edit) in LAYOUTS.items() for lang in LANGS}
+    wanted = wanted_paths(lang)
     root = Path(out) / FOLDER
+    # a folder without a manifest is not loaded: a run that stops half way leaves the game's own places
+    (root / 'manifest.tsv').unlink(missing_ok=True)
+    (root / STAMP).unlink(missing_ok=True)
     done, lines, from_mods = set(), [], []
 
     def write(path, data, layout, edit):
@@ -184,13 +179,137 @@ def main(args):
         write(path, data, layout, edit)
         done.add(file_hash)
     missing = [stem for stem, (folder, _, _) in LAYOUTS.items()
-               if not any(fnv64(f'ui/data/{folder}/{stem}{lang}.arc') in done for lang in LANGS)]
+               if not any(fnv64(f'ui/data/{folder}/{stem}{suffix}.arc') in done for suffix in LANGS)]
     if missing:
         sys.exit(f'not found in this RomFS: {", ".join(missing)}')
     (root / 'mods.tsv').write_text(''.join(sorted(from_mods)), newline='\n')
     # written last: a folder without a manifest is not loaded
     (root / 'manifest.tsv').write_text(''.join(sorted(lines)), newline='\n')
     print(f'{len(lines)} archives ({len(from_mods)} from mods) -> {root}')
+
+
+def settings(game_dir):
+    """The keys of lumen.ini (an older install: totk.ini), each overridden by TOTK_<KEY> as in runtime/cfg.c."""
+    values = {}
+    for name in ('lumen.ini', 'totk.ini'):
+        ini = game_dir / name
+        if ini.is_file():
+            for line in ini.read_text(encoding='utf-8-sig', errors='replace').splitlines():
+                key, eq, value = line.partition('=')
+                if eq and not key.lstrip().startswith(('#', ';', '[')):
+                    values[key.strip().lower()] = value.strip().strip('"')
+            break
+    for key in ('lang', 'mods_dir', 'mods_order', 'mods_disabled', 'romfs', 'romfs_index'):
+        if os.environ.get('TOTK_' + key.upper()):
+            values[key] = os.environ['TOTK_' + key.upper()]
+    return values
+
+
+def language(code):
+    """The archive suffix of lumen.ini's lang; unset, of the Windows user locale, as the runtime picks the language."""
+    if not code and os.name == 'nt':
+        import ctypes
+        name = ctypes.create_unicode_buffer(85)
+        if ctypes.windll.kernel32.GetUserDefaultLocaleName(name, len(name)):
+            code = name.value
+    code = (code or '').lower()
+    return SUFFIX.get(code) or SUFFIX.get(code.split('-')[0]) or 'eng'
+
+
+def mod_roots(game_dir, values):
+    """The RomFS roots of the enabled mods, the winning one first: the order of runtime/mods.c (mods_order's names top
+    first, the others by name; mods_disabled off; a mod with a code module is off as a whole)."""
+    folder = Path(values.get('mods_dir') or game_dir / 'mods')
+    folder = folder if folder.is_absolute() else game_dir / folder
+    if not folder.is_dir():
+        return []
+    order = (values.get('mods_order') or '').split('|')
+    off = set((values.get('mods_disabled') or '').split('|'))
+    names = sorted((d.name for d in folder.iterdir() if d.is_dir() and d.name not in off and '|' not in d.name),
+                   key=lambda n: (order.index(n), '') if n in order else (len(order), n))
+
+    def part(mod, leaf):
+        places = (mod / leaf, mod / 'atmosphere' / 'contents' / TITLE / leaf, mod / 'contents' / TITLE / leaf,
+                  mod / TITLE / leaf)
+        return next((p for p in places if p.is_dir()), None)
+
+    roots = []
+    for name in names:
+        exefs = part(folder / name, 'exefs')
+        if exefs and any(f.name.lower() == 'main' or f.name.lower().startswith('subsdk') for f in exefs.iterdir()):
+            continue
+        romfs = part(folder / name, 'romfs') or part(folder / name, 'romfslite')
+        if romfs:
+            roots.append(romfs)
+    return roots
+
+
+def sync(game_dir):
+    """Makes or renews the overlay of a game folder. Returns a line saying what happened; raises on a failure."""
+    game_dir = Path(game_dir).resolve()
+    values = settings(game_dir)
+
+    def place(key, default):
+        path = Path(values.get(key) or default)
+        return path if path.is_absolute() else game_dir / path
+
+    romfs = place('romfs', 'romfs')
+    romfs_bin, index_json = romfs / 'romfs.bin', romfs / 'index.json'
+    out = place('romfs_index', 'romfs-index.bin').parent
+    ooz_dir = game_dir / 'ooz'
+    if not romfs_bin.is_file() or not index_json.is_file():
+        return f'move places skipped: no romfs.bin and index.json in {romfs}'
+    if not (ooz_dir / 'ooz.pyd').is_file() and not any(ooz_dir.glob('ooz*.so')):
+        return 'move places skipped: no ooz (the game keeps the Switch places)'
+    lang, mods = language(values.get('lang')), mod_roots(game_dir, values)
+    stamp = hashlib.sha256()
+    for script in (Path(__file__), Path(__file__).with_name('za_trpfs.py')):
+        stamp.update(script.read_bytes())
+    stamp.update(lang.encode())
+    for path in [romfs_bin, index_json] + [mod / rel for mod in mods
+                                           for rel, _, _ in wanted_paths(lang).values()]:
+        if path.is_file():
+            info = path.stat()
+            stamp.update(f'{path}\0{info.st_size}\0{info.st_mtime_ns}\n'.encode())
+    stamp = stamp.hexdigest() + '\n'
+    root = out / FOLDER
+    if (root / 'manifest.tsv').is_file() and (root / STAMP).is_file() and (root / STAMP).read_text() == stamp:
+        return 'move places up to date'
+    sys.path.insert(0, str(ooz_dir))
+    generate(str(romfs_bin), str(index_json), out, mods, lang)
+    (root / STAMP).write_text(stamp, newline='\n')
+    return 'move places written'
+
+
+def main(args):
+    if args[:1] == ['--game-dir']:
+        if len(args) != 2:
+            sys.exit(__doc__)
+        print(sync(args[1]))
+        return
+    mods = []
+    while '--mod' in args:
+        at = args.index('--mod')
+        if at + 1 >= len(args) or not (Path(args[at + 1]) / 'ui').is_dir():
+            sys.exit('--mod needs the RomFS root of a mod with UI files (the folder holding ui/)')
+        mods.append(Path(args[at + 1]))
+        del args[at:at + 2]
+    if '--ooz' in args:
+        at = args.index('--ooz')
+        if at + 1 >= len(args):
+            sys.exit(__doc__)
+        sys.path.insert(0, args[at + 1])
+        del args[at:at + 2]
+    lang = 'eng'
+    if '--lang' in args:
+        at = args.index('--lang')
+        if at + 1 >= len(args) or '_' + args[at + 1] not in LANGS:
+            sys.exit(__doc__)
+        lang = args[at + 1]
+        del args[at:at + 2]
+    if len(args) != 3:
+        sys.exit(__doc__)
+    generate(*args, mods, lang)
 
 
 if __name__ == '__main__':
