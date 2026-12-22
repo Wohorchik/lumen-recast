@@ -34,7 +34,9 @@ public:
 
     SlotStore(std::filesystem::path root, IsRunning is_running);
 
-    bool load();   // reads <root>/slots.txt; a missing file is an empty list, not an error
+    // Reads <root>/slots.txt; a missing file is an empty list, not an error. After a failed load() the file is left as it
+    // is: save(), create() and adopt_existing() refuse.
+    bool load();
     bool save();   // writes <root>/slots.txt via a temp file and rename
 
     const std::vector<Slot> &slots() const { return slots_; }
@@ -98,12 +100,14 @@ private:
     bool export_zip_impl(const std::string &id, const std::filesystem::path &dest_parent, const std::string &stamp);
     bool import_save_impl(const std::string &id, const std::filesystem::path &src, const std::string &stamp);
     bool guard(const std::string &id, const char *what);   // false when the slot is running or unknown
+    bool list_broken();
     bool pending_commit(const std::filesystem::path &profile) const;
     std::string new_id() const;
     std::filesystem::path rescue_dir(const std::string &id) const;
     std::filesystem::path root_;
     IsRunning is_running_;
     std::vector<Slot> slots_;
+    bool broken_ = false;   // slots.txt exists but could not be read
     std::string error_, warning_, source_kind_, recovery_;
 };
 

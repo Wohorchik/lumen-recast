@@ -118,6 +118,11 @@ std::string SlotStore::new_id() const {
             if (name.rfind("slot-", 0) == 0) n = std::max(n, std::atoi(name.c_str() + 5));
         }
     }
+    // Folders the list does not know (a lost or replaced slots.txt) keep their numbers too.
+    for (std::filesystem::directory_iterator it(root_ / "slots", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().u8string();
+        if (name.rfind("slot-", 0) == 0) n = std::max(n, std::atoi(name.c_str() + 5));
+    }
     for (std::filesystem::directory_iterator it(root_ / "_deleted", ec), end; !ec && it != end; it.increment(ec)) {
         const std::string name = it->path().filename().u8string();
         const size_t at = name.rfind("slot-");
@@ -129,8 +134,15 @@ std::string SlotStore::new_id() const {
 bool SlotStore::load() {
     slots_.clear();
     error_.clear();
+    broken_ = false;
     std::ifstream in(root_ / "slots.txt", std::ios::binary);
-    if (!in) return true;  // no list yet: nothing registered
+    if (!in) {
+        std::error_code ec;
+        if (!fs::exists(root_ / "slots.txt", ec) && !ec) return true;   // no list yet: nothing registered
+        error_ = "slots.txt cannot be read";
+        broken_ = true;
+        return false;
+    }
     std::string line;
     int lineno = 0;
     while (std::getline(in, line)) {
@@ -144,6 +156,7 @@ bool SlotStore::load() {
         if (f.size() != 4) {
             error_ = "slots.txt line " + std::to_string(lineno) + " is malformed";
             slots_.clear();
+            broken_ = true;
             return false;
         }
         Slot s;
@@ -179,8 +192,15 @@ std::string SlotStore::recover() {
     return all;
 }
 
+// A list that could not be read is never written over: its slots would be forgotten.
+bool SlotStore::list_broken() {
+    if (broken_) error_ = "slots.txt could not be read; fix or rename it and restart the launcher";
+    return broken_;
+}
+
 bool SlotStore::save() {
     error_.clear();
+    if (list_broken()) return false;
     std::error_code ec;
     fs::create_directories(root_, ec);
     if (ec) {
@@ -212,6 +232,7 @@ bool SlotStore::save() {
 
 bool SlotStore::adopt_existing(const fs::path &profile_dir, const std::string &name, const std::string &stamp) {
     error_.clear();
+    if (list_broken()) return false;
     if (!slots_.empty()) {
         error_ = "adopt_existing: the list already has slots";
         return false;
@@ -244,6 +265,7 @@ bool SlotStore::adopt_existing(const fs::path &profile_dir, const std::string &n
 
 bool SlotStore::create(const std::string &name) {
     error_.clear();
+    if (list_broken()) return false;
     if (!valid_slot_name(name)) {
         error_ = "bad name";
         return false;

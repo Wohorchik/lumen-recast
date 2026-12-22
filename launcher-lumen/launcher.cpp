@@ -1365,7 +1365,11 @@ static SlotStore &slots_store() {
     if (!g_slots) {
         g_slots = new SlotStore(std::filesystem::path(g_game.dir) / L"saves",
                                 [](const std::string &) { return game_process_running() || g_run.running; });
-        g_slots->load();
+        if (!g_slots->load()) {
+            g_slot_msg = "Список слотов не прочитан и не изменён: " + g_slots->last_error() +
+                         ". Сохранения на месте. Исправьте или переименуйте saves\\slots.txt и перезапустите лаунчер.";
+            g_slot_msg_bad = true;
+        }
         if (!g_slots->recovery_note().empty()) {   // an import a crash interrupted was finished or rolled back
             g_slot_msg = g_slots->recovery_note();
             g_slot_msg_bad = true;
