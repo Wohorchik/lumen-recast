@@ -1386,19 +1386,29 @@ static Item *profile_item() {
     return nullptr;
 }
 
-// True when any lumen.exe runs, from this launcher or not: a game started by hand, or by a launcher that was restarted,
-// uses the profile too, and an import would move its save folder under it.
+// True when this folder's game runs, from this launcher or not: a game started by hand, or by a launcher that was
+// restarted, uses the profile too, and an import would move its save folder under it. A game from another folder is
+// left out; one whose folder cannot be found out counts as ours.
 static bool game_process_running() {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (snap == INVALID_HANDLE_VALUE) return true;   // cannot tell: refuse
     PROCESSENTRY32W pe{};
     pe.dwSize = sizeof(pe);
+    const std::wstring exe = game_exe_in(g_game.dir);
+    const std::wstring own_name = exe.substr(exe.find_last_of(L"\\/") + 1);
     bool found = false;
-    for (BOOL ok = Process32FirstW(snap, &pe); ok; ok = Process32NextW(snap, &pe)) {
-        if (pe.th32ProcessID != GetCurrentProcessId() && _wcsicmp(pe.szExeFile, L"lumen.exe") == 0) {
-            found = true;
-            break;
-        }
+    for (BOOL ok = Process32FirstW(snap, &pe); ok && !found; ok = Process32NextW(snap, &pe)) {
+        if (pe.th32ProcessID == GetCurrentProcessId()) continue;
+        if (_wcsicmp(pe.szExeFile, L"lumen.exe") != 0 && _wcsicmp(pe.szExeFile, own_name.c_str()) != 0) continue;
+        wchar_t path[32768];
+        DWORD len = 32768;
+        HANDLE p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+        const bool known = p && QueryFullProcessImageNameW(p, 0, path, &len);
+        if (p) CloseHandle(p);
+        std::error_code ec;
+        const bool ours = known && std::filesystem::equivalent(std::filesystem::path(path).parent_path(),
+                                                               std::filesystem::path(g_game.dir), ec);
+        found = !known || ours || (bool)ec;
     }
     CloseHandle(snap);
     return found;
@@ -1503,6 +1513,7 @@ static void slots_block(float s) {
     }
     ImGui::SetNextItemWidth(360 * s);
     ImGui::InputText("Название", g_slot_name, sizeof g_slot_name);
+    ImGui::TextDisabled("Чтобы удалить слот, впишите сюда его название и нажмите «Удалить».");
     std::string name = g_slot_name;
     if (button("Сделать активным", true, 180 * s) && pick && pi) {
         pi->value = path_inside(std::filesystem::path(g_game.dir), pick->folder).u8string();
