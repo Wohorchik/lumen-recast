@@ -557,8 +557,9 @@ static int za_player_body_pos(float p[3]) {
             best = o, best_first = za_bodies[i].first;
     }
     plat_mutex_unlock(&za_body_lock);
+    int how = best ? 2 : 1;   // 2: on the Player layer, 1: none there, the oldest of any
     if (!best) best = any;
-    return best && plat_mem_read(best + 0x90, p, 12);
+    return best && plat_mem_read(best + 0x90, p, 12) ? how : 0;
 }
 
 static void za_ladder_present(void) {
@@ -567,7 +568,11 @@ static void za_ladder_present(void) {
     static int found;
     float p[3];
     int have = za_player_body_pos(p);
-    if (have && !found) found = 1, rt_log("[za] ladder: player body found at %.1f %.1f %.1f", p[0], p[1], p[2]);
+    if (have > found) {   // once for each way of picking it
+        found = have;
+        rt_log("[za] ladder: player body found at %.1f %.1f %.1f (%s)", p[0], p[1], p[2],
+               have == 2 ? "Player layer" : "none on the Player layer: the oldest body");
+    }
     if (!za_climb_step(&climb, have ? p : NULL)) return;
     uint64_t now = kern_now_ns(), until = atomic_load_explicit(&za_ladder_until, memory_order_relaxed);
     static int n;
