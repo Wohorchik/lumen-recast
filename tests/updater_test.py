@@ -34,7 +34,9 @@ def make_zip(path, files):
 class World:
     """A release folder, a signing key and a fake network."""
     def __init__(self, tmp):
-        self.tmp = Path(tmp)
+        # resolved as Updater resolves its root: the temporary folder can be a short (8.3) name or a link, and the
+        # locked-file tests compare paths as text
+        self.tmp = Path(tmp).resolve()
         self.key = Ed25519PrivateKey.generate()
         self.pub = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
         self.root = self.tmp / 'root'
