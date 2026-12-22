@@ -7,6 +7,7 @@
 #include "../slots/save_tx.hpp"
 #include "../slots/save_fs.hpp"
 
+#include <chrono>
 #include <cstdlib>
 
 #include <cstdio>
@@ -420,6 +421,38 @@ int main() {
         CHECK(s3.remove("slot-1", "one", "20260102-000016"), "remove it");
         CHECK(s3.create("two") && s3.slots()[0].id != "slot-1" && s3.save_copies(s3.slots()[0].id).empty(),
               "a new slot gets a new number and no old copies");
+    }
+    // 10. an old Lumen profile as the source: its current save wins over newer-dated earlier and half-made copies
+    {
+        const fs::path old = root / "oldprofile";
+        put(old / "save" / "abc" / "main", fake_main("current"));
+        for (const char *dir : {"save-backup/20260101-000000-000", "backups/save-20260101-000000/save/abc", "save-tx/work"})
+            put(old / fs::u8path(dir) / "main", fake_main("stale"));
+        fs::last_write_time(old / "save" / "abc" / "main", fs::file_time_type::clock::now() - std::chrono::hours(48));
+        CHECK(st.import_save(id, old, "20260104-000001") && get(prof / "save" / name / "main") == fake_main("current"),
+              "old profile: the current save is imported");
+        CHECK(st.import_save(id, old / "save-backup", "20260104-000002") &&
+                  get(prof / "save" / name / "main") == fake_main("stale"), "a picked save-backup folder still imports");
+        put(old / "save-tx" / "ready-0000000001" / "main", fake_main("finished"));
+        CHECK(st.import_save(id, old, "20260104-000003") && get(prof / "save" / name / "main") == fake_main("finished"),
+              "old profile: a finished commit is the newest save");
+    }
+    // 11. a damaged slots.txt is left as it is
+    {
+        const fs::path br = root / "broken";
+        SlotStore a(br, [](const std::string &) { return false; });
+        a.create("one");
+        const std::string text = get(br / "slots.txt") + "garbage\n";
+        put(br / "slots.txt", text);
+        fs::create_directories(br / "profile");
+        SlotStore b(br, [](const std::string &) { return false; });
+        CHECK(!b.load(), "damaged list reported");
+        CHECK(!b.adopt_existing(br / "profile", "x", "20260104-000004") && !b.create("two") && !b.save(),
+              "damaged list: nothing is written");
+        CHECK(get(br / "slots.txt") == text, "damaged list unchanged");
+        fs::remove(br / "slots.txt");
+        SlotStore c(br, [](const std::string &) { return false; });
+        CHECK(c.load() && c.create("two") && c.slots()[0].id == "slot-2", "a lost list does not reuse slot folders");
     }
     crash_tests(root / "crash");
     format_tests();
