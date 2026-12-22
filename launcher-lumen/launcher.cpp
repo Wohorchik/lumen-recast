@@ -1452,6 +1452,17 @@ static void note_running_slot() {
 static bool settle_imports(std::string *err) {
     const std::string done = slots_store().recover();
     if (!done.empty()) slot_say(done, true);
+    if (slots_store().broken()) {   // no slot is known, so settle the folder the game is about to read
+        Item *pi = profile_item();
+        const std::filesystem::path dir(g_game.dir);
+        std::string note;
+        const bool ok = slots_store().recover_folder(
+            !pi || pi->value.empty() ? dir / L"profile" : dir / std::filesystem::path(widen(pi->value)), &note);
+        if (!note.empty()) slot_say(note, true);
+        if (ok) return true;
+        *err = "Не удалось завершить прерванный импорт сохранения. " + note;
+        return false;
+    }
     if (g_running_slot.empty() || !slots_store().import_unfinished(g_running_slot)) return true;
     *err = "Не удалось завершить прерванный импорт сохранения. " + done;
     return false;

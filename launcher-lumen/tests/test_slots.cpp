@@ -450,6 +450,12 @@ int main() {
         CHECK(!b.adopt_existing(br / "profile", "x", "20260104-000004") && !b.create("two") && !b.save(),
               "damaged list: nothing is written");
         CHECK(get(br / "slots.txt") == text, "damaged list unchanged");
+        std::string note;
+        CHECK(b.broken() && b.recover_folder(br / "profile", &note) && note.empty(), "nothing to settle without a journal");
+        put(br / "profile" / "save-import.journal", "junk");
+        CHECK(!b.recover_folder(br / "profile", &note) == fs::exists(br / "profile" / "save-import.journal"),
+              "a journal is settled or reported");
+        fs::remove(br / "profile" / "save-import.journal");
         fs::remove(br / "slots.txt");
         SlotStore c(br, [](const std::string &) { return false; });
         CHECK(c.load() && c.create("two") && c.slots()[0].id == "slot-2", "a lost list does not reuse slot folders");

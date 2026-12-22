@@ -96,6 +96,9 @@ static volatile int32_t save_writers, save_dirty;
 static volatile int64_t save_changed_ns;
 static void save_wait_commit(void);
 static void save_touched(void) {
+    // The time is stamped before the wait too: a retry of a failed commit that claimed just after the wait looked
+    // then sees the change and keeps off (work_kept).
+    plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     save_wait_commit();   // every change to save data comes here first: none lands in a commit's snapshot
     plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     plat_xchg32(&save_dirty, 1);

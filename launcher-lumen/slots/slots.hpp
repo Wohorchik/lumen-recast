@@ -86,6 +86,9 @@ public:
     // Finishes or rolls back imports a crash interrupted (load() calls it; call again before starting the game).
     // Returns what was done or went wrong, empty when nothing.
     std::string recover();
+    // The same for one folder that no list names (slots.txt could not be read): false when it could not be settled.
+    bool broken() const { return broken_; }
+    bool recover_folder(const std::filesystem::path &folder, std::string *note);
     const std::string &recovery_note() const { return recovery_; }   // what load() had to finish or roll back
     bool import_unfinished(const std::string &id) const;              // a journal recover() could not settle
 
