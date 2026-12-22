@@ -28,6 +28,7 @@
 #include "ui/menu.h"
 #include "vk.h"
 #include "vk_fg_inputs.h"
+#include "vk_slfg.h"
 
 #define FRAMES 2
 #define MAX_IMAGES 16
@@ -296,7 +297,9 @@ static void flip_locked(void) {
                            .pWaitSemaphores = &g_render_done[g_flip_idx], .swapchainCount = 1, .pSwapchains = &g_sc,
                            .pImageIndices = &g_flip_idx};
     vk_queue_lock();
+    slfg_present_mark(0);   // TOTK_FRAMEGEN: Reflex's present markers of the frame (vk_slfg.cpp)
     VkResult r = vkQueuePresentKHR(vk_ctx()->gfx_queue, &pi);
+    slfg_present_mark(1);
     vk_queue_unlock();
     vk_device_fault_report(r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) plat_xchg32(&g_dirty, 1);
@@ -625,6 +628,36 @@ void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]) {
     out[0] = (dw - out[2]) / 2, out[1] = (dh - out[3]) / 2;
 }
 
+// TOTK_FRAMEGEN >= 2: this present's frame generation inputs (vk_fg_inputs.c) handed to DLSS-G (vk_slfg.cpp). A frame
+// without them (no scene, no camera, no HUD-less picture in the window's encoding) still gets its markers: NULL.
+static void fg_dlssg_frame(VkCommandBuffer cb) {
+    const FgFrame *f = vk_fg_inputs_current();
+    if (!f || !f->scene || !f->window_ok || !f->cam.ok || !f->cam.proj_ok || !f->cam.prev_ok) {
+        static int said;
+        if (f && !said++)
+            rt_log("framegen: a frame without inputs (scene %d, window picture %d, camera %d, projection %d, history %d): %s",
+                   f->scene, f->window_ok, f->cam.ok, f->cam.proj_ok, f->cam.prev_ok, f->window_why ? f->window_why : "-");
+        slfg_frame(cb, NULL);
+        return;
+    }
+    SlfgFrame s;
+    memset(&s, 0, sizeof s);
+    memcpy(s.proj, f->cam.proj, sizeof s.proj);
+    memcpy(s.clip_to_prev, f->cam.clip_to_prev, sizeof s.clip_to_prev);
+    memcpy(s.prev_to_clip, f->cam.prev_to_clip, sizeof s.prev_to_clip);
+    memcpy(s.pos, f->cam.pos, sizeof s.pos), memcpy(s.right, f->cam.right, sizeof s.right);
+    memcpy(s.up, f->cam.up, sizeof s.up), memcpy(s.fwd, f->cam.fwd, sizeof s.fwd);
+    s.near_z = f->cam.near_z, s.far_z = f->cam.far_z, s.fov_y = f->cam.fov_y, s.aspect = f->cam.aspect;
+    s.jx = f->jx, s.jy = f->jy, s.mv_scale[0] = f->mv_scale[0], s.mv_scale[1] = f->mv_scale[1];
+    s.reset = f->reset, s.depth_inv = f->depth_inv;
+    s.depth = f->depth, s.mv = f->mv, s.hudless = f->window;
+    s.depth_view = f->depth_view, s.mv_view = f->mv_view, s.hudless_view = f->window_view;
+    s.depth_format = f->depth_format, s.mv_format = f->mv_format, s.hudless_format = f->window_format;
+    s.depth_usage = f->depth_usage, s.mv_usage = f->mv_usage, s.hudless_usage = f->window_usage;
+    s.rw = f->rw, s.rh = f->rh, s.ow = f->ow, s.oh = f->oh;
+    slfg_frame(cb, &s);
+}
+
 static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4], int defer) {
     int general = layout == VK_IMAGE_LAYOUT_GENERAL;
     gfx_window_start();
@@ -751,6 +784,7 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
     // TOTK_FG_INPUTS: the HUD-less picture through this same crop, bars and blit (nothing recorded when off)
     vk_fg_inputs_present(cb, dst, (uint32_t)w, (uint32_t)h, rect, to, g_sc_ext, g_sc_fmt,
                          graded != VK_NULL_HANDLE || g_sc_hdr || !general, fsr);
+    if (slfg_active()) fg_dlssg_frame(cb);   // TOTK_FRAMEGEN: DLSS-G's tags and markers for this frame
     // last: the image's layout, and the stage and access of its last write, as each step leaves it
     VkImageLayout last = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     VkPipelineStageFlags2 last_stage = VK_PIPELINE_STAGE_2_TRANSFER_BIT;

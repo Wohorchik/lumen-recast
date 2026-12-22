@@ -654,6 +654,10 @@ static void tab_screen(float scale) {
     static const UiTextId chars[] = {UI_MENU_DLSS_CHARS_OFF, UI_MENU_DLSS_CHARS_LIGHT, UI_MENU_DLSS_CHARS_MEDIUM,
                                      UI_MENU_DLSS_CHARS_FULL};
     opt_choice("TOTK_DLSS_CHAR_MASK", UI_MENU_DLSS_CHARS, chars, 4, UI_MENU_DLSS_CHARS_DESC);
+    // Frame generation: interposer mode is set up at device creation, so the value applies after a restart (cfg.c RESTART).
+    static const char *const framegen[] = {"0", "2"};
+    const char *framegen_names[] = {menu_text(UI_MENU_OFF), "2x"};
+    opt_choice_list("TOTK_FRAMEGEN", UI_MENU_FRAMEGEN, framegen, framegen_names, 2, UI_MENU_FRAMEGEN_DESC);
     opt_toggle("TOTK_FXAA", UI_MENU_FXAA, UI_MENU_FXAA_DESC);
     rows_color();
     opt_group(UI_MENU_HDR_GROUP);

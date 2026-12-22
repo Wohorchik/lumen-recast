@@ -45,7 +45,7 @@ static const char *const known[] = {
     "COLOR_PRESET", "COLOR_SATURATION", "CORE_DIAG", "CRIT", "CRIT_OUT", "CV_TRACE_KEY",
     "DEMOTE", "DEPTH_ONLY", "DESC_TEMPLATE", "DESWIZZLE", "DEVICE_PROFILE", "DIRTY_CENSUS", "DISCORD_APP_ID", "DISCORD_IMAGE", "DISCORD_RPC", "DLAA", "DLAA_JITTER", "DLAA_MV", "DLAA_MASKDEBUG", "DLAA_MVDEBUG", "DLAA_OBJMV", "DLAA_SURVEY", "DLAA_TIMES", "DLSS", "DLSS_CHAR_MASK", "DLSS_LOD_BIAS", "DLSS_PRESET", "DLSS_REACTIVE", "DONE_FIRST", "DUMP", "DUMP_BUF", "DUMP_DIR", "DUMP_FRAMES", "DUMP_SSBO",
     "DUMP_LOG", "DUMP_LUT_ONLY", "DUMP_TEX", "DYN_DELTA", "EXEFS", "FEEDBACK", "FG_INPUTS", "FG_INPUTS_DIR", "FG_INPUTS_DUMP", "FG_INPUTS_SHOW", "FIX_C0", "FIX_ZERO", "FLIGHT", "FLIGHT_AT", "FLIGHT_DIR", "FLIGHT_FRAMES",
-    "FLIGHT_SPIKE_MS", "FT_LOG", "FLIGHT_THUMBS", "FLUSH_SPAN", "FPS60", "FPS_LIMIT", "FRAME_QUEUE",
+    "FLIGHT_SPIKE_MS", "FT_LOG", "FLIGHT_THUMBS", "FLUSH_SPAN", "FPS60", "FPS_LIMIT", "FRAME_QUEUE", "FRAMEGEN", "FRAMEGEN_ASSUME_FOCUS", "FRAMEGEN_OBS", "FRAMEGEN_VERBOSE",
     "FREEZE_IDLE", "FREE_CORES",
     "FULLSCREEN", "FXAA", "GPL", "GPL_DRAW_BUILD", "GPU", "GPU_INDEX", "GPU_NAME", "HDR", "HDR_GAME_NITS", "HDR_HUE",
     "HDR_PEAK_NITS", "HDR_UI_NITS", "HIGHFPS_FIX", "HOST_LIBC", "INPUT", "INPUT_RECORD", "INPUT_SCRIPT", "LANG", "LIB_PREBUILD",
@@ -79,7 +79,7 @@ static const struct { const char *key, *section; } sections[] = {
     {"COLOR_BRIGHTNESS", "display"}, {"COLOR_CONTRAST", "display"}, {"COLOR_SATURATION", "display"},
     {"COLOR_GAMMA", "display"}, {"HDR", "display"}, {"HDR_PEAK_NITS", "display"}, {"HDR_GAME_NITS", "display"},
     {"HDR_UI_NITS", "display"}, {"HDR_HUE", "display"}, {"SHADOW_RES", "display"},
-    {"DLAA", "display"}, {"DLSS", "display"}, {"DLSS_PRESET", "display"}, {"DLSS_CHAR_MASK", "display"}, {"FXAA", "display"},
+    {"DLAA", "display"}, {"DLSS", "display"}, {"DLSS_PRESET", "display"}, {"DLSS_CHAR_MASK", "display"}, {"FXAA", "display"}, {"FRAMEGEN", "display"},
     {"DEVICE_PROFILE", "display"}, {"ASSUME_FOCUS", "display"},
     {"DISCORD_RPC", "discord"}, {"DISCORD_APP_ID", "discord"}, {"DISCORD_IMAGE", "discord"},
     {"SHADOW_SCALE", "display"}, {"ZA_RES", "display"},
@@ -126,7 +126,7 @@ static const CfgMeta metas[] = {
     {"DLAA", "1", "0|1", RESTART}, {"DLSS", "dlaa", "dlaa|quality|balanced|performance|ultra_performance", LIVE},
     {"DLSS_PRESET", "default", "default|k|j", LIVE},
     {"DLSS_CHAR_MASK", "65", "0|35|65|100", LIVE}, {"DLSS_LOD_BIAS", "0", "-1..0", LIVE},
-    {"FXAA", "1", "0|1", LIVE},
+    {"FXAA", "1", "0|1", LIVE}, {"FRAMEGEN", "0", "0|1|2|3|4", RESTART},
     {"ASPECT", "fit", "fit|stretch", LIVE}, {"MOVIE_ASPECT", "keep", "keep|stretch", LIVE},
     {"ULTRAWIDE", "0", "0|1", RESTART},   // za_res.c: Hor+ on a window wider than 16:9, the interface in a 16:9 box
     {"ANISO", "game", "game|2|4|8|16", RESTART},   // vk_texture.c sampler_features
