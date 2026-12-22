@@ -20,7 +20,7 @@ assert set(zi.STYLES) == {'pc', 'ps', 'ps-label', 'xbox', 'xbox-label'}
 x, xl = zi.STYLES['xbox'], zi.STYLES['xbox-label']
 assert [xl[r][1] for r in 'A B X Y'.split()] == ['A', 'B', 'X', 'Y']
 assert [x[r][1] for r in 'A B X Y'.split()] == ['B', 'A', 'Y', 'X']
-assert xl['ZL'] == ('text', 'LT') and xl['R'] == ('text', 'RB') and xl['PLUS'] == ('sym', 'menu')
+assert xl['ZL'] == ('text', 'LT') and xl['R'] == ('text', 'RB') and xl['PLUS'] == ('sym', 'options')
 assert zi.STYLES['ps-label']['A'] == ('sym', 'cross') and zi.STYLES['ps']['A'] == ('sym', 'circle')
 
 # A survey entry per icon: 32x32 BC5 (fmt 0x1e01, 16 bytes a block), one GOB per block (lay 0): 2 GOBs wide = 1024 bytes

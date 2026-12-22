@@ -148,7 +148,6 @@ static const Choice kPrompts[] = {{"nintendo", "Nintendo (как в игре)"},
                                   {"ps", "PlayStation"},
                                   {"pc", "Клавиатура и мышь"},
                                   {"auto", "Авто (по геймпаду)"}};
-                                  {"pc", "Клавиатура и мышь"}};
 static const Choice kPadLayout[] = {{"auto", "Авто (по паду)"}, {"xbox", "Xbox: A снизу"},
                                     {"nintendo", "Nintendo: A справа"}};
 static const Choice kChannels[] = {{"stereo", "Стерео"}, {"5.1", "5.1"}, {"auto", "Как в Windows"}};
@@ -194,7 +193,6 @@ static Item g_items[] = {
      "1"},
     {"prompts", "input", P_INPUT, K_CHOICE, "Значки подсказок",
      "Авто — по геймпаду при запуске игры, без него клавиатура.", CH(kPrompts), 0, 0, "nintendo"},
-     "Для клавиатуры — «Клавиатура и мышь». При запуске.", CH(kPrompts), 0, 0, "nintendo"},
     {"pad_layout", "input", P_INPUT, K_CHOICE, "Раскладка геймпада",
      "Авто: A на кнопке с буквой A; у Nintendo-пада справа.", CH(kPadLayout), 0, 0, "auto"},
     {"volume", "audio", P_AUDIO, K_INT, "Громкость", "Поверх громкости игры.", nullptr, 0, 0, 100, "100"},
