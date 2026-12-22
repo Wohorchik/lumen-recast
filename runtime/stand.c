@@ -167,7 +167,8 @@ static int capture_on(void) {
 }
 
 void nvn_stand_submit(const uint64_t *handles, int n) {
-    if (!capture_on() || (!armed && !__atomic_load_n(&dumping, __ATOMIC_ACQUIRE))) return;
+    // dumping is read first: it is cleared only after armed is set, so a submission cannot see both as 0.
+    if (!capture_on() || (!__atomic_load_n(&dumping, __ATOMIC_ACQUIRE) && !armed)) return;
     plat_mutex_lock(&cap_lock);   // waits here, ahead of the GPU submit, while the starting state is being saved
     if (!armed) { plat_mutex_unlock(&cap_lock); return; }
     uint64_t t0 = plat_now_ms();
@@ -292,6 +293,7 @@ int nvn_stand_play(const char *dir) {
     FILE *f = fopen(path, "rb");
     if (!f) rt_fatal("stand: cannot read %s", path);
     setvbuf(f, NULL, _IOFBF, 4u << 20);
+    if (gfx_replay_async()) rt_fatal("stand: play needs TOTK_REPLAY_ASYNC=0");
     uint64_t t0 = plat_now_ms();
     StandHdr h, mine;
     stand_r(f, &h, sizeof h);

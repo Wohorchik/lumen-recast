@@ -2717,7 +2717,7 @@ void vk_stand_pools_load(FILE *f) {
         uint64_t key = (uintptr_t)old->key;
         Done *d = nvn_hm_get(&applied, &key);
         if (d) memset(&d->p, 0, sizeof d->p);
-        vk_pool_fini(old->key);
+        vk_pool_fini((pool_t *)old->key);
     }
     for (int virt = 0; virt < 2; virt++)
         for (uint32_t i = 0; i < n; i++) {
