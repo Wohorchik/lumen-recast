@@ -17,7 +17,7 @@
 //   --script <file>       drive the screens off screen (no window; the player's mouse and focus are not touched); needs
 //                         --dir with a copy of the game folder. Lines: click X Y, text <chars>, wheel X Y <steps>, wait <frames>,
 //                         shot <file.png>. --size/--scale/--page as for --screenshot, --result <file> gets the log.
-//                         Explorer, file pickers, message boxes and starting the game are only logged, not done.
+//                         Explorer, file pickers, message boxes, setup, reports and starting the game are only logged.
 //   --smoke <N>           run the windowed path (Win32 + swap chain) for N frames without showing the window
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -1761,6 +1761,7 @@ static bool pick_file(int which, std::wstring *out) {
 static std::wstring ooz_path() { return g_root + L"\\build\\lumen-prepare\\ooz\\ooz.pyd"; }
 
 static void setup_start() {
+    if (blocked("setup start", nullptr)) return;   // it would run the installer
     std::wstring tail = L" --base \"" + g_pick[0].path + L"\" --update \"" + g_pick[1].path + L"\" --keys \"" +
                         g_pick[2].path + L"\"";
     if (g_su_ooz && !file_exists(ooz_path())) tail += L" --ooz-consent";
@@ -2094,6 +2095,10 @@ static void frame(ImVec2 size, float s) {
 // Builds the report of one session with installer\report_collect.py (the bundled Python, no network). Returns the ZIP
 // path, or "" with the reason in *why. Dumps are included only when the player chose the extended level.
 static std::wstring build_report(const std::wstring &session, const wchar_t *level, std::wstring *why) {
+    if (blocked("report", nullptr)) {   // it would run Python
+        *why = L"Тестовый режим: отчёт не собирается.";
+        return L"";
+    }
     const std::wstring &dir = g_game.dir;
     std::wstring py = exe_dir() + L"\\python\\python.exe";
     std::wstring script = exe_dir() + L"\\installer\\report_collect.py";
