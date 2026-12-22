@@ -151,7 +151,7 @@ def generate(romfs_bin, index_json, out, mods, lang):
     # a folder without a manifest is not loaded: a run that stops half way leaves the game's own places
     (root / 'manifest.tsv').unlink(missing_ok=True)
     (root / STAMP).unlink(missing_ok=True)
-    done, lines, from_mods = set(), [], []
+    done, lines, from_mods, skipped = set(), [], [], []
 
     def write(path, data, layout, edit):
         data = patch(data, layout, edit)
@@ -177,7 +177,8 @@ def generate(romfs_bin, index_json, out, mods, lang):
             try:
                 write(path, data, layout, edit)
             except Exception as e:   # another layout or no archive at all: the mod's file is served as it is
-                print(f'warning: {source} keeps the Switch places ({type(e).__name__}: {e})', file=sys.stderr)
+                skipped.append(f'warning: {source} keeps the Switch places ({type(e).__name__}: {e})\n')
+                print(skipped[-1], end='', file=sys.stderr)
                 continue
             from_mods.append(f'{path}\t{hashlib.sha256(data).hexdigest()}\n')
         else:
@@ -187,6 +188,7 @@ def generate(romfs_bin, index_json, out, mods, lang):
                if not any(fnv64(f'ui/data/{folder}/{stem}{suffix}.arc') in done for suffix in LANGS)]
     if missing:
         sys.exit(f'not found in this RomFS: {", ".join(missing)}')
+    (root / 'skipped.txt').write_text(''.join(skipped), encoding='utf-8')   # repeated by later up-to-date runs
     (root / 'mods.tsv').write_text(''.join(sorted(from_mods)), newline='\n')
     # written last: a folder without a manifest is not loaded
     (root / 'manifest.tsv').write_text(''.join(sorted(lines)), newline='\n')
@@ -314,7 +316,8 @@ def sync(game_dir):
     stamp = stamp.hexdigest() + '\n'
     root = out / FOLDER
     if (root / 'manifest.tsv').is_file() and (root / STAMP).is_file() and (root / STAMP).read_text() == stamp:
-        return 'move places up to date'
+        skipped = root / 'skipped.txt'
+        return 'move places up to date\n' + (skipped.read_text(encoding='utf-8') if skipped.is_file() else '')
     sys.path.insert(0, str(ooz_dir))
     generate(str(romfs_bin), str(index_json), out, mods, lang)
     (root / STAMP).write_text(stamp, newline='\n')

@@ -76,6 +76,7 @@ class Generate(unittest.TestCase):
             manifest = (Path(tmp) / m.FOLDER / 'manifest.tsv').read_text()
             self.assertEqual(len(manifest.splitlines()), len(m.LAYOUTS) - 1)
             self.assertNotIn('box_top_00', manifest)
+            self.assertIn('box_top_00', (Path(tmp) / m.FOLDER / 'skipped.txt').read_text())
             self.assertEqual((Path(tmp) / m.FOLDER / 'mods.tsv').read_text(), '')
 
 
@@ -118,7 +119,7 @@ class Sync(unittest.TestCase):
         mods, lang = self.calls[-1]
         self.assertEqual([p.relative_to(self.game).parts[1] for p in mods], ['b', 'a'])
         self.assertEqual(lang, 'eng')
-        self.assertEqual(self.sync(), 'move places up to date')
+        self.assertEqual(self.sync(), 'move places up to date\n')
         self.put(f'mods/b/romfs/{arc}', b'changed')
         self.assertEqual(self.sync(), 'move places written')
         self.put('lumen.ini', b'lang = fr-CA\n')
