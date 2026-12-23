@@ -2412,13 +2412,11 @@ static void fiber_dump(int n) {
 }
 static PlatMutex g_fiber_lock = PLAT_MUTEX_INIT;
 
-static Fiber *fiber_find(uint64_t addr) {
-    Fiber *f = NULL;
-    plat_mutex_lock_shared(&g_fiber_lock);
-    for (int i = 0; i < FIBER_MAX && !f; i++)
-        if (g_fibers[i] && g_fibers[i]->addr == addr) f = g_fibers[i];
-    plat_mutex_unlock_shared(&g_fiber_lock);
-    return f;
+// g_fiber_lock held.
+static Fiber *fiber_find_locked(uint64_t addr) {
+    for (int i = 0; i < FIBER_MAX; i++)
+        if (g_fibers[i] && g_fibers[i]->addr == addr) return g_fibers[i];
+    return NULL;
 }
 
 static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to);
@@ -2430,21 +2428,53 @@ static void fiber_yield_core(RtThread *t) {
     core_back_t(t, &away);
 }
 
-// Wait for a fiber that was just switched away from to be released (fiber_resumed on the next context clears `running`
-// only after the host stack swap, so once it reads 0 nobody uses the fiber's host stack or Cpu any more). Returns 1 when
-// the fiber is idle, 0 after 200 ms (it really is running somewhere). Called without G; gives its virtual core away.
-// It takes `running` (CAS 0 -> 1) so that a SwitchToFiber that finds the fiber later waits instead of entering it while
-// it is re-initialized or freed; InitializeFiber clears the flag at its end, FinalizeFiber frees the fiber.
-static int fiber_wait_idle(RtThread *t, Fiber *f) {
+// The fiber at addr with `running` taken (CAS 0 -> 1), or NULL when there is none. Lookup and claim happen under the
+// table lock: FinalizeFiber removes the fiber under that lock and then waits for `running`, so it cannot free a fiber
+// between another thread finding it and taking it.
+// A fiber that queued itself for another thread (a job system's wait list) and then switched away is still `running`
+// until the thread that took over runs fiber_resumed and releases it, a window of a few microseconds that the guest
+// does not see on hardware (the switch itself saves the registers). With wait, a thread that picks the fiber up in that
+// window waits for the release instead of dying; a fiber that really is running somewhere stays running, and that is
+// still fatal after 200 ms. The lock is dropped between tries, and the virtual core is given away.
+static Fiber *fiber_claim(RtThread *t, uint64_t addr, int wait, const char *what) {
     uint64_t end = 0;
     for (int spins = 0;; spins++) {
         int idle = 0;
-        if (__atomic_compare_exchange_n(&f->running, &idle, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return 1;
+        plat_mutex_lock_shared(&g_fiber_lock);
+        Fiber *f = fiber_find_locked(addr);
+        int got = f && __atomic_compare_exchange_n(&f->running, &idle, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+        plat_mutex_unlock_shared(&g_fiber_lock);
+        if (!f) return NULL;
+        if (got) {
+            if (spins >= 64) rt_log("%s(%#llx): waited for the fiber's hand-over (%d spins)", what, (unsigned long long)addr, spins);
+            return f;
+        }
+        if (!end) end = kern_now_ns() + 200000000ull;   // 200 ms
+        if (!wait || (spins >= 64 && kern_now_ns() > end))
+            rt_fatal("%s(%#llx): the fiber is running", what, (unsigned long long)addr);
+        if (spins < 64) plat_pause();
+        else fiber_yield_core(t);   // the thread that still holds the fiber may be waiting for a virtual core
+    }
+}
+
+// A fiber already out of the table (FinalizeFiber): wait for whoever still holds it.
+static void fiber_wait_idle(RtThread *t, Fiber *f, const char *what) {
+    uint64_t end = 0;
+    for (int spins = 0;; spins++) {
+        int idle = 0;
+        if (__atomic_compare_exchange_n(&f->running, &idle, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return;
         if (!end) end = kern_now_ns() + 200000000ull;
-        else if (spins >= 64 && kern_now_ns() > end) return 0;
+        else if (spins >= 64 && kern_now_ns() > end) rt_fatal("%s(%#llx): the fiber is running", what, (unsigned long long)f->addr);
         if (spins < 64) plat_pause();
         else fiber_yield_core(t);
     }
+}
+
+// SwitchToFiber's target. TOTK_FIBER_HANDOVER=0: no wait, the original fatal at the first busy fiber.
+static Fiber *fiber_claim_switch(RtThread *t, uint64_t addr) {
+    static int handover = -1;
+    if (handover < 0) { const char *e = cfg_get("TOTK_FIBER_HANDOVER"); handover = !(e && !strcmp(e, "0")); }
+    return fiber_claim(t, addr, handover, "SwitchToFiber");
 }
 
 // After a host fiber switch: release the context left behind, and finish an ExitThread issued on a fiber.
@@ -2472,13 +2502,15 @@ static void fiber_main(void *p) {
     f->state = F_DONE;
     fiber_note(now, FE_RETURN, f->addr, next, 0);
     Fiber *n = NULL;
-    if (next && !(n = fiber_find(next)))
+    if (next == f->addr) rt_fatal("SwitchToFiber(%#llx): the fiber has finished", (unsigned long long)next);
+    if (next && !(n = fiber_claim_switch(now, next)))
         rt_fatal("fiber %#llx returned %#llx, which is not an initialized fiber", (unsigned long long)f->addr,
                  (unsigned long long)next);
     fiber_switch_to(now, c, n);   // NULL: back to the thread's own context
     rt_fatal("fiber %#llx resumed after it finished", (unsigned long long)f->addr);
 }
 
+// to: claimed by the caller (fiber_claim_switch), NULL for the thread's own context.
 static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
     if (!t->base_fiber) {
         t->base_fiber = plat_fiber_self();
@@ -2486,28 +2518,6 @@ static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
     }
     Cpu *dst = to ? to->cpu : t->cpu;
     if (to) {
-        if (to->state == F_DONE) rt_fatal("SwitchToFiber(%#llx): the fiber has finished", (unsigned long long)to->addr);
-        // Hand-over: a fiber that queued itself for another thread (a job system's wait list) and then switched away
-        // is still `running` until the thread that took over runs fiber_resumed and releases it, a window of a few
-        // microseconds that the guest does not see on hardware (the switch itself saves the registers). A thread that
-        // picks the fiber up in that window waits for the release instead of dying; a fiber that really is running
-        // somewhere stays running, and that is still fatal after the wait.
-        uint64_t spin_end = 0;
-        int spins_total = 0;
-        for (int spins = 0;; spins++) {
-            spins_total = spins;
-            int idle = 0;
-            if (__atomic_compare_exchange_n(&to->running, &idle, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) break;
-            static int handover = -1;   // TOTK_FIBER_HANDOVER=0: no wait, the original fatal at the first busy fiber
-            if (handover < 0) { const char *e = cfg_get("TOTK_FIBER_HANDOVER"); handover = !(e && !strcmp(e, "0")); }
-            if (!handover) rt_fatal("SwitchToFiber(%#llx): the fiber is running", (unsigned long long)to->addr);
-            if (!spin_end) spin_end = kern_now_ns() + 200000000ull;   // 200 ms
-            else if (spins >= 64 && kern_now_ns() > spin_end)
-                rt_fatal("SwitchToFiber(%#llx): the fiber is running", (unsigned long long)to->addr);
-            if (spins < 64) plat_pause();
-            else fiber_yield_core(t);   // the thread that still holds the fiber may be waiting for a virtual core
-        }
-        if (spins_total >= 64) rt_log("SwitchToFiber(%#llx): waited for the fiber's hand-over (%d spins)", (unsigned long long)to->addr, spins_total);
         if (to->state == F_DONE) {
             __atomic_store_n(&to->running, 0, __ATOMIC_RELEASE);
             rt_fatal("SwitchToFiber(%#llx): the fiber has finished", (unsigned long long)to->addr);
@@ -2540,26 +2550,31 @@ static void fiber_switch_to(RtThread *t, const Cpu *from, Fiber *to) {
 // InitializeFiber(x0 FiberType*, x1 function, x2 argument, x3 stack, x4 stack size, w5 flags)
 void kern_fiber_initialize(Cpu *c) {
     uint64_t addr = c->x[0];
-    Fiber *f = fiber_find(addr);
-    if (f && !fiber_wait_idle(tcur, f)) rt_fatal("InitializeFiber(%#llx): the fiber is running", (unsigned long long)addr);
-    if (!f) {
+    // An existing fiber is claimed; a new one enters the table already claimed, so that nobody takes it half made.
+    Fiber *f;
+    while (!(f = fiber_claim(tcur, addr, 1, "InitializeFiber"))) {
         f = calloc(1, sizeof *f);
         Cpu *fc = plat_aligned_alloc(sizeof(Cpu), 64);
         if (!f || !fc) rt_fatal("kernel: fiber allocation");
         f->cpu = fc;
+        f->addr = addr;
+        f->running = 1;
         plat_mutex_lock(&g_fiber_lock);
-        int i = 0;
-        while (i < FIBER_MAX && g_fibers[i]) i++;
-        if (i == FIBER_MAX) rt_fatal("kernel: more than %d fibers", FIBER_MAX);
-        g_fibers[i] = f;
+        int raced = fiber_find_locked(addr) != NULL, i = 0;
+        if (!raced) {
+            while (i < FIBER_MAX && g_fibers[i]) i++;
+            if (i == FIBER_MAX) rt_fatal("kernel: more than %d fibers", FIBER_MAX);
+            g_fibers[i] = f;
+        }
         plat_mutex_unlock(&g_fiber_lock);
-    } else if (f->host) {
-        plat_fiber_free(f->host);
+        if (!raced) break;
+        plat_aligned_free(fc);   // another thread inserted this address first: claim that one
+        free(f);
     }
+    if (f->host) plat_fiber_free(f->host);
     memset(f->cpu, 0, sizeof *f->cpu);
     rt_fpcr_threshold(f->cpu);
     f->cpu->excl_addr = ~0ull;
-    f->addr = addr;
     f->func = c->x[1];
     f->arg = c->x[2];
     f->stack = c->x[3];
@@ -2568,7 +2583,7 @@ void kern_fiber_initialize(Cpu *c) {
     f->host = plat_fiber_new(HOST_STACK, fiber_main, f);
     fiber_note(tcur, FE_INIT, f->func, addr, c->x[30]);
     if (!f->host) rt_fatal("kernel: cannot create a host fiber");
-    __atomic_store_n(&f->running, 0, __ATOMIC_RELEASE);   // taken by fiber_wait_idle: free once host and state are set
+    __atomic_store_n(&f->running, 0, __ATOMIC_RELEASE);   // claimed above: free once host and state are set
 }
 
 // FinalizeFiber(x0 FiberType*)
@@ -2584,7 +2599,7 @@ void kern_fiber_finalize(Cpu *c) {
     plat_mutex_unlock(&g_fiber_lock);
     if (!f) rt_fatal("FinalizeFiber(%#llx): not an initialized fiber", (unsigned long long)addr);
     fiber_note(tcur, FE_FINAL, 0, addr, c->x[30]);
-    if (!fiber_wait_idle(tcur, f)) rt_fatal("FinalizeFiber(%#llx): the fiber is running", (unsigned long long)addr);
+    fiber_wait_idle(tcur, f, "FinalizeFiber");   // out of the table: no new claim can come
     plat_fiber_free(f->host);
     rt_sj_forget(f->cpu);   // as in thr_free
     plat_aligned_free(f->cpu);
@@ -2603,9 +2618,9 @@ void kern_fiber_switch(Cpu *c) {
         if (t->fiber) fiber_switch_to(t, c, NULL);
         return;
     }
-    Fiber *to = fiber_find(c->x[0]);
+    if (t->fiber && t->fiber->addr == c->x[0]) return;   // already running it: a claim would never succeed
+    Fiber *to = fiber_claim_switch(t, c->x[0]);
     if (!to) rt_fatal("SwitchToFiber(%#llx): not an initialized fiber", (unsigned long long)c->x[0]);
-    if (to == t->fiber) return;
     fiber_switch_to(t, c, to);
 }
 
