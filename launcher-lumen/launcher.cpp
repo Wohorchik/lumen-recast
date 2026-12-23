@@ -165,6 +165,9 @@ static const Choice kPrompts[] = {{"nintendo", "Nintendo (как в игре)"},
                                   {"ps", "PlayStation"},
                                   {"pc", "Клавиатура и мышь"},
                                   {"auto", "Авто (по геймпаду)"}};
+static const Choice kPadLayout[] = {{"auto", "Авто"},
+                                    {"xbox", "По надписям (A и крест снизу)"},
+                                    {"nintendo", "По положению (как на Switch)"}};
 static const Choice kChannels[] = {{"stereo", "Стерео"}, {"5.1", "5.1"}, {"auto", "Как в Windows"}};
 
 #define CH(a) a, (int)(sizeof a / sizeof *a)
@@ -211,6 +214,9 @@ static Item g_items[] = {
      "1"},
     {"prompts", "input", P_INPUT, K_CHOICE, "Значки подсказок",
      "Авто — по геймпаду при запуске игры, без него клавиатура.", CH(kPrompts), 0, 0, "nintendo"},
+    {"pad_layout", "input", P_INPUT, K_CHOICE, "Раскладка кнопок",
+     "Какая кнопка геймпада — A. Ромб приёмов в бою меняется после перезапуска игры.", CH(kPadLayout), 0, 0,
+     "auto"},
     {"volume", "audio", P_AUDIO, K_INT, "Громкость", "Поверх громкости игры.", nullptr, 0, 0, 100, "100"},
     {"audio_channels", "audio", P_AUDIO, K_CHOICE, "Каналы", "Применяется при запуске.", CH(kChannels), 0, 0,
      "stereo"},
@@ -329,6 +335,9 @@ static void load_model() {
     for (int i = 0; i < kItemCount; i++)
         if (!strcmp(g_items[i].key, "prompts") && g_items[i].loaded.empty() && legacy_xbox_prompts())
             g_items[i].loaded = g_items[i].value = "xbox";
+    for (int i = 0; i < kItemCount; i++)
+        if (!strcmp(g_items[i].key, "pad_layout") && g_items[i].loaded == "xbox_prompts")
+            g_items[i].loaded = g_items[i].value = "nintendo";
     // Z-A runs at 30 or 60: another rate in the file (display, 120) gives 60, shown so and left as written.
     for (int i = 0; i < kItemCount; i++)
         if (!strcmp(g_items[i].key, "fps_limit") && !g_items[i].loaded.empty() && g_items[i].loaded != "30")
@@ -368,6 +377,9 @@ static bool save_model(std::string *err) {
         if (it.value == it.loaded) continue;
         if (!strcmp(it.key, "prompts") && legacy_xbox_prompts())
             ini.set("pad_layout", "nintendo", "input");   // what cfg.c migrate reads it as; else reset keeps Xbox
+        std::string own;
+        if (!strcmp(it.key, "pad_layout") && legacy_xbox_prompts() && !ini.get("prompts", &own))
+            ini.set("prompts", "xbox", "input");   // the old line meant both: keep the prompts it gave
         if (it.value.empty()) ini.unset(it.key);
         else ini.set(it.key, it.value, it.section);
         if (!strcmp(it.key, "fps_limit") && (it.value == "30" || it.value == "60"))   // exact caps need FPS60 to match
@@ -561,6 +573,30 @@ static std::string prepare_why(DWORD code) {
     return why;
 }
 
+// The Z-A move diamonds of a pad played by label follow the mods and the language (tools/make_za_places.py): renewed
+// before the game starts when they changed, else done at once. A failure never stops the start (logs\places.log).
+static void refresh_move_places(const std::wstring &game_dir, std::vector<wchar_t> &env) {
+    const std::wstring py = exe_dir() + L"\\python\\python.exe", script = exe_dir() + L"\\tools\\make_za_places.py";
+    if (!file_exists(py) || !file_exists(script)) return;
+    std::wstring cmd = L"\"" + py + L"\" -X utf8 \"" + script + L"\" --game-dir \"" + game_dir + L"\"";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    SECURITY_ATTRIBUTES inherit = {sizeof inherit, nullptr, TRUE};
+    HANDLE log = CreateFileW((game_dir + L"\\logs\\places.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    STARTUPINFOW si = {};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = log;
+    PROCESS_INFORMATION pi = {};
+    if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                       env.data(), game_dir.c_str(), &si, &pi)) {
+        if (WaitForSingleObject(pi.hProcess, 60000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+}
 static Item *profile_item();
 
 static bool launch_game(std::string *err) {
@@ -673,6 +709,7 @@ static bool launch_game(std::string *err) {
     }
     env.push_back(0);
     if (env.size() == 1) env.push_back(0);
+    refresh_move_places(g.dir, env);   // with the game's environment: the settings it will see
 
     std::wstring exe = game_exe_in(g.dir);
     std::wstring cmd = L"\"" + exe + L"\"";
