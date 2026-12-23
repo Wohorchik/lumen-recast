@@ -276,6 +276,7 @@ static struct {
     uint32_t jframe;
     int jit_ok, jit_used, hold;  // jitter allowed this frame / a draw used it / frames left without it
     uint32_t jw, jow, jphases;  // the sizes and phase count of the last jitter step (vk_dlaa_stand_phase)
+    int jsub;                    // and whether it was for a scene smaller than the output
     uint64_t holds;
     // camera (vk_dlaa_draw) and motion vectors (mv_pass)
     uint64_t cam_addr;           // this frame's scene camera block (c4 of a scene draw's vertex stage), 0: none seen
@@ -1154,7 +1155,7 @@ static void next_jitter(uint32_t w, uint32_t ow) {
     float js = g_sub ? 1.0f : jscale;   // a scene smaller than the output needs the full sub-pixel jitter
     D.jx = (halton(i, 2) - 0.5f) * js, D.jy = (halton(i, 3) - 0.5f) * js;
     D.jit_ok = !D.hold && !nj;
-    D.jw = w, D.jow = ow, D.jphases = phases;
+    D.jw = w, D.jow = ow, D.jphases = phases, D.jsub = g_sub;
 }
 
 // stand.c (frame replay): the next frame replayed gets jitter phase i and no DLSS history, so its picture depends on the
@@ -1162,7 +1163,9 @@ static void next_jitter(uint32_t w, uint32_t ow) {
 uint32_t vk_dlaa_stand_phase(uint32_t i) {
     if (!D.jphases) return 0;
     D.hold = 0, D.reset = 1, D.cam_prev_ok = 0, D.jframe = i;
+    g_sub = D.jsub;   // the amplitude of the step the frame itself takes (a smaller scene jitters fully)
     next_jitter(D.jw, D.jow);
+    g_sub = 0;
     return D.jphases;
 }
 
