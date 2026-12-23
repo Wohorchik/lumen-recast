@@ -396,6 +396,24 @@ int nvn_stand_play(const char *dir) {
         snprintf(name, sizeof name, dry() ? "dry-pass%d.png" : pass == 0 ? "replay.png" : "replay-pass%d.png", pass);
         shot(&present, out, name);
     }
+    // Render time. The passes above read the file in between, so the GPU drops its clocks and each one meets another
+    // clock: here the same submission is replayed back to back with nothing in between. The picture is no longer
+    // compared, so what a repeat leaves in the targets does not matter. One-submission frames only.
+    if (subs == 1 && !dry()) {
+        static uint64_t h[8192];
+        _fseeki64(f, sub_at, SEEK_SET);
+        if (stand_r32(f) != 'S') rt_fatal("stand: bad record");
+        mem_load(f, 1);
+        vk_stand_pools_load(f);
+        vk_stand_slots_load(f);
+        int n = nvn_stand_handles_load(f, h, 8192);
+        for (int i = -20; i < 100; i++) {   // the first 20 warm the clocks up
+            uint64_t t = kern_now_ns();
+            gfx_backend()->submit(h, n);
+            gfx_backend()->finish();
+            if (i >= 0) rt_log("stand: timing %.3f ms", (double)(kern_now_ns() - t) / 1e6);
+        }
+    }
     fclose(f);
     fflush(stderr);
     return 0;
