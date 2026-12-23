@@ -45,6 +45,8 @@ typedef struct { uint64_t lo, hi; } Rng;
 typedef struct { uint64_t lo, hi, off; int dropped; } Reg;
 typedef struct { uint64_t lo, hi, fence; } Wrote;
 
+enum { PH_COLLECT, PH_SORT, PH_MERGE, PH_HOST, PH_DEVICE, PH_N };   // the phases of a capture, in order
+
 static struct {
     int mode;                   // rt_knob: 0 off, 1 on, 2 ab
     int on;                     // this submission has a snapshot
@@ -57,6 +59,7 @@ static struct {
     int nwr, cwr;
     // since the last summary
     uint64_t subs, regions, bytes, copy_ns, hits, drops, inflight, refused, off_subs;
+    uint64_t ph[PH_N], binds;   // copy_ns by phase, and the ranges collected before merging
     uint64_t early, v_regions, v_bytes, v_subs;   // TOTK_USNAP_VERIFY: installed early copies, regions and bytes the game rewrote after the submit
 } U;
 
@@ -73,6 +76,7 @@ typedef struct Snap {
     Reg *reg;
     uint8_t *host;        // TOTK_USNAP_VERIFY: a second read of the copied ranges, in host memory (the arena may be device memory)
     int nreg, early, filtered;   // filtered: capture already left out the ranges a GPU write in flight touches
+    uint64_t ph[PH_N], binds;
     uint64_t total, copy_ns, refused, inflight, done0;   // done0: the newest completed fence when the copy began
 } Snap;
 static int verify_on(void) {
@@ -266,6 +270,10 @@ static void summary(void) {
            "flight), %.1f refused (not an imported pool)",
            (unsigned long long)U.subs, (unsigned long long)U.off_subs, U.regions / s, U.bytes / s / 1024.0,
            U.copy_ns / s / 1e6, U.hits / s, U.drops / s, U.inflight / s, U.refused / s);
+    rt_log("vk_usnap: phases per submission: collect %.3f ms (%.0f ranges), sort %.3f, merge %.3f, read guest %.3f, "
+           "write device %.3f", U.ph[PH_COLLECT] / s / 1e6, U.binds / s, U.ph[PH_SORT] / s / 1e6,
+           U.ph[PH_MERGE] / s / 1e6, U.ph[PH_HOST] / s / 1e6, U.ph[PH_DEVICE] / s / 1e6);
+    memset(U.ph, 0, sizeof U.ph), U.binds = 0;
     if (U.early)
         rt_log("vk_usnap: %llu of them copied at the submit call%s", (unsigned long long)U.early,
                U.v_subs ? "" : "");
@@ -298,7 +306,9 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
     K.ncol = 0;
     for (int i = 0; i < n; i++)
         if (handles[i]) collect(nvn_op_first(handles[i]), 0);
+    uint64_t t1 = kern_now_ns(), binds = (uint64_t)K.ncol;
     sort_col();
+    uint64_t t2 = kern_now_ns();
     if (filter) wr_prune(vk_sync_fence_done());
     // merge, keeping only what lies wholly in one imported pool (and, filtered, no GPU write in flight touches)
     K.nreg = 0;
@@ -325,6 +335,7 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
         U.refused += refused, U.inflight += inflight;   // counters only: a racy tally is fine
         return NULL;
     }
+    uint64_t t3 = kern_now_ns();
     Arena *arena = arena_get(total);
     if (!arena) return NULL;
     uint8_t *dst = arena->map;
@@ -334,6 +345,7 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
     }
     for (int i = 0; i < K.nreg; i++)
         memcpy(dst + K.reg[i].off, (const void *)(uintptr_t)K.reg[i].lo, K.reg[i].hi - K.reg[i].lo);
+    uint64_t t4 = kern_now_ns();
     uint8_t *host = NULL;
     if (!filter && verify_on() && (host = malloc(total)))   // from guest memory again: the arena may be device memory, slow to read
         for (int i = 0; i < K.nreg; i++)
@@ -347,7 +359,9 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
     memcpy(sn->reg, K.reg, sizeof *sn->reg * (size_t)K.nreg);
     sn->host = host, sn->arena = arena, sn->nreg = K.nreg, sn->filtered = filter, sn->total = total, sn->early = !filter;
     sn->refused = refused, sn->inflight = inflight, sn->done0 = done0;
-    sn->copy_ns = kern_now_ns() - t0;
+    uint64_t t5 = kern_now_ns();
+    sn->ph[PH_COLLECT] = t1 - t0, sn->ph[PH_SORT] = t2 - t1, sn->ph[PH_MERGE] = t3 - t2, sn->ph[PH_HOST] = t4 - t3;
+    sn->ph[PH_DEVICE] = t5 - t4, sn->binds = binds, sn->copy_ns = t5 - t0;
     return sn;
 }
 
@@ -404,6 +418,8 @@ void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence) {
     U.snap = sn, U.reg = sn->reg, U.nreg = sn->nreg, U.arena = sn->arena;
     U.on = 1;
     U.refused += sn->refused, U.inflight += sn->inflight;
+    for (int i = 0; i < PH_N; i++) U.ph[i] += sn->ph[i];
+    U.binds += sn->binds;
     U.subs++, U.regions += (uint64_t)sn->nreg, U.bytes += sn->total, U.copy_ns += sn->copy_ns;
 }
 
