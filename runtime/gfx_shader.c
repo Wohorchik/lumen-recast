@@ -563,13 +563,15 @@ static int spirv_complete(const uint32_t *w, uint64_t n) {
 }
 
 // Reads <key>.spv and <key>.res.json from the pack (packed 1) or the loose files; NULL if either is missing or
-// malformed. iid: the input id, NULL when the caller sets it.
-static GfxShader *disk_load_from(const uint8_t key[32], const uint8_t *iid, int packed) {
+// malformed. iid: the input id, NULL when the caller sets it. stem: the loose files' name when it is not the key yet
+// (a translation the writer thread has not renamed), else NULL.
+static GfxShader *disk_load_from(const uint8_t key[32], const uint8_t *iid, int packed, const char *stem) {
     static volatile int32_t n_bad;
     char hex[65], p[PATH_CAP + 80];
     key_hex(key, hex);
+    if (!stem) stem = hex;
     uint64_t spv_size = 0, res_size = 0;
-    snprintf(p, PATH_CAP + 80, "%s/%s.res.json", cache_dir, hex);
+    snprintf(p, PATH_CAP + 80, "%s/%s.res.json", cache_dir, stem);
     uint8_t *res = packed ? pack_read(PACK_RES, key, &res_size) : read_file(p, &res_size);
     if (!res) return NULL;
     if (!reflection_valid((const char *)res, res_size)) {
@@ -578,7 +580,7 @@ static GfxShader *disk_load_from(const uint8_t key[32], const uint8_t *iid, int 
         free(res);
         return NULL;
     }
-    snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
+    snprintf(p, PATH_CAP + 80, "%s/%s.spv", cache_dir, stem);
     uint8_t *spv = packed ? pack_read(PACK_SPV, key, &spv_size) : read_file(p, &spv_size);
     uint32_t magic = 0;
     if (spv && spv_size >= 20) memcpy(&magic, spv, 4);
@@ -620,8 +622,8 @@ const GfxShader *gfx_shader_own(const uint32_t *spirv, uint64_t words, const cha
 // The pack, then the loose files (a newer translation of a key the pack holds a bad copy of); NULL when neither has a
 // valid pair (the caller translates again and writes loose files).
 static GfxShader *disk_load(const uint8_t key[32], const uint8_t *iid) {
-    GfxShader *s = pack_n ? disk_load_from(key, iid, 1) : NULL;
-    return s ? s : disk_load_from(key, iid, 0);
+    GfxShader *s = pack_n ? disk_load_from(key, iid, 1, NULL) : NULL;
+    return s ? s : disk_load_from(key, iid, 0, NULL);
 }
 
 // ---- request building
@@ -1365,26 +1367,115 @@ static void in_path(const uint8_t iid[32], char *p) {
     snprintf(p, PATH_CAP + 80, "%s/in/%s.in", cache_dir, hex);
 }
 
-// Stores the inputs of a translation unless they are stored already; the file appears whole (written, then renamed).
-static void in_store(const uint8_t iid[32], int stage, const uint8_t *control, const uint8_t *code, const Req *r,
-                     const GfxShaderAnswers *a) {
-    char p[PATH_CAP + 80], tmp[PATH_CAP + 120];
+// The .in file of a translation's inputs (the caller frees it), NULL when they are stored already or out of memory.
+static uint8_t *in_build(const uint8_t iid[32], int stage, const uint8_t *control, const uint8_t *code, const Req *r,
+                         const GfxShaderAnswers *a, size_t *size) {
+    char p[PATH_CAP + 80];
     in_path(iid, p);
-    if (pack_find(PACK_IN, iid) || file_exists(p)) return;
+    if (pack_find(PACK_IN, iid) || file_exists(p)) return NULL;
     GfxShaderAnswers zero = {0};
     InHeader h = {IN_MAGIC, IN_VERSION, (uint32_t)stage, r->length, r->c1_len, sizeof(GfxShaderAnswers)};
     size_t n = sizeof h + sizeof zero + CONTROL_SIZE + r->length + r->c1_len;
     uint8_t *buf = malloc(n), *o = buf;
-    if (!buf) return;
+    if (!buf) return NULL;
     memcpy(o, &h, sizeof h), o += sizeof h;
     memcpy(o, a ? a : &zero, sizeof zero), o += sizeof zero;
     memcpy(o, control, CONTROL_SIZE), o += CONTROL_SIZE;
     memcpy(o, code, r->length), o += r->length;
     if (r->c1_len) memcpy(o, r->c1, r->c1_len);
-    snprintf(tmp, PATH_CAP + 120, "%s/in", cache_dir);
-    mkdir_p(tmp);
+    *size = n;
+    return buf;
+}
+
+// Writes it; the file appears whole (written, flushed, then renamed).
+static void in_write(const uint8_t iid[32], const uint8_t *buf, size_t n) {
+    char p[PATH_CAP + 80], dir[PATH_CAP + 120];
+    in_path(iid, p);
+    snprintf(dir, sizeof dir, "%s/in", cache_dir);
+    mkdir_p(dir);
     plat_file_write_atomic(p, buf, n);
-    free(buf);
+}
+
+// ---- cache writer thread (TOTK_SHADER_WRITE_BG=1)
+// A new translation costs four flushes to the disk (.spv, .res.json, .use, .in), a few ms each, on the thread that
+// translated, which a draw waits for. With the knob the translator writes under <key>-new, the shader is used from
+// memory at once, and one thread flushes, renames to the final name and writes .use and .in. A file under its final name
+// is therefore always whole; a run that ends before the thread got to an entry translates that shader again.
+typedef struct WJob {
+    struct WJob *next;
+    char stem[72];                                         // the translator's output name
+    uint8_t key[32], iid[32], code_hash[32];
+    int has_use;                                           // write the use mask (a provisional key's translation)
+    UseMask m;
+    uint8_t *in;                                           // .in contents, NULL when stored already
+    size_t in_size;
+} WJob;
+
+static struct {
+    PlatMutex lock;
+    PlatCond work, idle;
+    WJob *head, *tail;
+    int started, busy;                                     // started: 1 running, -1 no thread
+} W = {PLAT_MUTEX_INIT, PLAT_COND_INIT, PLAT_COND_INIT};
+
+static void write_commit(WJob *j) {
+    char hex[65], from[PATH_CAP + 80], to[PATH_CAP + 80];
+    static const char *const ext[2] = {"spv", "res.json"};
+    key_hex(j->key, hex);
+    int ok = 1;
+    for (int i = 0; i < 2 && ok; i++) {
+        snprintf(from, PATH_CAP + 80, "%s/%s.%s", cache_dir, j->stem, ext[i]);
+        snprintf(to, PATH_CAP + 80, "%s/%s.%s", cache_dir, hex, ext[i]);
+        ok = plat_file_flush(from) && plat_file_replace(from, to);
+    }
+    if (!ok) {
+        for (int i = 0; i < 2; i++) {
+            snprintf(from, PATH_CAP + 80, "%s/%s.%s", cache_dir, j->stem, ext[i]);
+            plat_file_delete(from);
+        }
+        rt_log("gfx_shader: cannot store %s", hex);
+    } else {
+        if (j->has_use) use_store(j->code_hash, &j->m);
+        if (j->in) in_write(j->iid, j->in, j->in_size);
+    }
+    free(j->in), free(j);
+}
+
+static void write_worker(void *arg) {
+    (void)arg;
+    plat_mutex_lock(&W.lock);
+    for (;;) {
+        while (!W.head) plat_cond_wait(&W.work, &W.lock);
+        WJob *j = W.head;
+        if (!(W.head = j->next)) W.tail = NULL;
+        W.busy = 1;
+        plat_mutex_unlock(&W.lock);
+        write_commit(j);
+        plat_mutex_lock(&W.lock);
+        W.busy = 0;
+        if (!W.head) plat_cond_broadcast(&W.idle);
+    }
+}
+
+static void write_push(WJob *j) {
+    plat_mutex_lock(&W.lock);
+    if (!W.started) W.started = plat_thread_spawn(write_worker, NULL, "cachewrite", 0) ? 1 : -1;
+    int queued = W.started == 1;
+    if (queued) {
+        j->next = NULL;
+        if (W.tail) W.tail->next = j;
+        else W.head = j;
+        W.tail = j;
+        plat_cond_signal(&W.work);
+    }
+    plat_mutex_unlock(&W.lock);
+    if (!queued) write_commit(j);
+}
+
+void gfx_shader_write_drain(void) {
+    plat_mutex_lock(&W.lock);
+    while (W.started == 1 && (W.head || W.busy)) plat_cond_wait(&W.idle, &W.lock);
+    plat_mutex_unlock(&W.lock);
 }
 
 // Reads stored inputs into *in (free in->buf); 0 when absent or malformed.
@@ -1423,18 +1514,22 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
     if (look && (s = mem_find(look))) return plat_inc64(&n_hits), s;
     if (look && (s = disk_load(look, look_iid))) return plat_inc64(&n_hits), mem_insert(s);
 
+    static int bg = -1;
+    if (bg < 0) bg = rt_knob("SHADER_WRITE_BG", "0");
     uint64_t skip = stage == GFX_STAGE_CS ? 0 : CODE_SKIP;
+    char stem[72];
     char hex[65], code_path[PATH_CAP + 80], spv_path[PATH_CAP + 80], res_path[PATH_CAP + 80];
     key_hex(key, hex);
     mkdir_p(cache_dir);
     snprintf(code_path, PATH_CAP + 80, "%s/%s.code", cache_dir, hex);
-    snprintf(spv_path, PATH_CAP + 80, "%s/%s.spv", cache_dir, hex);
-    snprintf(res_path, PATH_CAP + 80, "%s/%s.res.json", cache_dir, hex);
+    snprintf(stem, sizeof stem, "%s%s", hex, bg ? "-new" : "");
+    snprintf(spv_path, PATH_CAP + 80, "%s/%s.spv", cache_dir, stem);
+    snprintf(res_path, PATH_CAP + 80, "%s/%s.res.json", cache_dir, stem);
     if (!write_file(code_path, code + skip, (size_t)(r->length - skip))) return fail("cannot write the code file", hex);
     size_t cap = 2 * PATH_CAP * 6 + 2 * r->c1_len + 8192;
     char *req = malloc(cap), reply[LINE_MAX_LEN];
     if (!req) return plat_file_delete(code_path), fail("out of memory", hex);
-    build_request(req, hex, r->stage_name, code_path, r->c1, r->c1_len, a, control);
+    build_request(req, stem, r->stage_name, code_path, r->c1, r->c1_len, a, control);
     int ok = svc_request(req, reply, sizeof reply);
     // TOTK_XLATE_KEEP=1: a last-frame variant's job stays as <key>.job (one request line) with its code, to run the
     // translator on by hand (totk_xlate --serve < <key>.job)
@@ -1453,28 +1548,47 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
         plat_file_delete(spv_path), plat_file_delete(res_path);
         return fail(reply, hex);
     }
-    plat_file_flush(spv_path), plat_file_flush(res_path);   // the translator wrote them; on disk before use or rename
-    if (!(s = disk_load(key, r->iid))) return fail("translator output missing or malformed", hex);
+    if (!bg) plat_file_flush(spv_path), plat_file_flush(res_path);   // the translator wrote them; on disk before use or rename
+    s = bg ? disk_load_from(key, r->iid, 0, stem) : disk_load(key, r->iid);
+    if (!s) return fail("translator output missing or malformed", hex);
+    WJob *w = bg ? calloc(1, sizeof *w) : NULL;
+    if (bg && !w) return fail("out of memory", hex);
     if (!r->final) {                                       // name the files after the cache key, remember the mask
         m = use_of(s);
         build_key(r->code_hash, a, &m, mk, miid);
-        char mhex[65], to[PATH_CAP + 80];
-        key_hex(mk, mhex);
-        snprintf(to, PATH_CAP + 80, "%s/%s.spv", cache_dir, mhex);
-        int moved = plat_file_replace(spv_path, to);
-        snprintf(to, PATH_CAP + 80, "%s/%s.res.json", cache_dir, mhex);
-        moved = moved && plat_file_replace(res_path, to);
-        if (moved) {
+        int moved = bg;                                    // the writer thread renames
+        if (!bg) {
+            char mhex[65], to[PATH_CAP + 80];
+            key_hex(mk, mhex);
+            snprintf(to, PATH_CAP + 80, "%s/%s.spv", cache_dir, mhex);
+            moved = plat_file_replace(spv_path, to);
+            snprintf(to, PATH_CAP + 80, "%s/%s.res.json", cache_dir, mhex);
+            moved = moved && plat_file_replace(res_path, to);
+        }
+        if (moved && !bg) {
             use_store(r->code_hash, &m);
-        } else {                                           // keep the mask for this run only
-            plat_file_delete(spv_path), plat_file_delete(res_path), rt_log("gfx_shader: cannot rename %s", hex);
+        } else {                                           // in memory now (on disk later, or for this run only)
+            if (!bg) plat_file_delete(spv_path), plat_file_delete(res_path), rt_log("gfx_shader: cannot rename %s", hex);
             plat_mutex_lock(&cache_lock);
             use_put(r->code_hash, 1, &m);
             plat_mutex_unlock(&cache_lock);
         }
         memcpy(s->key, mk, 32), memcpy(s->iid, miid, 32);
     }
-    in_store(s->iid, stage, control, code, r, a);
+    size_t in_size = 0;
+    uint8_t *in = in_build(s->iid, stage, control, code, r, a, &in_size);
+    if (w) {
+        memcpy(w->stem, stem, sizeof w->stem);
+        memcpy(w->key, s->key, 32), memcpy(w->iid, s->iid, 32), memcpy(w->code_hash, r->code_hash, 32);
+        if (!r->final) w->has_use = 1, w->m = m;
+        w->in = in, w->in_size = in_size;
+        s = (GfxShader *)mem_insert(s);                    // before the files appear under their final names
+        write_push(w);
+        plat_inc64(&n_xlated);
+        return s;
+    }
+    if (in) in_write(s->iid, in, in_size);
+    free(in);
     plat_inc64(&n_xlated);
     return mem_insert(s);
 }
@@ -2224,6 +2338,7 @@ void gfx_shader_prepare_recorded(int threads, int procs) {
         return;
     }
     prepare_files(RC.ans_path, RC.prg_path, threads, procs, "recorded pairs", NULL, NULL);
+    gfx_shader_write_drain();
 }
 
 // ---- prepared variants (shader-prepared.bin next to pipeline-keys.bin)
@@ -2241,6 +2356,7 @@ int gfx_shader_prepare_seed(const char *dir, int threads, int procs) {
     uint64_t fail0 = (uint64_t)n_failures;
     uint8_t *ab = NULL, (*iid)[32] = NULL;
     long long n = prepare_files(ans, prg, threads, procs, "seed variants", &ab, &iid);
+    gfx_shader_write_drain();
     if (n < 0) return 1;
     uint8_t *recs = calloc((size_t)n + 1, PRP_REC);
     static const uint8_t zero[32];

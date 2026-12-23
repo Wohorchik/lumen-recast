@@ -3822,6 +3822,7 @@ static void cache_save(int wait) {
                    (unsigned long long)P.g.pre_used[LIB_FS], (unsigned long long)LB.cs_draw);
     }
     gfx_shader_record_flush(1);
+    if (wait) gfx_shader_write_drain();   // translations still to be stored (the process ends after this)
     if (!P.ready || !P.cache || !P.cache_path[0]) return;
     // Not under P.lock: holding it through the copy and the file write (about 60 ms on the 1.4.3 fight) stopped every
     // pipeline lookup of the replay, a freeze at each 20 s autosave. Only the copy takes cache_use, so no pipeline is
