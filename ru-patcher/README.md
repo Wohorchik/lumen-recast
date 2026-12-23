@@ -14,7 +14,7 @@ Needs Python 3, Pillow, fontTools, and ooz (Oodle decompressor, GPLv3) which the
 
 | path | what | licence |
 |---|---|---|
-| `ru/dat_ru.json` | Russian text of 407 message files (60 485 lines), translated text; some names, codes and credits stay in Latin letters | project translation |
+| `ru/dat_ru.json` | Russian text of 409 message files (60 532 lines), translated text; some names, codes and credits stay in Latin letters | project translation |
 | `fonts-skel/*.bffnt` | eight font skeletons: container and tables, our Cyrillic glyphs and numero sign (the three composite-label fonts also a note and an arrow drawn in `tools/make_font_skeletons.py`), every other glyph blank | glyphs drawn from Roboto Condensed (Apache License 2.0) |
 | `ru/*.bin` | the "Русский" and "Готово!" button pictures (BC7 and BC4 variants) | own drawing, Roboto Condensed (Apache-2.0) |
 | `cyr/RobotoCondensed-*-cyr.ttf` | Cyrillic outlines (500 and 700 weight) merged at patch time into the player's own UniversNext menu fonts, which have no Cyrillic | Roboto Condensed (Apache License 2.0), text in `cyr/LICENSE-Roboto-Condensed.txt` |
