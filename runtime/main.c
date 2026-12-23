@@ -43,7 +43,31 @@ static char g_log_early[32768];
 static size_t g_log_early_n;
 static uint64_t g_log_bytes;
 
+// rt_log_hold: this thread's log lines wait in the caller's buffer until rt_log_release writes them.
+static __thread char *t_hold;
+static __thread size_t t_hold_size, t_hold_n;
+static __thread int t_hold_cut;
+
+void rt_log_hold(char *buf, size_t size) {
+    t_hold = buf, t_hold_size = size, t_hold_n = 0, t_hold_cut = 0;
+}
+
+void rt_log_release(void) {
+    char *p = t_hold;
+    if (!p) return;
+    t_hold = NULL;
+    rt_log_raw(p, t_hold_n);
+    if (t_hold_cut) rt_log("log: the held report did not fit its buffer, the rest of it is lost");
+}
+
 void rt_log_raw(const char *p, size_t n) {
+    if (t_hold) {
+        size_t room = t_hold_size - t_hold_n, k = n < room ? n : room;
+        memcpy(t_hold + t_hold_n, p, k);
+        t_hold_n += k;
+        if (k < n) t_hold_cut = 1;
+        return;
+    }
     fwrite(p, 1, n, stderr);
     int state = __atomic_load_n(&g_log_state, __ATOMIC_ACQUIRE);
     if (state == LOG_EARLY) {
@@ -260,6 +284,7 @@ static int readable(uint64_t a, uint64_t n) { return plat_mem_readable(a, n); }
 static void crash_handler(const PlatCrash *x) {
     static volatile int32_t busy;
     if (plat_xchg32(&busy, 1)) plat_exit(71);
+    rt_log_release();   // a fault while this thread held its log back: what it had goes out first
     char d[160];
     uintptr_t rip = x->rip;
     report_crash(x->what, x->code, x->module ? x->module : "", x->offset);
