@@ -249,6 +249,23 @@ static int hex32(const char *h, uint8_t out[32]) {        // 64 hex digits, then
     return 1;
 }
 
+// <key>-new.spv and .res.json are translations the cache writer had not renamed when a run ended; nothing reads them.
+static int unfinished_delete(const char *name, void *ctx) {
+    if (strstr(name, "-new.")) {
+        char p[PATH_CAP + 300];
+        snprintf(p, sizeof p, "%s/%s", cache_dir, name);
+        if (plat_file_delete(p)) ++*(int *)ctx;
+    }
+    return 1;
+}
+
+static void unfinished_remove(void) {
+    int n = 0;
+    plat_file_list(cache_dir, ".spv", unfinished_delete, &n);
+    plat_file_list(cache_dir, ".res.json", unfinished_delete, &n);
+    if (n) rt_log("gfx_shader: removed %d unfinished cache files", n);
+}
+
 // TOTK_XLATE_ID (64 hex digits, or any other text, which is hashed), else <translator>.id next to the exe
 // (tools/build_xlate.py), else the sha256 of the exe.
 static void xlate_identity(void) {
@@ -308,6 +325,7 @@ static void init_paths(void *param) {
     if (cache_cfg && *cache_cfg && strlen(cache_cfg) < sizeof cache_dir) strcpy(cache_dir, cache_cfg);
     else if (exe_dir[0]) snprintf(cache_dir, sizeof cache_dir, "%s/shader-cache", exe_dir);
     xlate_identity();
+    if (cache_dir[0]) unfinished_remove();
     if (cache_dir[0]) pack_open();
     use_preload_start();
     return;
@@ -1418,6 +1436,15 @@ static struct {
     int started, busy;                                     // started: 1 running, -1 no thread
 } W = {PLAT_MUTEX_INIT, PLAT_COND_INIT, PLAT_COND_INIT};
 
+// Flushes from and renames it to `to`. Retried for about 1.5 s: another program may hold a new file for a moment.
+static int write_publish(const char *from, const char *to) {
+    for (int t = 0;; t++) {
+        if (plat_file_flush(from) && plat_file_replace(from, to)) return 1;
+        if (t == 5) return 0;
+        plat_sleep_ms(50u << t);
+    }
+}
+
 static void write_commit(WJob *j) {
     char hex[65], from[PATH_CAP + 80], to[PATH_CAP + 80];
     static const char *const ext[2] = {"spv", "res.json"};
@@ -1426,7 +1453,7 @@ static void write_commit(WJob *j) {
     for (int i = 0; i < 2 && ok; i++) {
         snprintf(from, PATH_CAP + 80, "%s/%s.%s", cache_dir, j->stem, ext[i]);
         snprintf(to, PATH_CAP + 80, "%s/%s.%s", cache_dir, hex, ext[i]);
-        ok = plat_file_flush(from) && plat_file_replace(from, to);
+        ok = write_publish(from, to);
     }
     if (!ok) {
         for (int i = 0; i < 2; i++) {
@@ -1472,10 +1499,21 @@ static void write_push(WJob *j) {
     if (!queued) write_commit(j);
 }
 
-void gfx_shader_write_drain(void) {
+int gfx_shader_write_drain(uint32_t max_ms) {
+    uint64_t end = plat_now_ms() + max_ms;
     plat_mutex_lock(&W.lock);
-    while (W.started == 1 && (W.head || W.busy)) plat_cond_wait(&W.idle, &W.lock);
+    while (W.started == 1 && (W.head || W.busy)) {
+        if (!max_ms) {
+            plat_cond_wait(&W.idle, &W.lock);
+            continue;
+        }
+        uint64_t now = plat_now_ms();
+        if (now >= end) break;
+        plat_cond_wait_ms(&W.idle, &W.lock, (uint32_t)(end - now));
+    }
+    int left = W.started == 1 && (W.head || W.busy);
     plat_mutex_unlock(&W.lock);
+    return !left;
 }
 
 // Reads stored inputs into *in (free in->buf); 0 when absent or malformed.
@@ -2341,7 +2379,7 @@ void gfx_shader_prepare_recorded(int threads, int procs) {
         return;
     }
     prepare_files(RC.ans_path, RC.prg_path, threads, procs, "recorded pairs", NULL, NULL);
-    gfx_shader_write_drain();
+    gfx_shader_write_drain(0);
 }
 
 // ---- prepared variants (shader-prepared.bin next to pipeline-keys.bin)
@@ -2359,7 +2397,7 @@ int gfx_shader_prepare_seed(const char *dir, int threads, int procs) {
     uint64_t fail0 = (uint64_t)n_failures;
     uint8_t *ab = NULL, (*iid)[32] = NULL;
     long long n = prepare_files(ans, prg, threads, procs, "seed variants", &ab, &iid);
-    gfx_shader_write_drain();
+    gfx_shader_write_drain(0);
     if (n < 0) return 1;
     uint8_t *recs = calloc((size_t)n + 1, PRP_REC);
     static const uint8_t zero[32];
