@@ -57,6 +57,11 @@ void rec_xfb(int kind, void *fn, VkCommandBuffer cb, uint32_t first, uint32_t n,
              const VkDeviceSize *o, const VkDeviceSize *s, uint32_t stride);
 // A pass mark (vk_crumbs.c vk_pass_mark_cmd: a buffer marker and a checkpoint), in order with the commands around it.
 void rec_pass_mark(VkCommandBuffer cb, uint32_t id, int end);
+// A host copy into mapped memory the GPU reads (src to dst, then a flush of a), made by the recorder ahead of the
+// packets after it, so before the part being recorded is submitted. src must stay unchanged until that submission.
+// Returns 0, having copied here, when no part is being recorded by the recorder.
+int rec_host_copy(VmaAllocation a, void *dst, const void *src, uint64_t n);
+void rec_host_copy_check(void);   // from now on, log a submission made while such a copy is still queued
 
 #define REC_CMDS(X)                                                                                                       \
     X(BeginQuery, (VkCommandBuffer cb, VkQueryPool p, uint32_t q, VkQueryControlFlags f), (cb, p, q, f))                  \

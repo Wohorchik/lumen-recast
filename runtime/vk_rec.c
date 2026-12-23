@@ -60,7 +60,7 @@ enum {
     R_SetRasterizerDiscardEnable, R_SetScissorWithCount, R_SetStencilCompareMask, R_SetStencilOp, R_SetStencilReference,
     R_SetStencilTestEnable, R_SetStencilWriteMask, R_SetViewportWithCount, R_WriteTimestamp, R_WriteTimestamp2,
     R_PushTpl, R_Push, R_VertexInput, R_Bool, R_PolygonMode, R_BlendEnable, R_BlendEquation, R_WriteMask, R_EndCb,
-    R_PassMark, R_BeginCb, R_Submit, R_Xfb,
+    R_PassMark, R_BeginCb, R_Submit, R_Xfb, R_HostCopy,
 };
 
 static uint64_t now_ns(void) { return plat_now_ns(); }
@@ -311,10 +311,21 @@ int rec_end_cb(VkCommandBuffer cb, int crumb, uint64_t n) {
     return 1;
 }
 
+static uint64_t hc_queued;              // producer: rec_host_copy packets
+static volatile uint64_t hc_done;       // recorder: those made
+static int hc_check;
+void rec_host_copy_check(void) { hc_check = 1; }
+static void hc_submit_check(const char *who, uint64_t want) {
+    static int bad;
+    if (__atomic_load_n(&hc_done, __ATOMIC_ACQUIRE) < want && bad++ < 20)
+        rt_log("vk_rec: host copy mismatch: a submission by %s before the copy it reads was made", who);
+}
+
 // At most two command buffers and one signal: the shape vk_sync.c submits.
 typedef struct { uint32_t ncb, nsig; VkCommandBufferSubmitInfo cbi[2]; VkSemaphoreSubmitInfo sig; } A_Submit;
 VkResult rec_submit(const VkSubmitInfo2 *si) {
     if (!sub_pending) {
+        if (hc_check) hc_submit_check("the submitting thread", hc_queued);
         vk_queue_lock();
         VkResult r = vkQueueSubmit2(vk_ctx()->gfx_queue, 1, si, VK_NULL_HANDLE);
         vk_queue_unlock();
@@ -788,6 +799,21 @@ void rec_xfb(int kind, void *fn, VkCommandBuffer cb, uint32_t first, uint32_t n,
     pub();
 }
 
+typedef struct { VmaAllocation a; void *dst; const void *src; uint64_t n; } A_HostCopy;
+static void host_copy_run(const A_HostCopy *a) {
+    memcpy(a->dst, a->src, a->n);
+    vmaFlushAllocation(vk_ctx()->vma, a->a, 0, a->n);   // a no-op on coherent memory
+}
+int rec_host_copy(VmaAllocation al, void *dst, const void *src, uint64_t n) {
+    A_HostCopy x = {al, dst, src, n};
+    if (!rec_live) { host_copy_run(&x); return 0; }
+    A_HostCopy *a = put(R_HostCopy, sizeof *a);
+    *a = x;
+    hc_queued++;
+    pub_now();   // the recorder starts on it while the part is still being recorded
+    return 1;
+}
+
 typedef struct { uint32_t id; int end; } A_PassMark;
 void rec_pass_mark(VkCommandBuffer cb, uint32_t id, int end) {
     if (!OWNED(cb)) { vk_pass_mark_cmd(cb, id, end); return; }
@@ -895,6 +921,11 @@ static void exec_packet(uint32_t op, void *p) {
     case R_WriteMask: { A_Targets *a = p; ((PFN_vkCmdSetColorWriteMaskEXT)a->fn)(cb, a->first, a->n, a->v); break; }
     case R_PassMark: { A_PassMark *a = p; vk_pass_mark_cmd(cb, a->id, a->end); break; }
     case R_Xfb: xfb_call(cb, p); break;
+    case R_HostCopy:
+        host_copy_run(p);
+        _mm_sfence();   // write-combined memory
+        __atomic_store_n(&hc_done, hc_done + 1, __ATOMIC_RELEASE);
+        break;
     case R_EndCb: {
         A_EndCb *a = p;
         if (a->kind) vk_crumb(cb, a->kind, a->n);

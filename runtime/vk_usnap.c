@@ -74,6 +74,7 @@ typedef struct Snap {
     Reg *reg;
     uint8_t *host;        // TOTK_USNAP_VERIFY: a second read of the copied ranges, in host memory (the arena may be device memory)
     int nreg, early, filtered;   // filtered: capture already left out the ranges a GPU write in flight touches
+    int upload;           // TOTK_USNAP_UPLOAD: the device copy is still to be made, by vk_usnap_begin
     uint64_t total, copy_ns, refused, inflight, done0;   // done0: the newest completed fence when the copy began
 } Snap;
 static int verify_on(void) {
@@ -81,6 +82,22 @@ static int verify_on(void) {
     if (v < 0) v = rt_knob("USNAP_VERIFY", "0") == 1;
     return v;
 }
+// TOTK_USNAP_UPLOAD (default 0): with a host copy (DLSS), 1 leaves the write of the device copy to the recorder thread.
+// It reads the host copy, which nothing writes after the capture, so the bytes are those of the capture. The arena is
+// free again only when the submission's fence is done, after the recorder made the copy. check: 1, and a submission that
+// would overtake its copy, or a device copy that differs from the host copy in a sampled block, is logged.
+static int upload_mode(void) {
+    static int m = -1;
+    if (m < 0) {
+        const char *v = cfg_get("TOTK_USNAP_UPLOAD");
+        m = v && !strcmp(v, "check") ? 2 : v && !strcmp(v, "1");
+        if (m) rt_log("vk_usnap: UPLOAD=%s: the recorder writes the device copy", v);
+        if (m == 2) rec_host_copy_check();
+    }
+    return m;
+}
+static uint64_t up_subs, up_rec, up_checked, up_bad;
+
 static Snap *preset;      // the replay thread: the snapshot taken at submit time for the next vk_usnap_begin
 static int preset_set;
 
@@ -471,8 +488,11 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
     if (!filter && verify_on() && (host = malloc(total)))   // from guest memory again: the arena may be device memory, slow to read
         for (int i = 0; i < K.nreg; i++)
             memcpy(host + K.reg[i].off, (const void *)(uintptr_t)K.reg[i].lo, K.reg[i].hi - K.reg[i].lo);
-    if (dst != arena->map) memcpy(arena->map, dst, total);   // one sequential write into the device copy
-    vmaFlushAllocation(vk_ctx()->vma, arena->alloc, 0, total);   // a no-op on coherent memory
+    int upload = dst != arena->map && upload_mode();
+    if (!upload) {
+        if (dst != arena->map) memcpy(arena->map, dst, total);   // one sequential write into the device copy
+        vmaFlushAllocation(vk_ctx()->vma, arena->alloc, 0, total);   // a no-op on coherent memory
+    }
     if (plan_stats) t[7] = kern_now_ns();
     if (check) check_plan(plan, filter, dst, gen);
     Snap *sn = malloc(sizeof *sn);
@@ -480,7 +500,7 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
     sn->reg = malloc(sizeof *sn->reg * (size_t)K.nreg);
     if (!sn->reg) rt_fatal("vk_usnap: out of memory");
     memcpy(sn->reg, K.reg, sizeof *sn->reg * (size_t)K.nreg);
-    sn->host = host, sn->arena = arena, sn->nreg = K.nreg, sn->filtered = filter, sn->total = total, sn->early = !filter;
+    sn->upload = upload, sn->host = host, sn->arena = arena, sn->nreg = K.nreg, sn->filtered = filter, sn->total = total, sn->early = !filter;
     sn->refused = refused, sn->inflight = inflight, sn->done0 = done0;
     sn->copy_ns = kern_now_ns() - t0;
     if (plan_stats) plan_report(t, raw, K.ncol, filter);
@@ -539,11 +559,26 @@ void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence) {
     if (sn->early) U.early++;
     U.snap = sn, U.reg = sn->reg, U.nreg = sn->nreg, U.arena = sn->arena;
     U.on = 1;
+    if (sn->upload) {
+        up_subs++, up_rec += (uint64_t)rec_host_copy(sn->arena->alloc, sn->arena->map, sn->arena->cpu, sn->total);
+        if (up_subs % 3600 == 0)
+            rt_log("vk_usnap: UPLOAD %llu submissions, %llu by the recorder, %llu blocks checked, mismatches_total=%llu",
+                   (unsigned long long)up_subs, (unsigned long long)up_rec, (unsigned long long)up_checked,
+                   (unsigned long long)up_bad);
+    }
     U.refused += sn->refused, U.inflight += sn->inflight;
     U.subs++, U.regions += (uint64_t)sn->nreg, U.bytes += sn->total, U.copy_ns += sn->copy_ns;
 }
 
 void vk_usnap_end(uint64_t fence) {
+    if (U.snap && U.snap->upload && upload_mode() == 2) {   // one 4 KiB block a submission: device memory reads slowly
+        rec_drain();
+        uint64_t blocks = (U.snap->total + 4095) / 4096, at = up_subs * 2654435761u % blocks * 4096;
+        uint64_t n = U.snap->total - at < 4096 ? U.snap->total - at : 4096;
+        up_checked++;
+        if (memcmp(U.arena->map + at, U.arena->cpu + at, n) && up_bad++ < 20)
+            rt_log("vk_usnap: UPLOAD mismatch at %llu fence=%llu", (unsigned long long)at, (unsigned long long)fence);
+    }
     if (U.arena) vk_completion_add(fence, arena_done, U.arena), U.arena = NULL;
     if (U.snap) free(U.snap->host), free(U.snap->reg), free(U.snap), U.snap = NULL;
     U.reg = NULL, U.nreg = 0;
