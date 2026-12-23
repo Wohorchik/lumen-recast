@@ -40,7 +40,7 @@ space for the setup.
 ## What this repository does not contain
 
 - **No game files.** No base game, updates, DLC, RomFS, ExeFS, keys, firmware, or game fonts. (The bundled Roboto font is a third-party font; see THIRD_PARTY_NOTICES.md.) You need your own legally obtained copy of the game and your own keys.
-- **No game text and no third-party translation packs.** `ru-patcher/` builds the Russian language mod on your PC from your own RomFS. It carries Russian text built on the Russian machine translation by Larich_D (reworked and extended in this project), font skeletons with our own Cyrillic glyphs, Cyrillic outlines of Roboto Condensed (Apache-2.0) that are added to your own copy of the game's menu fonts, and two button pictures; the Latin glyphs are taken from your game's fonts. A third-party pack of translated menu pictures is optional and is not included (its licence is unknown).
+- **No message files from the game and no third-party translation packs.** `ru-patcher/` builds the Russian language mod on your PC from your own RomFS. It does carry a Russian translation of the game's text (some names and codes in it stay in Latin letters), built on the Russian machine translation by Larich_D (reworked and extended in this project), font skeletons with our own Cyrillic glyphs, Cyrillic outlines of Roboto Condensed (Apache-2.0) that are added to your own copy of the game's menu fonts, and two button pictures; the Latin glyphs are taken from your game's fonts. A third-party pack of translated menu pictures is optional and is not included (its licence is unknown).
 - **No generated code.** `generated/` holds C that the recompiler lifts from the game's code. It is produced on your machine from your files and is never published.
 - **No shader caches, no texture packs, no captured saves, profiles, logs or input recordings.** The only shader data is in `shader-prep/`: a list of shader code hashes with their bind state, and a starter set of pipeline keys (pipeline states and shader ids). That is metadata, no game code (`tools/check_content.py` accepts only those two shapes); the port uses them to prepare shaders and pipelines from your own files.
 - **No NVIDIA DLSS runtime** (`nvngx_dlss.dll`). The DLAA code declares NVIDIA's NGX interface (`runtime/vk_dlaa.c`), but the DLL is not shipped. It has to come from NVIDIA separately.
@@ -81,6 +81,17 @@ Never attach game files, keys (`prod.keys`, `title.keys`), dumps, RomFS or ExeFS
 ## Disclaimer
 
 Lumen Recast is an unofficial fan project. It is not made, endorsed or supported by Nintendo, Game Freak, The Pokémon Company or Creatures Inc. *Pokémon* and *Pokémon Legends: Z-A* are trademarks of their owners. You must own a legal copy of the game to use this software with it. The game, keys and firmware are not included.
+
+## Moving saves to a new version
+
+Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them. If you unpack it into a new folder:
+
+1. Install the game in the new version, close the game.
+2. In the launcher's settings, find the save slots. If the list is empty, type a name and press «Новый слот», then «Сделать активным».
+3. Press «Импорт из папки» twice and pick `build\lumen-prepare\profile` of the old folder. Repeat into another slot for each further slot.
+4. Press «Сохранить и назад».
+
+Do not delete the old folder until you have seen your save in the new one. Before a new build first starts, the launcher also copies the saves to `profile\backups`; these copies are listed under «Копии» and can be restored there.
 
 ## Updating from an older build
 
@@ -128,7 +139,7 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 ## Чего в репозитории нет
 
 - **Нет файлов игры.** Ни самой игры, ни обновлений, DLC, RomFS, ExeFS, ключей, прошивки, ни шрифтов игры. (Шрифт Roboto в составе проекта сторонний, см. THIRD_PARTY_NOTICES.md.) Нужна собственная, легально полученная копия игры и свои ключи.
-- **Нет текста игры и сторонних пакетов перевода.** `ru-patcher/` собирает русский языковой мод на вашем ПК из вашего же RomFS. В нём лежит русский текст, созданный на основе машинного перевода Larich_D (переработан и дополнен в этом проекте), заготовки шрифтов с нашей кириллицей, кириллица Roboto Condensed (Apache-2.0), которая добавляется в вашу копию шрифтов меню игры, и две картинки кнопок; латинские буквы берутся из шрифтов вашей игры. Сторонний пакет переведённых картинок меню необязателен и не включён (лицензия неизвестна).
+- **Нет файлов с текстом из игры и сторонних пакетов перевода.** `ru-patcher/` собирает русский языковой мод на вашем ПК из вашего же RomFS. При этом в нём лежит русский перевод текста игры (часть имён и кодов в нём осталась латиницей), созданный на основе машинного перевода Larich_D (переработан и дополнен в этом проекте), заготовки шрифтов с нашей кириллицей, кириллица Roboto Condensed (Apache-2.0), которая добавляется в вашу копию шрифтов меню игры, и две картинки кнопок; латинские буквы берутся из шрифтов вашей игры. Сторонний пакет переведённых картинок меню необязателен и не включён (лицензия неизвестна).
 - **Нет сгенерированного кода.** В `generated/` лежит C-код, который рекомпилятор получает из кода игры. Он создаётся на вашей машине из ваших файлов и никогда не публикуется.
 - **Нет кэшей шейдеров, наборов текстур, чужих сохранений, профилей, логов и записей ввода.** Из шейдерных данных есть только `shader-prep/`: список хэшей кода шейдеров с их состоянием привязок и стартовый набор ключей конвейеров (состояния конвейеров и идентификаторы шейдеров). Это метаданные без кода игры (`tools/check_content.py` пропускает только эти два формата); порт по ним готовит шейдеры и конвейеры из ваших файлов.
 - **Нет среды выполнения NVIDIA DLSS** (`nvngx_dlss.dll`). Код DLAA объявляет интерфейс NGX от NVIDIA (`runtime/vk_dlaa.c`), но сама DLL не поставляется. Её нужно взять у NVIDIA отдельно.
@@ -169,6 +180,17 @@ Settings written by an older build still work: `lumen.ini` is copied from `totk.
 ## Отказ от ответственности
 
 Lumen Recast это неофициальный фанатский проект. Он не создан, не одобрен и не поддерживается Nintendo, Game Freak, The Pokémon Company и Creatures Inc. *Pokémon* и *Pokémon Legends: Z-A* являются товарными знаками их владельцев. Чтобы использовать это программное обеспечение с игрой, у вас должна быть законная копия игры. Игра, ключи и прошивка в проект не входят.
+
+## Перенос сохранения в новую версию
+
+Сохранения лежат в `build\lumen-prepare\profile` внутри папки Lumen Recast (остальные слоты в `build\lumen-prepare\saves`). Если распаковать новую версию поверх старой папки, они останутся на месте. Если распаковать в новую папку:
+
+1. Установите игру в новой версии и закройте её.
+2. В настройках лаунчера найдите слоты сохранений. Если список пуст, введите название, нажмите «Новый слот», затем «Сделать активным».
+3. Дважды нажмите «Импорт из папки» и выберите `build\lumen-prepare\profile` из старой папки. Остальные слоты переносите так же, каждый в свой слот.
+4. Нажмите «Сохранить и назад».
+
+Не удаляйте старую папку, пока не увидите своё сохранение в новой. Перед первым запуском новой сборки лаунчер также копирует сохранения в `profile\backups`; эти копии видны в списке «Копии», и их можно восстановить оттуда.
 
 ## Обновление со старой сборки
 

@@ -253,74 +253,74 @@ static bool zip_extract_impl(const fs::path &zip, const fs::path &dest, std::str
     auto fail = [&](const std::string &m) { if (err) *err = m; return false; };
     std::error_code fec;
     const auto zsize = fs::file_size(zip, fec);
-    if (fec) return fail("cannot open the ZIP");
-    if (zsize > ((uintmax_t)1 << 30)) return fail("the ZIP is too large");
+    if (fec) return fail("не удалось открыть ZIP");
+    if (zsize > ((uintmax_t)1 << 30)) return fail("ZIP слишком большой");
     std::ifstream in(zip, std::ios::binary);
-    if (!in) return fail("cannot open the ZIP");
+    if (!in) return fail("не удалось открыть ZIP");
     std::string buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (buf.size() > (size_t)1 << 30) return fail("the ZIP is too large");
+    if (buf.size() > (size_t)1 << 30) return fail("ZIP слишком большой");
     const unsigned char *b = (const unsigned char *)buf.data();
     const size_t n = buf.size();
-    if (n < 22) return fail("not a ZIP file");
+    if (n < 22) return fail("это не ZIP-файл");
     size_t eocd = std::string::npos;
     for (size_t i = n - 22, lim = n > 22 + 65535 ? n - 22 - 65535 : 0;; i--) {
         if (rd32(b + i) == 0x06054b50) { eocd = i; break; }
         if (i == lim) break;
     }
-    if (eocd == std::string::npos) return fail("not a ZIP file");
+    if (eocd == std::string::npos) return fail("это не ZIP-файл");
     unsigned count = rd16(b + eocd + 10);
     uint32_t cd_size = rd32(b + eocd + 12), cd_off = rd32(b + eocd + 16);
-    if (count == 0xffff || cd_off == 0xffffffffu) return fail("Zip64 archives are not supported");
-    if (count > 4096) return fail("the ZIP has too many entries");
-    if ((size_t)cd_off + cd_size > n) return fail("the ZIP is damaged (directory)");
+    if (count == 0xffff || cd_off == 0xffffffffu) return fail("архивы Zip64 не поддерживаются");
+    if (count > 4096) return fail("в ZIP слишком много файлов");
+    if ((size_t)cd_off + cd_size > n) return fail("ZIP повреждён (каталог)");
     std::error_code ec;
     fs::create_directories(dest, ec);
     size_t total = 0, p = cd_off;
     std::set<std::wstring> seen;
     for (unsigned e = 0; e < count; e++) {
-        if (p + 46 > n || rd32(b + p) != 0x02014b50) return fail("the ZIP is damaged (directory entry)");
+        if (p + 46 > n || rd32(b + p) != 0x02014b50) return fail("ZIP повреждён (запись каталога)");
         unsigned flags = rd16(b + p + 8), method = rd16(b + p + 10);
         const unsigned made_by = rd16(b + p + 4), unix_mode = rd32(b + p + 38) >> 16;
-        if ((made_by >> 8) == 3 && (unix_mode & 0xF000) == 0xA000) return fail("symbolic links in the ZIP are not supported");
+        if ((made_by >> 8) == 3 && (unix_mode & 0xF000) == 0xA000) return fail("ссылки внутри ZIP не поддерживаются");
         uint32_t crc = rd32(b + p + 16), csize = rd32(b + p + 20), usize = rd32(b + p + 24), lho = rd32(b + p + 42);
         unsigned nl = rd16(b + p + 28), xl = rd16(b + p + 30), cl = rd16(b + p + 32);
-        if (p + 46 + nl + xl + cl > n) return fail("the ZIP is damaged (names)");
+        if (p + 46 + nl + xl + cl > n) return fail("ZIP повреждён (имена)");
         std::string name((const char *)b + p + 46, nl);
         if (!valid_utf8(name)) name = latin1_to_utf8(name);   // old tools write the local code page; the name is only a label
         p += 46 + nl + xl + cl;
-        if (flags & 1) return fail("encrypted ZIP entries are not supported");
+        if (flags & 1) return fail("ZIP с паролем не поддерживается");
         const bool is_dir = !name.empty() && (name.back() == '/' || name.back() == '\\');
         fs::path rel;
         if (!safe_name(name, &rel)) {
             if (name.empty() || is_dir) continue;
-            return fail("unsafe name in the ZIP: " + name);
+            return fail("опасное имя файла в ZIP: " + name);
         }
-        if (!is_dir && !seen.insert(folded(rel)).second) return fail("the ZIP has the same file twice: " + name);
+        if (!is_dir && !seen.insert(folded(rel)).second) return fail("в ZIP дважды есть файл " + name);
         if (is_dir) {
             fs::create_directories(dest / rel, ec);
             continue;
         }
-        if (csize == 0xffffffffu || usize == 0xffffffffu) return fail("Zip64 archives are not supported");
-        if ((size_t)lho + 30 > n || rd32(b + lho) != 0x04034b50) return fail("the ZIP is damaged (local header)");
+        if (csize == 0xffffffffu || usize == 0xffffffffu) return fail("архивы Zip64 не поддерживаются");
+        if ((size_t)lho + 30 > n || rd32(b + lho) != 0x04034b50) return fail("ZIP повреждён (заголовок файла)");
         size_t data = (size_t)lho + 30 + rd16(b + lho + 26) + rd16(b + lho + 28);
-        if (data + csize > n) return fail("the ZIP is damaged (data)");
+        if (data + csize > n) return fail("ZIP повреждён (данные)");
         total += usize;
-        if (total > ((size_t)256 << 20)) return fail("the ZIP unpacks to more than 256 MiB");
+        if (total > ((size_t)256 << 20)) return fail("ZIP распаковывается больше чем в 256 МиБ");
         std::string out;
         if (method == 0) {
-            if (csize != usize) return fail("the ZIP is damaged (size)");
+            if (csize != usize) return fail("ZIP повреждён (размер)");
             out.assign((const char *)b + data, csize);
         } else if (method == 8) {
             out.reserve(usize);
-            if (!inflate_raw(b + data, csize, out, usize) || out.size() != usize) return fail("the ZIP is damaged: " + name);
-        } else return fail("unsupported ZIP compression in " + name);
-        if (crc32_of((const unsigned char *)out.data(), out.size()) != crc) return fail("CRC mismatch in the ZIP: " + name);
+            if (!inflate_raw(b + data, csize, out, usize) || out.size() != usize) return fail("ZIP повреждён: " + name);
+        } else return fail("неизвестный способ сжатия у файла " + name);
+        if (crc32_of((const unsigned char *)out.data(), out.size()) != crc) return fail("не сошлась контрольная сумма в ZIP: " + name);
         fs::path target = dest / rel;
         fs::create_directories(target.parent_path(), ec);
         std::ofstream o(target, std::ios::binary | std::ios::trunc);
         o.write(out.data(), (std::streamsize)out.size());
         o.close();
-        if (!o) return fail("cannot write " + target.u8string());
+        if (!o) return fail("не удалось записать " + target.u8string());
     }
     return true;
 }
@@ -328,8 +328,8 @@ static bool zip_extract_impl(const fs::path &zip, const fs::path &dest, std::str
 static bool zip_write_impl(const fs::path &zip, const std::vector<ZipItem> &items, std::string *err) {
     auto fail = [&](const std::string &m) { if (err) *err = m; return false; };
     std::error_code ec;
-    if (fs::exists(zip, ec)) return fail("file already exists: " + zip.u8string());
-    if (items.size() > 4096) return fail("too many files");
+    if (fs::exists(zip, ec)) return fail("такой файл уже есть: " + zip.u8string());
+    if (items.size() > 4096) return fail("слишком много файлов");
     std::time_t t = std::time(nullptr);
     std::tm tmv{};
 #ifdef _WIN32
@@ -344,10 +344,10 @@ static bool zip_write_impl(const fs::path &zip, const std::vector<ZipItem> &item
         std::string data = it.data;
         if (!it.src.empty()) {
             std::ifstream f(it.src, std::ios::binary);
-            if (!f) return fail("cannot read " + it.src.u8string());
+            if (!f) return fail("не удалось прочитать " + it.src.u8string());
             data.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         }
-        if (data.size() >= 0xffffffffu || out.size() >= 0xf0000000u) return fail("the archive would be too large");
+        if (data.size() >= 0xffffffffu || out.size() >= 0xf0000000u) return fail("архив получился бы слишком большим");
         uint32_t crc = crc32_of((const unsigned char *)data.data(), data.size());
         uint32_t off = (uint32_t)out.size();
         wr32(out, 0x04034b50); wr16(out, 20); wr16(out, 0x0800); wr16(out, 0); wr16(out, dtime); wr16(out, ddate);
@@ -369,10 +369,10 @@ static bool zip_write_impl(const fs::path &zip, const std::vector<ZipItem> &item
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
         o.write(out.data(), (std::streamsize)out.size());
         o.close();
-        if (!o) { fs::remove(tmp, ec); return fail("cannot write " + tmp.u8string()); }
+        if (!o) { fs::remove(tmp, ec); return fail("не удалось записать " + tmp.u8string()); }
     }
     fs::rename(tmp, zip, ec);
-    if (ec) { fs::remove(tmp, ec); return fail("cannot finish " + zip.u8string()); }
+    if (ec) { fs::remove(tmp, ec); return fail("не удалось дописать " + zip.u8string()); }
     return true;
 }
 

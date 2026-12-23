@@ -12,6 +12,7 @@
 // Layouts. Every image here stays in GENERAL, like the back end's own (vk_dlaa.c); a new one is moved from UNDEFINED
 // in the command buffer that first writes it.
 #include "vk_fg_inputs.h"
+#include "vk_slfg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -69,7 +70,7 @@ static struct {                  // the present thread
 int vk_fg_inputs_on(void) {
     static int on = -1;
     if (on < 0) {
-        on = rt_knob("FG_INPUTS", "0") != 0;
+        on = rt_knob("FG_INPUTS", "0") != 0 || (slfg_requested() >= 2 && slfg_active());   // frame generation (vk_slfg.cpp) lives on these copies
         if (on)
             rt_log("fg inputs: on (TOTK_FG_INPUTS=1): depth, motion vectors, camera and the HUD-less picture are copied "
                    "each frame for frame generation; the picture on screen is unchanged%s",

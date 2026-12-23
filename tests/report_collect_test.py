@@ -126,8 +126,8 @@ def test_binary_encodings(base: Path):
         for i, (name, data) in enumerate([
                 (USER, b'MDMP' + b'\x00' * 8 + USER.upper().encode('utf-16-le')),
                 (USER, b'MDMP' + b'\x00' * 8 + USER.lower().encode('utf-8')),
-                ('Вадим', b'MDMP' + b'\x00' * 8 + 'Вадим'.encode('utf-16-le')),
-                ('Вадим', b'MDMP' + b'\x00' * 8 + 'ВАДИМ'.encode('utf-8'))]):
+                ('Сергей', b'MDMP' + b'\x00' * 8 + 'Сергей'.encode('utf-16-le')),
+                ('Сергей', b'MDMP' + b'\x00' * 8 + 'СЕРГЕЙ'.encode('utf-8'))]):
             rc.user_names = lambda n=name: [n]
             root, session = make_install(base / f'v{i}')
             write(session / 'crash.dmp', data)
@@ -140,7 +140,7 @@ def test_binary_encodings(base: Path):
         if 'mbcs' in rc.binary_encodings():
             import locale
             name = encoded = None
-            for candidate in ('Вадим', 'Andrés'):   # whichever the runner's ANSI code page can hold
+            for candidate in ('Сергей', 'Andrés'):   # whichever the runner's ANSI code page can hold
                 try:
                     name, encoded = candidate, candidate.encode('mbcs')
                     break

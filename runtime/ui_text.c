@@ -46,6 +46,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ON] = "On", [UI_MENU_OFF] = "Off", [UI_MENU_AUTO] = "Automatic", [UI_MENU_DEFAULT_MARK] = "default",
     [UI_MENU_AFTER_RESTART] = "after restart", [UI_MENU_SET_BY_ENV] = "set by environment variable",
     [UI_MENU_SAVE_FAILED] = "could not save settings",
+    [UI_MENU_GAME_SAVE_FAILED] = "The game could not be saved! Free up disk space; do not close the game.",
     [UI_MENU_VERSION] = "Lumen Recast %s, game %s",
 
     [UI_MENU_FULLSCREEN] = "Fullscreen", [UI_MENU_FULLSCREEN_DESC] = "Fills the screen with the game; F11 toggles it.",
@@ -163,6 +164,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "edges a little less smooth. Applies at once.",
     [UI_MENU_DLSS_CHARS_OFF] = "Off", [UI_MENU_DLSS_CHARS_LIGHT] = "Light", [UI_MENU_DLSS_CHARS_MEDIUM] = "Medium",
     [UI_MENU_DLSS_CHARS_FULL] = "Full",
+    [UI_MENU_FRAMEGEN] = "DLSS Frame Generation",
+    [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 series and newer): inserts generated frames for smoother motion. "
+        "Needs the sl.*.dll and nvngx_dlssg.dll files next to the exe (not included). Applies after a restart. Off by default.",
     [UI_MENU_DLSS] = "DLSS mode",
     [UI_MENU_DLSS_DESC] = "Quality, Balanced and Performance draw the 3D scene smaller and DLSS scales it up: faster on a busy GPU, but softer, with more shimmer on outlines and leaves. New and lightly tested; Ultra Performance not at all. DLAA is recommended.",
     [UI_MENU_DLSS_DLAA] = "DLAA (native)", [UI_MENU_DLSS_QUALITY] = "Quality", [UI_MENU_DLSS_BALANCED] = "Balanced",
@@ -463,6 +467,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DEFAULT_MARK] = "по умолчанию",
     [UI_MENU_AFTER_RESTART] = "после перезапуска", [UI_MENU_SET_BY_ENV] = "задано переменной окружения",
     [UI_MENU_SAVE_FAILED] = "не удалось сохранить настройки",
+    [UI_MENU_GAME_SAVE_FAILED] = "Игра не сохранилась! Освободите место на диске и не закрывайте игру.",
     [UI_MENU_VERSION] = "Lumen Recast %s, игра %s",
 
     [UI_MENU_FULLSCREEN] = "Полный экран", [UI_MENU_FULLSCREEN_DESC] = "Игра на весь экран; F11 переключает режим.",
@@ -582,6 +587,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "гладкие края. Действует сразу.",
     [UI_MENU_DLSS_CHARS_OFF] = "Выкл.", [UI_MENU_DLSS_CHARS_LIGHT] = "Слабо", [UI_MENU_DLSS_CHARS_MEDIUM] = "Средне",
     [UI_MENU_DLSS_CHARS_FULL] = "Полностью",
+    [UI_MENU_FRAMEGEN] = "Генерация кадров DLSS",
+    [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 и новее): добавляет промежуточные кадры для плавности. "
+        "Нужны файлы sl.*.dll и nvngx_dlssg.dll рядом с exe (в поставку не входят). Применяется после перезапуска. По умолчанию выкл.",
     [UI_MENU_DLSS] = "Режим DLSS",
     [UI_MENU_DLSS_DESC] = "«Качество», «Баланс» и «Производительность» рисуют 3D-сцену меньше, а DLSS растягивает её: легче для видеокарты, но картинка мягче и контуры с листвой рябят сильнее. Это новое и проверено мало, «Макс. производительность» не проверялась. Советуем DLAA.",
     [UI_MENU_DLSS_DLAA] = "DLAA (родное)", [UI_MENU_DLSS_QUALITY] = "Качество", [UI_MENU_DLSS_BALANCED] = "Баланс",
@@ -918,6 +926,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_DEFAULT_MARK] = "padrão",
     [UI_MENU_AFTER_RESTART] = "após reiniciar", [UI_MENU_SET_BY_ENV] = "definido por variável de ambiente",
     [UI_MENU_SAVE_FAILED] = "não foi possível salvar as configurações",
+    [UI_MENU_GAME_SAVE_FAILED] = "O jogo não foi salvo! Libere espaço no disco e não feche o jogo.",
     [UI_MENU_VERSION] = "Lumen Recast %s, jogo %s",
 
     [UI_MENU_FULLSCREEN] = "Tela cheia", [UI_MENU_FULLSCREEN_DESC] = "O jogo ocupa a tela inteira; F11 alterna.",
@@ -1302,6 +1311,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                 "bordas um pouco menos suaves. Vale na hora.",
     [UI_MENU_DLSS_CHARS_OFF] = "Desligado", [UI_MENU_DLSS_CHARS_LIGHT] = "Leve", [UI_MENU_DLSS_CHARS_MEDIUM] = "Médio",
     [UI_MENU_DLSS_CHARS_FULL] = "Total",
+    [UI_MENU_FRAMEGEN] = "Geração de quadros DLSS",
+    [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 e mais recentes): adiciona quadros intermediários para mais fluidez. "
+        "Precisa dos arquivos sl.*.dll e nvngx_dlssg.dll ao lado do exe (não incluídos). Vale após reiniciar. Desligado por padrão.",
     [UI_MENU_FXAA] = "Antisserrilhado do jogo (FXAA)",
     [UI_MENU_FXAA_DESC] = "A suavização de bordas FXAA do próprio jogo. Borra um pouco os detalhes finos; com o DLAA "
                           "ligado não é necessária.",
@@ -1365,6 +1377,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_AFTER_RESTART] = "重启后生效",
     [UI_MENU_SET_BY_ENV] = "由环境变量设定",
     [UI_MENU_SAVE_FAILED] = "无法保存设置",
+    [UI_MENU_GAME_SAVE_FAILED] = "游戏未能存档！请清理磁盘空间，不要关闭游戏。",
     [UI_MENU_VERSION] = "Lumen Recast %s，游戏 %s",
     [UI_MENU_FULLSCREEN] = "全屏",
     [UI_MENU_FULLSCREEN_DESC] = "游戏铺满屏幕；按 F11 切换。",
@@ -1842,6 +1855,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
                                 "这些边缘也略欠平滑。立即生效。",
     [UI_MENU_DLSS_CHARS_OFF] = "关", [UI_MENU_DLSS_CHARS_LIGHT] = "弱", [UI_MENU_DLSS_CHARS_MEDIUM] = "中",
     [UI_MENU_DLSS_CHARS_FULL] = "强",
+    [UI_MENU_FRAMEGEN] = "DLSS 帧生成",
+    [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS 帧生成（RTX 40 系列及更新型号）：插入生成的中间帧，使运动更流畅。"
+        "需要 exe 旁的 sl.*.dll 与 nvngx_dlssg.dll（不随附）。重启后生效。默认关闭。",
     [UI_MENU_FXAA] = "游戏抗锯齿（FXAA）",
     [UI_MENU_FXAA_DESC] = "游戏自身的 FXAA 边缘平滑。会让细节略微模糊；开启 DLAA 时不需要。",
     [UI_MENU_MODS_REBUILD] = "立即重新构建游戏",

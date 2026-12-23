@@ -61,6 +61,7 @@ import ctypes.wintypes as wt   # the job-object structures below; importing it w
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -252,6 +253,12 @@ def cmd_arg(s):
 
 def cmd_path(p):
     return cmd_arg(flag_path(p))
+
+
+def has_fps60_patch(gen):
+    """The generated C carries Z-A's fps60 code patch (gen.py --patches recomp/patches-v202.txt)."""
+    header = gen / 'patches.h'
+    return header.is_file() and re.search(r'X\(\d+, fps60,', header.read_text(encoding='utf-8', errors='replace')) is not None
 
 
 def read_layout(gen):
@@ -866,6 +873,8 @@ def main():
     ap.add_argument('--version', default='v121', help='game version (default v121)')
     ap.add_argument('--cpu', choices=('v2', 'v3'), default='v3',
                     help='target CPU level: v3 (AVX2/FMA, default) or v2 (SSE4.2, for older CPUs; slower)')
+    ap.add_argument('--no-fps60', action='store_true',
+                    help='Z-A: build on purpose from C generated without the fps60 code patch (the game runs at 30 fps)')
     ap.add_argument('--gen', type=Path, help='generated C directory (default generated/<version>)')
     ap.add_argument('--out', type=Path, help='build directory (default build/<version>)')
     ap.add_argument('--modules', help='comma-separated subset of the layout modules (default all)')
@@ -991,6 +1000,9 @@ def main():
     set_cgp_scan()
     if not (gen / 'layout.json').is_file():
         sys.exit(f'{gen / "layout.json"} not found: run the generator first')
+    if args.game == 'za' and not (args.make_runtime_lib or args.no_fps60 or has_fps60_patch(gen)):
+        sys.exit(f'build_game: {gen / "patches.h"} has no fps60 patch set, so lumen.exe would run at 30 fps. Generate with '
+                 'recomp/gen.py --patches recomp/patches-v202.txt, or pass --no-fps60 to build a 30 fps game on purpose')
 
     layout = read_layout(gen)
     names = [n for n, _, _ in layout]

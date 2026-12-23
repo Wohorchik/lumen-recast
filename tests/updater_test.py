@@ -34,7 +34,9 @@ def make_zip(path, files):
 class World:
     """A release folder, a signing key and a fake network."""
     def __init__(self, tmp):
-        self.tmp = Path(tmp)
+        # resolved as Updater resolves its root: the temporary folder can be a short (8.3) name or a link, and the
+        # locked-file tests compare paths as text
+        self.tmp = Path(tmp).resolve()
         self.key = Ed25519PrivateKey.generate()
         self.pub = self.key.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
         self.root = self.tmp / 'root'
@@ -83,6 +85,10 @@ class Tests(unittest.TestCase):
     def data_intact(self):
         for n in ('profile/save/slot0.sav', 'mods/m1/file', 'build/lumen-prepare/lumen.exe', 'lumen.ini', 'logs/totk.log'):
             self.assertEqual((self.w.root / n).read_text(), 'mine', n)
+
+    def test_disk_full_is_named(self):
+        self.assertEqual(lu.error_text(OSError(errno.ENOSPC, 'x')), lu.NO_SPACE)
+        self.assertIn('denied', lu.error_text(OSError(errno.EACCES, 'denied')))
 
     def test_check_and_apply(self):
         u = self.w.updater()
