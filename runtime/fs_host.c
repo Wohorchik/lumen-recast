@@ -1199,7 +1199,7 @@ static uint32_t open_directory(uint64_t *out, const char *path, int mode) {
     rt_fatal("fs: host directory handle table full (%d)", NDIRS);
 }
 
-static uint32_t read_directory(int64_t *count, DirectoryEntry *out, uint64_t h, int64_t max) {
+static uint32_t read_directory_locked(int64_t *count, DirectoryEntry *out, uint64_t h, int64_t max) {
     if (h < DIR_BASE || h >= DIR_BASE + NDIRS || !count || max < 0 || (!out && max)) return FS_R_INVALID_ARGUMENT;
     Dir *d = &dirs[h - DIR_BASE];
     if (!d->used) return FS_R_INVALID_ARGUMENT;
@@ -1218,6 +1218,14 @@ static uint32_t read_directory(int64_t *count, DirectoryEntry *out, uint64_t h, 
     }
     *count = n;
     return 0;
+}
+
+// A close on another thread must not free the listing while it is read.
+static uint32_t read_directory(int64_t *count, DirectoryEntry *out, uint64_t h, int64_t max) {
+    plat_mutex_lock(&lock);
+    uint32_t r = read_directory_locked(count, out, h, max);
+    plat_mutex_unlock(&lock);
+    return r;
 }
 
 // nn::fs::GetDirectoryEntryCount(int64_t *out, DirectoryHandle h): how many entries the directory holds for the open
@@ -1239,9 +1247,11 @@ static uint32_t directory_entry_count(int64_t *out, uint64_t h) {
 }
 
 static void close_directory(uint64_t h) {
-    if (h < DIR_BASE || h >= DIR_BASE + NDIRS || !dirs[h - DIR_BASE].used)
-        rt_fatal("fs: close of invalid directory handle %#llx", (unsigned long long)h);
     plat_mutex_lock(&lock);
+    if (h < DIR_BASE || h >= DIR_BASE + NDIRS || !dirs[h - DIR_BASE].used) {
+        plat_mutex_unlock(&lock);
+        rt_fatal("fs: close of invalid directory handle %#llx", (unsigned long long)h);
+    }
     Dir d = dirs[h - DIR_BASE];
     dirs[h - DIR_BASE] = (Dir){0};
     plat_mutex_unlock(&lock);
