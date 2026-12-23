@@ -6,13 +6,14 @@
   },
   "data_trpfd_after_inplace_sha256": "07B98A26228CDC8BE2F7193B125574390F9EDDD6E7B44AE219FDB67A9C0BE650",
   "fonts": {
-    "font_din_24_28.bffnt": "6611d43161eeddd1110e6fdd53c73c11d16cf4c7b4578284d07d23584bc05146",
-    "font_din_26_30.bffnt": "f5cef3559e44e616a1bd8a62bd065d822346a0f08e98cd1ee045d12497645b13",
-    "font_din_26_30_bold.bffnt": "00428a6112c8ed2a1bb0e922de5f286a82b8310b8c4b4b1f0b9bb20e90a520b3",
-    "font_din_30_34_bold.bffnt": "75b6abfbb7fe355a7882357e0e782d972b8c1fde1d6842ccab4bc7552e127f6d",
-    "font_din_38_42_bold.bffnt": "79c53e2cfaeeda63dd1cf6355824427a0ab3e54d3f54d740024cbaac9f3d0763",
-    "font_din_42_52_bold.bffnt": "2f54a39d3d62185e857dc0fd121c970608a3acf3d2ff2f00b6a21cb63c1d23c0",
-    "font_din_52_64_bold.bffnt": "e31dcb5726fe29a2e9264fa9968138d48c156f09ac32d73f1a06be776bc167de"
+    "font_din_num.bffnt": "00a9ec6d99f53ac938d4de0f45dc91a9652abc1e5a1a0104641632c4520a4f52",
+    "font_din_24_28.bffnt": "8414af92d0c0b4c31149ca0eaab6d1b6996d026c46b7d17b99851fff63862337",
+    "font_din_26_30.bffnt": "ae0b93a44b3791048ea855a70767920b8e069bc3fc3bdbb0d935657533c66d47",
+    "font_din_26_30_bold.bffnt": "e32928402dcd889bfa78850f9528e36db21bdfed59a456cc7a6e0ec2632a77cc",
+    "font_din_30_34_bold.bffnt": "862e5cd448b90410db1f2dd87170d15afc5387dd56b7da2ba80aad4e41bf9b2f",
+    "font_din_38_42_bold.bffnt": "041d547b098e9c9febb2790de17dc8ca8681921ba5ad69bee8991baa6185198b",
+    "font_din_42_52_bold.bffnt": "003cb3c46497724d778b2513b8a9d3b818cfe7664a42d9b0d2eafcc5a0890eaa",
+    "font_din_52_64_bold.bffnt": "5334602008baabcb778e15f26180140afcf75a333cc2dfbf632f8cc59e108f66"
   },
-  "data_trpfd_after_inplace_sha256_base": "ACB39A6751D29EE89263406EC641D5D1715FF0D3D90FB02D7746E21DE480592E"
+  "data_trpfd_after_inplace_sha256_base": "2013BEA56B63087E4D6B1DAA27C5E1954F400104E534E136E9E90A4C5A0B1206"
 }

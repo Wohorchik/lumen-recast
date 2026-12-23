@@ -3,7 +3,7 @@
 Builds the Russian mod from the user's own RomFS (romfs.bin + index.json, 2.0.2) and the data folder. Nothing of the
 game is shipped: every game file the mod changes is read from the player's RomFS and changed here.
   * arc/data.trpfd: removes the hashes of the files the mod provides, in place (no size change).
-  * ui/font/bin/font_din_*.bffnt (7 files): the Cyrillic glyphs come from data/fonts-skel (own drawing, Roboto
+  * ui/font/bin/font_din_*.bffnt (8 files): the Cyrillic glyphs come from data/fonts-skel (own drawing, Roboto
     Condensed, Apache License 2.0); Latin and digits are drawn from the game's own font (ru_font.py).
   * ik_message/dat/English/*.dat (407 files): the original .dat from RomFS (Oodle decompressed by ooz),
     our Russian text put into the original line structure, original line flags kept.
@@ -380,7 +380,7 @@ def step_trpfd(data, raw, out, exp, pack):
 
 
 def step_fonts(data, romfs, ooz, out, exp):
-    """Builds the seven fonts from the skeletons (Cyrillic, ours) and the player's own originals (Latin, digits)."""
+    """Builds the eight fonts from the skeletons (Cyrillic, ours) and the player's own originals (Latin, digits)."""
     import ru_font
     dst_dir = os.path.join(out, 'ru-trpfd', 'romfs', 'ui', 'font', 'bin')
     os.makedirs(dst_dir, exist_ok=True)
@@ -392,9 +392,9 @@ def step_fonts(data, romfs, ooz, out, exp):
         dst = os.path.join(dst_dir, name)
         open(dst, 'wb').write(built)
         if hashlib.sha256(built).hexdigest() != exp['fonts'].get(name):
-            differ += 1   # Pillow's Lanczos can differ a little between versions; the glyphs are still right
+            differ += 1   # the glyphs are still right
     print('fonts: %d built from the game fonts%s' % (len(os.listdir(dst_dir)),
-          '' if not differ else ' (%d differ from the reference build: another Pillow version)' % differ))
+          '' if not differ else ' (%d differ from the reference build: another game font or Pillow version)' % differ))
 
 
 # The menu fonts that have no Cyrillic: our Roboto Condensed letters are merged into the player's own copies (ru_otf.py).
@@ -440,7 +440,7 @@ def step_pack(data, pack, out):
     n = 0
     for e in man['files']:
         if e['path'].startswith('romfs/ui/font/bin/') and e['path'].rsplit('/', 1)[1] in own_fonts:
-            continue   # the mod builds these seven fonts itself; the pack's copies must not shadow them
+            continue   # the mod builds these eight fonts itself (font_din_num too, so one of the 138 pack files is skipped)
         n += 1
         src = os.path.join(pack, *e['path'].split('/'))
         if not os.path.exists(src):
