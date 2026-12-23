@@ -1313,6 +1313,7 @@ NVN_API(nvnCommandBufferClearTextureui) { clear_texture(c, 1); }
 // void nvnCommandBufferCopyTextureToTexture(NVNcommandBuffer *cmd, const NVNtexture *src, const NVNtextureView *src_view,
 // const NVNcopyRegion *src_region, const NVNtexture *dst, const NVNtextureView *dst_view,
 // const NVNcopyRegion *dst_region, int flags)
+int za_photo_copy(int src_width, int x, int y, int *w, int *h, int dst_w, int dst_h);   // (za_res.c)
 NVN_API(nvnCommandBufferCopyTextureToTexture) {
     p_copy_t2t *o = REC(cmd_of(c), OP_COPY_T2T, p_copy_t2t);
     o->src = tex_pin(arg_p(c, 1));
@@ -1322,6 +1323,9 @@ NVN_API(nvnCommandBufferCopyTextureToTexture) {
     o->sr = *(const NVNcopyRegion *)arg_p(c, 3);
     o->dr = *(const NVNcopyRegion *)arg_p(c, 6);
     o->flags = (int)arg_x(c, 7);
+    if (o->src && za_photo_copy((int)o->src->d.width, o->sr.xoffset, o->sr.yoffset, &o->sr.width, &o->sr.height,
+                                o->dr.width, o->dr.height))
+        o->flags |= NVN_COPY_FLAGS_LINEAR_FILTER_BIT;
 }
 // void nvnCommandBufferDownsample(NVNcommandBuffer *cmd, const NVNtexture *src, const NVNtexture *dst): level 0 of src
 // into level 0 of dst, whole extents, filtered. Recorded as a linear-filter texture copy: copy_t2t resolves a
