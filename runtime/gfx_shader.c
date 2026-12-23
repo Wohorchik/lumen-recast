@@ -254,7 +254,7 @@ static int unfinished_delete(const char *name, void *ctx) {
     if (strstr(name, "-new.")) {
         char p[PATH_CAP + 300];
         snprintf(p, sizeof p, "%s/%s", cache_dir, name);
-        if (plat_file_delete(p)) ++*(int *)ctx;
+        plat_file_delete(p), ++*(int *)ctx;
     }
     return 1;
 }
