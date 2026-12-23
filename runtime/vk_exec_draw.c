@@ -2306,6 +2306,21 @@ static int vb_used_on(void) {
     return on;
 }
 
+// Exact input match, independent of bind op dirty tracking. Check mode runs
+// the old builder and validates the would-be early return before any cache write.
+static int vb_exact = -1;
+static uint64_t vb_calls, vb_hits, vb_bad;
+
+static int vb_inputs_equal(const VkExec *ex, uint32_t used, int dyn) {
+    if (B.vres != (used & ((1u << VK_PIPE_ZERO_BINDING) - 1)) ||
+        B.vb[VK_PIPE_ZERO_BINDING] != Z.zbuf || memcmp(B.vin, ex->vbuf, sizeof B.vin))
+        return 0;
+    if (!dyn)
+        for (int b = 0; b < 16; b++)
+            if (B.vstr[b] != ex->pipe.vstream[b].stride) return 0;
+    return 1;
+}
+
 static void bind_vertex_buffers(VkExec *ex) {
     VkBuffer vb[17];
     VkDeviceSize vo[17], vsz[17], vstr[17];
@@ -2320,6 +2335,19 @@ static void bind_vertex_buffers(VkExec *ex) {
     // (vk_mem_gen, read before any resolve), resolves to that buffer again: most draws change one stream or none.
     uint64_t gen = vk_mem_gen();
     int same_gen = B.vb_valid && B.vgen == gen;
+    if (vb_exact < 0) {
+        const char *v = cfg_get("TOTK_VB_EXACT");
+        vb_exact = v && !strcmp(v, "check") ? 2 : v && !strcmp(v, "1");
+        if (vb_exact) rt_log("vk_exec: VB_EXACT=%s", v);
+    }
+    int hit = vb_exact && same_gen && vb_inputs_equal(ex, used, dyn);
+    if (vb_exact) {
+        vb_calls++;
+        if (hit) {
+            vb_hits++;
+            if (vb_exact == 1) return;
+        }
+    }
     uint32_t res = 0;
     for (int b = 0; b < 17; b++) {
         vb[b] = Z.zbuf, vo[b] = 0, vsz[b] = ZERO_BYTES, vstr[b] = b < 16 ? ex->pipe.vstream[b].stride : 0;
@@ -2335,6 +2363,13 @@ static void bind_vertex_buffers(VkExec *ex) {
         VK_MEM_USE(sp);
         uint64_t n = r->size && r->size < sp.avail ? r->size : sp.avail;
         vb[b] = sp.buffer, vo[b] = sp.offset, vsz[b] = n, vcls[b] = sp.cls, vpool[b] = sp.pool;
+    }
+    if (hit && (res != B.vres || memcmp(B.vb, vb, sizeof vb) || memcmp(B.vo, vo, sizeof vo) ||
+                memcmp(B.vsz, vsz, sizeof vsz) || (!dyn && memcmp(B.vstr, vstr, sizeof vstr)) ||
+                memcmp(B.vcls, vcls, sizeof vcls) || memcmp(B.vpool, vpool, sizeof vpool))) {
+        if (!vb_bad++) rt_log("VB_EXACT mismatch fence=%llu mask=%x gen=%llu",
+                              (unsigned long long)ex->fence, used, (unsigned long long)gen);
+        vb_exact = 0;   // keep the reference result and stop speculating
     }
     memcpy(B.vcls, vcls, sizeof vcls), memcpy(B.vpool, vpool, sizeof vpool);
     memcpy(B.vin, ex->vbuf, sizeof B.vin);
@@ -4224,6 +4259,12 @@ void vk_exec_ub_flush(VkExec *ex) {
 // TOTK_TRACE=perf, every 600 submissions: per submission, the updates and how many stayed in their pass.
 void vk_exec_ub_perf(void) {
     static unsigned subs, dsubs;
+    static unsigned vb_window;
+    if ((vb_exact > 0 || vb_bad) && ++vb_window % 600 == 0) {
+        rt_log("perf: VB_EXACT calls=%llu hits=%llu mismatches_total=%llu",
+               (unsigned long long)vb_calls, (unsigned long long)vb_hits, (unsigned long long)vb_bad);
+        vb_calls = vb_hits = 0;
+    }
     if (DD.mode >= 0 && ++dsubs % 600 == 0 && DD.calls) {
         rt_log("perf: dynamic state per submission: %.1f calls, %.1f commands (a full set counts 1), %.1f calls with "
                "nothing changed%s", DD.calls / 600.0, DD.cmds / 600.0, DD.empty / 600.0,
