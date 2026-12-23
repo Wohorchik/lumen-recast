@@ -18,8 +18,8 @@ usage: make_za_places.py --game-dir <game folder>
   --mod  the RomFS root of an enabled mod, the mod that wins first. Where a mod has one of these archives (a
          translation does), the mod's file is edited instead of the game's, and mods.tsv records its SHA-256: the
          runtime serves the copy over that very file only. Run again after changing mods.
-  <out>  the folder of romfs-index.bin; the overlay goes to <out>/romfs-places-xbox/ (loaded unless pad_layout =
-         nintendo). Delete that folder to get the game's own places back.
+  <out>  the folder of romfs-index.bin; the overlay goes to <out>/romfs-places-xbox/ (not loaded with pad_layout =
+         nintendo, nor with auto and a pad with Nintendo labels). Delete that folder to get the game's own places back.
 The output holds game data: never commit or share it.
 """
 import hashlib
@@ -286,7 +286,7 @@ def mod_roots(game_dir, values):
     return roots
 
 
-def sync(game_dir):
+def sync(game_dir, romfs=None):
     """Makes or renews the overlay of a game folder. Returns a line saying what happened; raises on a failure."""
     game_dir = Path(game_dir).resolve()
     values = settings(game_dir)
@@ -295,7 +295,7 @@ def sync(game_dir):
         path = Path(values.get(key) or default)
         return path if path.is_absolute() else game_dir / path
 
-    romfs = place('romfs', 'romfs')
+    romfs = Path(romfs).resolve() if romfs else place('romfs', 'romfs')
     romfs_bin, index_json = romfs / 'romfs.bin', romfs / 'index.json'
     out = place('romfs_index', 'romfs-index.bin').parent
     ooz_dir = game_dir / 'ooz'

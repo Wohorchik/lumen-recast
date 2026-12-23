@@ -377,7 +377,8 @@ static bool save_model(std::string *err) {
         if (it.value == it.loaded) continue;
         if (!strcmp(it.key, "prompts") && legacy_xbox_prompts())
             ini.set("pad_layout", "nintendo", "input");   // what cfg.c migrate reads it as; else reset keeps Xbox
-        if (!strcmp(it.key, "pad_layout") && legacy_xbox_prompts())
+        std::string own;
+        if (!strcmp(it.key, "pad_layout") && legacy_xbox_prompts() && !ini.get("prompts", &own))
             ini.set("prompts", "xbox", "input");   // the old line meant both: keep the prompts it gave
         if (it.value.empty()) ini.unset(it.key);
         else ini.set(it.key, it.value, it.section);

@@ -121,8 +121,7 @@
 # vk_present = mailbox
 # Window client area in screen pixels (640x360 to 7680x4320), and borderless fullscreen. Windows display scaling does
 # not apply: at 150% scale, 1920x1080 covers the area 1280x720 covers at 100%. F11 switches fullscreen and saves it
-# here. Changes while the game runs take effect at once. Z-A's move diamonds
-# follow it at the next start (docs/controls.md, "Z-A move diamonds").
+# here. Changes while the game runs take effect at once.
 # window_size = 1920x1080
 # fullscreen = 0
 # 1, the default: the game keeps running while you are in another window; the keyboard stays quiet until the window is
@@ -276,7 +275,8 @@
 # rumble_triggers = 0
 # Which gamepad button is Switch A: nintendo (by position: east A, south B, west Y, north X), xbox (south A, east B,
 # west X, north Y, as an Xbox pad labels them; cross A on a PlayStation pad) or auto (nintendo for a pad with Nintendo
-# labels, xbox for the others). The bind_ lines below apply on top. Changes while the game runs take effect at once.
+# labels, xbox for the others). The bind_ lines below apply on top. Changes while the game runs take effect at once;
+# Z-A's move diamonds follow them at the next start (docs/controls.md, "Z-A move diamonds").
 # 0.1.9's xbox_prompts is read as nintendo with prompts = xbox.
 # pad_layout = auto
 # The buttons the game's prompts show: nintendo (the game's own), xbox (LB RB LT RT, Menu, View and a d-pad cross,
