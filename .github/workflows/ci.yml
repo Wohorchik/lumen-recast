@@ -114,6 +114,7 @@ jobs:
           python tests/make_za_icons_test.py
           python tests/za_icons_styles_test.py
           python tests/make_za_places_test.py
+          python tests/make_za_far_houses_test.py
       - name: CPU helpers of the generated code and runtime parts that need no game
         timeout-minutes: 10
         env:

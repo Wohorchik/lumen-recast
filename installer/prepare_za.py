@@ -292,6 +292,16 @@ def make_move_places(out, romfs):
         print(f'prepare: warning: the move places were not written: {no_secrets(e)}', file=sys.stderr, flush=True)
 
 
+def make_far_houses(out, romfs, distance):
+    """The optional mod that keeps detailed buildings farther away (--far-houses), from the player's own RomFS. Never
+    fails the setup: without it the game looks as it does on the console."""
+    try:
+        import make_za_far_houses
+        print(f'prepare: {make_za_far_houses.sync(out, romfs, distance)}', flush=True)
+    except (SystemExit, Exception) as e:
+        print(f'prepare: warning: the far houses mod was not written: {no_secrets(e)}', file=sys.stderr, flush=True)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--root', type=Path, default=HERE.parent, help='the release folder (or the repository)')
@@ -311,6 +321,8 @@ def main(argv=None):
     ap.add_argument('--check-only', action='store_true', help='only the version check and the local hash file')
     ap.add_argument('--ooz-consent', action='store_true', help='the player agreed to download ooz (GPLv3, PyPI) for the warm-up')
     ap.add_argument('--no-prompts', action='store_true', help='skip drawing the Xbox, PlayStation and keyboard prompts')
+    ap.add_argument('--far-houses', type=int, choices=range(200, 1001), metavar='METRES',
+                    help='also write the optional far houses mod: detailed buildings up to METRES away (200 to 1000)')
     ap.add_argument('--dlc', type=Path, help="the player's Mega Dimension DLC NSP/NSZ (data id 0100F43008C45002), optional")
     ap.add_argument('--dlc-only', action='store_true', help='only unpack --dlc into a game folder that is ready')
     a = ap.parse_args(argv)
@@ -502,6 +514,8 @@ def prepare(a, root):
     if not a.no_prompts:
         make_prompt_icons(root, out, romfs)
     make_move_places(out, romfs)
+    if a.far_houses:
+        make_far_houses(out, romfs, a.far_houses)
 
     # The unpacked NSPs are large and only the extraction needed them.
     if work.is_dir():

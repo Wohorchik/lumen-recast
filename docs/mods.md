@@ -56,6 +56,21 @@ Two mods that edit the same game file do not combine: the higher one wins the wh
 
 The one exception is `arc/data.trpfd`, the list of the files the game reads from its archive. A mod that ships loose files for archived resources (a translation, HD textures) carries its own copy of that list, and two such copies cannot both win. The port ignores every mod's own `arc/data.trpfd` (the log says so: `its own arc/data.trpfd is ignored`) and builds one at start: the game's list with the paths of the files of all enabled mods taken out, edited in place (the game does not accept a rewritten list), so each mod's files are seen. It is rebuilt only when the set of mod files changes; the result is `profile\mods\data.trpfd` with `data.trpfd.key` beside it. The log line `RomFS: arc/data.trpfd: ... removed from the game's list` says how many files it handled. Mods that do not touch archived resources never change the list.
 
+## Far houses (optional, made on your PC)
+
+Beyond 200 m the game shows a city block as one low-detail model. `tools/make_za_far_houses.py` raises that distance.
+It writes a mod, `mods\ZA-Far-Houses`, from your own RomFS; no game file is shipped with the port. It needs ooz in the
+game folder (the setup downloads it with your consent). From the release folder, with the game closed:
+
+```
+python\python.exe -X utf8 tools\make_za_far_houses.py --game-dir <game folder> --distance 400
+```
+
+`--distance` takes 200 to 1000 metres, `--dry-run` only lists what would change and `--restore` removes the mod.
+Switch it off in the Mods tab like any other mod. It refuses to write when another enabled mod changes the same block
+scenes or repacks `arc/data.trpfs`. The setup writes it too when run with `installer/prepare_za.py --far-houses 400`.
+A larger distance uses more memory; its cost in speed has not been measured on all routes.
+
 ## Code patches (ExeFS)
 
 Code patches (`.ips`, `.pchtxt`) are not applied by a game built with this release. The game's code is compiled ahead
