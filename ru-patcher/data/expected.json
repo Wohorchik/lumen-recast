@@ -6,12 +6,12 @@
   },
   "data_trpfd_after_inplace_sha256": "07B98A26228CDC8BE2F7193B125574390F9EDDD6E7B44AE219FDB67A9C0BE650",
   "fonts": {
-    "font_din_num.bffnt": "00a9ec6d99f53ac938d4de0f45dc91a9652abc1e5a1a0104641632c4520a4f52",
+    "font_din_num.bffnt": "ed2358bf113a80147998b085b7beece4548b7a8e8b68ca49121fa9033e15f545",
     "font_din_24_28.bffnt": "8414af92d0c0b4c31149ca0eaab6d1b6996d026c46b7d17b99851fff63862337",
     "font_din_26_30.bffnt": "ae0b93a44b3791048ea855a70767920b8e069bc3fc3bdbb0d935657533c66d47",
     "font_din_26_30_bold.bffnt": "e32928402dcd889bfa78850f9528e36db21bdfed59a456cc7a6e0ec2632a77cc",
-    "font_din_30_34_bold.bffnt": "862e5cd448b90410db1f2dd87170d15afc5387dd56b7da2ba80aad4e41bf9b2f",
-    "font_din_38_42_bold.bffnt": "041d547b098e9c9febb2790de17dc8ca8681921ba5ad69bee8991baa6185198b",
+    "font_din_30_34_bold.bffnt": "81ac4b269f889a405955556bd12ea861e1b1fe571432efd362b9da3bdad41c39",
+    "font_din_38_42_bold.bffnt": "54e3d555e43d00e0d1df436137f87969ab7598b56f974a4dc56be2c8c2e9c9da",
     "font_din_42_52_bold.bffnt": "003cb3c46497724d778b2513b8a9d3b818cfe7664a42d9b0d2eafcc5a0890eaa",
     "font_din_52_64_bold.bffnt": "5334602008baabcb778e15f26180140afcf75a333cc2dfbf632f8cc59e108f66"
   },

@@ -83,6 +83,7 @@ def merge_cyrillic(sfnt, cyr_ttf_path):
             if code <= 0xFFFF or t.format in (12, 13):
                 t.cmap[code] = name
         added += 1
+    added += _add_signs(font, cs, cmaps, order)
     top.charset = list(order)
     font.setGlyphOrder(order)
     cff.topDictIndex[0].charset = list(order)
@@ -98,6 +99,61 @@ def merge_cyrillic(sfnt, cyr_ttf_path):
     font.save(out)
     return out.getvalue(), added
 
+
+def _add_signs(font, cs, cmaps, order):
+    """The two signs of the Russian text that neither the game's font nor the Cyrillic subset has: the stress mark
+    (U+0301, the font's own acute made zero-width and moved over the previous letter) and the arrow (drawn here to the
+    size of the font's own hyphen and capital H)."""
+    from fontTools.pens.boundsPen import BoundsPen
+    from fontTools.pens.t2CharStringPen import T2CharStringPen
+    from fontTools.pens.transformPen import TransformPen
+
+    private, subrs = font['CFF '].cff.topDictIndex[0].Private, font['CFF '].cff.GlobalSubrs
+    have = dict(font.getBestCmap())
+    glyphs = font.getGlyphSet()
+
+    def bounds(code):
+        pen = BoundsPen(glyphs)
+        glyphs[have[code]].draw(pen)
+        return pen.bounds
+
+    def add(code, adv, draw):
+        name = 'uni%04X' % code
+        pen = T2CharStringPen(None if adv == private.defaultWidthX else adv - private.nominalWidthX, glyphs)
+        draw(pen)
+        cs.charStringsIndex.append(pen.getCharString(private=private, globalSubrs=subrs))
+        cs.charStrings[name] = len(cs.charStringsIndex) - 1
+        order.append(name)
+        box = BoundsPen(None)
+        draw(box)
+        font['hmtx'].metrics[name] = (adv, int(round(box.bounds[0])))
+        for t in cmaps:
+            t.cmap[code] = name
+
+    added = 0
+    if 0x301 not in have and 0xB4 in have:
+        x0, _, x1, _ = bounds(0xB4)
+        dx = -round(0.24 * font['head'].unitsPerEm + (x0 + x1) / 2)
+        add(0x301, 0, lambda pen: glyphs[have[0xB4]].draw(TransformPen(pen, (1, 0, 0, 1, dx, 0))))
+        added += 1
+    if 0x2192 not in have:
+        _, hy0, _, hy1 = bounds(ord('-'))
+        cap = bounds(ord('H'))[3]
+        t, mid = hy1 - hy0, cap / 2
+        side, length = round(cap * 0.1), round(cap * 0.95)
+        head, half = round(cap * 0.34), round(cap * 0.3)
+        tip = side + length
+        points = [(side, mid - t / 2), (tip - head, mid - t / 2), (tip - head, mid - half), (tip, mid),
+                  (tip - head, mid + half), (tip - head, mid + t / 2), (side, mid + t / 2)]
+
+        def arrow(pen):
+            pen.moveTo((round(points[0][0]), round(points[0][1])))
+            for x, y in points[1:]:
+                pen.lineTo((round(x), round(y)))
+            pen.closePath()
+        add(0x2192, length + 2 * side, arrow)
+        added += 1
+    return added
 
 def build_bfotf(orig_raw, cyr_ttf_path):
     sfnt, key = decode_bfotf(orig_raw)
