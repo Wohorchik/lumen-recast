@@ -146,12 +146,16 @@ def read_scenes(game_dir, romfs):
 
 def check_mods(game_dir, values, root):
     """Refuse when another enabled mod has one of the scenes, or repacks the archive they sit in."""
+    folder = Path(values.get('mods_dir') or game_dir / 'mods')   # as mod_roots finds the mods
+    folder = folder if folder.is_absolute() else game_dir / folder
     taken = []
     for other in mod_roots(game_dir, values):
         if other.parent.name == MOD or root in other.parents:
             continue
-        taken += [str(other / p) for p in ('arc/data.trpfs', *PATHS) if (other / p).is_file()]
-    require(not taken, 'enabled mods change the same files:\n' + '\n'.join(taken[:10]))
+        if any((other / p).is_file() for p in ('arc/data.trpfs', *PATHS)):
+            taken.append(other.relative_to(folder).parts[0])
+    # names, not paths: the launcher shows this line in a small space
+    require(not taken, 'switch these mods off first, they change the same files: ' + ', '.join(taken))
 
 
 def read_owned(root):

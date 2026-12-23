@@ -155,7 +155,7 @@ class Houses(unittest.TestCase):
 
     def test_another_mod(self):
         foreign = self.put('mods/Other/romfs/' + m.PATHS[0])
-        self.refused('same files')
+        self.refused('same files: Other$')
         self.put('lumen.ini', b'mods_disabled = Other\n')
         m.sync(self.game)
         self.assertEqual(foreign.read_bytes(), b'foreign')
