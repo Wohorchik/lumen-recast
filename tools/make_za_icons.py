@@ -2,9 +2,9 @@
 xbox-label) versions of the icon_key_* textures of the game's UI layout archives, drawn here, as a table
 runtime/ui_icons.c reads.
 
-  python tools/make_za_icons.py survey <romfs.bin> <index.json> <survey.json> [<ooz folder>]   (needs ooz, for Oodle)
+  python tools/make_za_icons.py survey <romfs.bin> <index.json> <survey.json> [--ooz FOLDER]   (needs ooz, for Oodle)
   python tools/make_za_icons.py make <survey.json> <style> <out.bin> [--png <sheet.png>]
-  python tools/make_za_icons.py all <romfs.bin> <index.json> <out folder> [<ooz folder>]   (survey + every style)
+  python tools/make_za_icons.py all <romfs.bin> <index.json> <out folder> [--ooz FOLDER]   (survey + every style)
 
 survey reads the game's UI archives (tools/za_trpfs.py), and writes, for each icon_key_* image, its format, size, block
 height, FNV-1a hash and bytes: it is the only step that reads game data, and stays under build/. make draws the images of a
@@ -446,11 +446,20 @@ def make_all(romfs_bin, index_json, out_dir, ooz_path=None, styles=None):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    if a and a[0] == 'survey':
-        survey(a[1], a[2], a[3], a[4] if len(a) > 4 else None)
-    elif a and a[0] == 'all':
-        make_all(a[1], a[2], a[3], a[4] if len(a) > 4 else None)
-    elif a and a[0] == 'make':
+    ooz_dir = None
+    if '--ooz' in a:   # as in make_za_places.py; a fourth plain argument still works
+        at = a.index('--ooz')
+        if at + 1 >= len(a):
+            raise SystemExit(__doc__)
+        ooz_dir = a[at + 1]
+        del a[at:at + 2]
+    if len(a) > 4 and a[0] in ('survey', 'all'):
+        ooz_dir = a[4]
+    if len(a) > 3 and a[0] == 'survey':
+        survey(a[1], a[2], a[3], ooz_dir)
+    elif len(a) > 3 and a[0] == 'all':
+        make_all(a[1], a[2], a[3], ooz_dir)
+    elif len(a) > 3 and a[0] == 'make':
         make(a[1], a[2], a[3], a[a.index('--png') + 1] if '--png' in a else None)
     else:
         raise SystemExit(__doc__)
