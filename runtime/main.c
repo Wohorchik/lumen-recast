@@ -284,10 +284,10 @@ static int readable(uint64_t a, uint64_t n) { return plat_mem_readable(a, n); }
 static void crash_handler(const PlatCrash *x) {
     static volatile int32_t busy;
     if (plat_xchg32(&busy, 1)) plat_exit(71);
-    rt_log_release();   // a fault while this thread held its log back: what it had goes out first
     char d[160];
     uintptr_t rip = x->rip;
     report_crash(x->what, x->code, x->module ? x->module : "", x->offset);
+    rt_log_release();   // after the report, which a blocked log must not stop; what this thread held back goes out first
     // A stack overflow leaves no room to take a dump here: the launcher takes it from outside, so wait for it.
     if (x->code == 0xc00000fdu) plat_sleep_ms(5000);
     rt_logf("FATAL: %s (%#x) at host %p (", x->what, x->code, (void *)rip);
