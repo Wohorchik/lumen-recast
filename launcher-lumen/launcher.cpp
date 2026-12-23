@@ -590,9 +590,16 @@ static bool save_model(std::string *err) {
     if (houses == 1) {   // after the save: the tool reads lumen.ini
         std::vector<wchar_t> env = clean_env();
         env.push_back(0);
-        if (!run_tool(far_tool(), g_game.dir, L"far-houses.log", env)) {
-            std::string why = read_text(g_game.dir + L"\\logs\\far-houses.log");
+        const bool ran = run_tool(far_tool(), g_game.dir, L"far-houses.log", env);
+        std::string why = ran ? "" : read_text(g_game.dir + L"\\logs\\far-houses.log");
+        // the tool can write the mod and still be ended by the time limit (a busy PC): its own line decides
+        if (!ran && why.find("far houses: written") == std::string::npos &&
+            why.find("far houses: unchanged") == std::string::npos) {
             while (!why.empty() && (why.back() == '\n' || why.back() == '\r')) why.pop_back();
+            size_t cut = 0;   // three lines: a list of another mod's files would push the message off the window
+            for (int n = 0; n < 3 && cut != std::string::npos; n++) cut = why.find('\n', cut + (n ? 1 : 0));
+            if (cut != std::string::npos) why = why.substr(0, cut) + "\n…";
+            if (why.empty()) why = "не успел за 60 секунд / timed out";
             far_houses_disable(ini, true);
             ini.save(g_game.ini_path);
             load_model();
