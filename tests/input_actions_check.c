@@ -96,6 +96,12 @@ static void defaults_and_layouts(void) {
     CHECK(input_pad_layout_pick("auto", 0) == PAD_LAYOUT_XBOX);
     CHECK(input_pad_layout_pick(NULL, 0) == PAD_LAYOUT_XBOX);
     CHECK(input_pad_layout_pick("XBOX", 1) == PAD_LAYOUT_XBOX);
+    CHECK(input_places_wanted("xbox", PROMPTS_NINTENDO));
+    CHECK(!input_places_wanted("nintendo", PROMPTS_PS));
+    CHECK(!input_places_wanted("xbox_prompts", PROMPTS_PC));
+    CHECK(!input_places_wanted("auto", PROMPTS_NINTENDO));
+    CHECK(input_places_wanted("auto", PROMPTS_PS));
+    CHECK(input_places_wanted(NULL, PROMPTS_PC));
     CHECK(input_pad_layout_pick("nintendo", 0) == PAD_LAYOUT_NINTENDO);
     CHECK(input_pad_layout_pick("xbox_prompts", 0) == PAD_LAYOUT_NINTENDO);
     CHECK(input_prompts_pick(NULL, "xbox_prompts") == PROMPTS_XBOX);

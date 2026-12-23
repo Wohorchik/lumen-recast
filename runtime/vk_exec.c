@@ -671,8 +671,12 @@ void vk_exec_pass_begin(VkExec *ex) {
         vk_exec_draw_shaders(&m->first[0], &m->first[1]);
         ex->mark_draws0 = vk_exec_frame.draws;
     }
+    // A pipeline's colorAttachmentCount ends at its last target with a format (vk_pipeline.c target_count); the pass
+    // must declare the same, while NVN's declared count (pass_ncolor) can have empty slots at its end.
+    uint32_t nca = ex->pass_ncolor;
+    while (nca && !ex->color[nca - 1].image) nca--;
     VkRenderingInfo ri = {.sType = VK_STRUCTURE_TYPE_RENDERING_INFO, .renderArea = {{0, 0}, {ex->pass_w, ex->pass_h}},
-                          .layerCount = ex->pass_layers, .colorAttachmentCount = ex->pass_ncolor,
+                          .layerCount = ex->pass_layers, .colorAttachmentCount = nca,
                           .pColorAttachments = ca,
                           .pDepthAttachment = ex->pass_depth ? &da : NULL,
                           .pStencilAttachment = ex->pass_stencil ? &sa : NULL};
@@ -996,6 +1000,7 @@ int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t 
     }
     vk_exec_pass_end(ex);
     x_here = 0;
+    vk_exec_oq_flush();   // the occlusion segments this submission queued
     if (ex->recorded) vk_exec_barrier(ex);   // later submissions see this one's writes
     if (n) ex->recorded += vk_mem_mirror_end(ex->cb, fence), vk_usnap_end(fence);   // VRAM mirror bytes the GPU wrote go back to guest memory
     if (ex->nviews) {

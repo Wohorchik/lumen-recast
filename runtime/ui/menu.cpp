@@ -1481,6 +1481,20 @@ static void perf_draw(const MenuTarget *t, float scale) {
     dl->AddText(ImVec2(p.x + pad, p.y + pad), IM_COL32(255, 255, 255, 235), g_perf_text);
 }
 
+// A save Commit that could not be written (fs_host.c): the game believes it saved, so the warning stays over the game,
+// top centre, until a retry or a later Commit succeeds.
+static void save_warning_draw(const MenuTarget *t, float scale) {
+    if (!fs_save_failed()) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const char *text = menu_text(UI_MENU_GAME_SAVE_FAILED);
+    float wrap = (float)t->width * 0.9f, pad = 10 * scale;
+    ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(ImGui::GetFontSize(), FLT_MAX, wrap, text);
+    ImVec2 p(((float)t->width - sz.x) * 0.5f - pad, 48 * scale);
+    dl->AddRectFilled(p, ImVec2(p.x + sz.x + pad * 2, p.y + sz.y + pad * 2), IM_COL32(120, 20, 20, 235), 6 * scale);
+    dl->AddText(ImGui::GetFont(), ImGui::GetFontSize(), ImVec2(p.x + pad, p.y + pad), IM_COL32(255, 255, 255, 255), text,
+                NULL, wrap);
+}
+
 // ---- the name entry (nn::swkbd::ShowKeyboard, swkbd.c): an on-screen keyboard inside the game window, drawn by this
 // overlay while the guest thread that called waits in menu_kbd_run. The layout and look follow Hexveil's keyboard
 // (runtime/ui/osk.mm, https://github.com/Hexveil404/PokeZ-ARecomp, MIT; Hexveil is built on Peiikai's LASRecomp, MIT,
@@ -1776,7 +1790,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
             g_tab_request = 0;
             set_open(1);
             open = true;
-        } else if (!g_perf_mode) {
+        } else if (!g_perf_mode && !fs_save_failed()) {
             return 0;
         }
     }
@@ -1827,6 +1841,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (kbd) layout_kbd(t->width, t->height, scale);
     else if (open) layout_menu(t->width, t->height, scale);
     perf_draw(t, scale);
+    save_warning_draw(t, scale);
     ImGui::Render();
     if (open) g_save_pending = opt_save_tick(0);
     g_cost_ns += plat_now_ns() - t0;

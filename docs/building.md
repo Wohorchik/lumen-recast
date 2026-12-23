@@ -92,6 +92,8 @@ The route the code supports for Z-A is `installer/prepare_za.py`, which `LumenRe
    .venv\Scripts\python tools\build_game.py --game za --version v202 --gen generated\v202 --out build\v202 --expected <expected-local.json> --exefs <exefs dir> --romfs <romfs dir>
    ```
 
+   For Z-A, `build_game.py` stops when the generated C has no `fps60` patch set (`gen.py` run without `--patches`), because that game runs at 30 fps. `--no-fps60` builds it anyway.
+
    `recomp/patches-v202.txt` holds one patch set so far, `fps60` (frame mode 0, present every vsync). The base project's other sets (resolution, zstd, the frame step) are not defined for Z-A.
 
    `--cpu v2` targets x86-64-v2 (SSE4.2, no AVX2/FMA) for older CPUs; the default `v3` needs AVX2. The v2 build links

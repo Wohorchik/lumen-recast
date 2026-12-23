@@ -1020,6 +1020,40 @@ static void overlay_drop(size_t a, size_t b) {
     noverlay -= b - a;
 }
 
+// romfs-places-xbox/mods.tsv names the files make_za_places.py made from a mod's archive, with that archive's SHA-256.
+// Such a copy goes over the mod that wins the path when the mod's file is still the one it was made from. Without that
+// file (the mod is off, gone or updated) the copy is dropped: the mod's or the game's own file is served.
+// Then the hashes of the folder's files that stay leave arc/data.trpfd, as a mod's do.
+static void places_over_mods(const char *dir) {
+    char path[2200], line[4200], name[4096], sha[65], hex[65];
+    size_t dn = strlen(dir);
+    FILE *m = snprintf(path, sizeof path, "%s/mods.tsv", dir) < (int)sizeof path ? fopen(path, "rb") : NULL;
+    while (m && fgets(line, sizeof line, m)) {
+        if (sscanf(line, "%4095[^\t]\t%64[0-9a-f]", name, sha) != 2) continue;
+        size_t mine = noverlay, mod = noverlay;
+        for (size_t k = 0; k < noverlay; k++) {
+            const Overlay *o = &overlays[k];
+            if (strcasecmp(o->name, name)) continue;
+            if (o->mod) { if (mod == noverlay || o->prio > overlays[mod].prio) mod = k; }
+            else if (!strncmp(o->path, dir, dn) && o->path[dn] == '/') mine = k;
+        }
+        if (mine == noverlay) continue;
+        PlatFile *f = mod < noverlay ? open_read(overlays[mod].path) : NULL;
+        if (f) sha_range(f, 0, overlays[mod].size, hex, 0), plat_file_close(f);
+        if (f && !strcmp(hex, sha)) {
+            overlays[mine].prio = overlays[mod].prio + 1;
+            overlays[mine].mod = overlays[mod].mod;   // counts as that mod's file, not as another source over it
+        } else {
+            rt_log("RomFS overlay: %s: the mod file it was made from is not there, so the copy is left out "
+                   "(run tools/make_za_places.py again)", name);
+            overlay_drop(mine, mine + 1);
+        }
+    }
+    if (m) fclose(m);
+    for (size_t k = 0; k < noverlay; k++)
+        if (!strncmp(overlays[k].path, dir, dn) && overlays[k].path[dn] == '/') trpfd_note(overlays[k].name);
+}
+
 static void overlay_init(void) {
     // TOTK_ROMFS_PATCHES unset: romfs-patches next to romfs-index.bin if it has a manifest (tools/make_romfs_patches.py).
     // A game resolution that is not 16:9 takes romfs-patches-<w>x<h> instead when it is there: the same overlay with
@@ -1104,9 +1138,24 @@ static void overlay_init(void) {
     if (plain_ok) plain[strlen(plain) - strlen("/manifest.tsv")] = 0;
     if (!patches && !prompts_loaded && plain_ok) patches = plain;
     if (patches && *patches && strcmp(patches, "0")) overlay_load(patches, 0, 0);
+    // Z-A on a pad played by label (A at the bottom): the move diamonds with A at the bottom, B right, X left, Y top
+    // (tools/make_za_places.py). The folder is there for Z-A only. "auto" follows the pad there at start: one with
+    // Nintendo labels keeps the game's diamonds, another pad or none counts as Xbox.
+    // Its files are packed in the game, so their hashes leave arc/data.trpfd as a mod's do.
+    char places_dir[2100];
+    int places = 0;
+    char places_list[2120];
+    if (snprintf(places_dir, sizeof places_dir, "%s/romfs-places-xbox", index_dir) < (int)sizeof places_dir &&
+        snprintf(places_list, sizeof places_list, "%s/manifest.tsv", places_dir) < (int)sizeof places_list &&
+        plat_file_exists(places_list) &&   // before the pad is asked for: only a Z-A folder has it
+        input_places_wanted(layout, input_prompts_resolve(PROMPTS_AUTO))) {
+        overlay_load(places_dir, 1, 0);
+        places = 1;
+    }
     size_t mods_first = noverlay;
     if (mods && *mods && strcmp(mods, "0")) overlay_load(mods, 0, 1);
     mods_overlay_init();
+    if (places) places_over_mods(places_dir);
     const char *clash = prompts_loaded ? overlay_clash(first, prompts_end, mods_first, noverlay) : NULL;
     if (clash) {
         rt_log("RomFS overlay: a RomFS mod replaces %s, which the %s prompts change too; Switch prompts stay", clash,

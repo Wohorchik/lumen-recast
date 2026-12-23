@@ -357,8 +357,29 @@ static int image2d(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage, 
 
 // A third scene size evicts an entry. Its images and views may be in flight or named by the recording open on this
 // thread (vk_dlaa_swap_view goes into replay descriptors), which a device wait does not cover: they go through the
-// deferred frees, stamped with that recording's value. The DLSS feature has no such path: it goes after an idle wait,
-// which needs every queue's lock since the present thread and upload batches submit meanwhile.
+// deferred frees, stamped with that recording's value. The DLSS feature is kept here with the same value and released
+// once the GPU has passed it (idea: Hexveil404/PokeZ-ARecomp e35fdae, MIT).
+static struct { NgxHandle *feat; uint64_t fence; } retired[16];
+static int nretired;   // retired[] and this: only the recording thread (under the submit lock) touches them
+static void release_retired(void) {
+    if (!nretired) return;
+    uint64_t done = vk_sync_fence_done();
+    for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
+        if (retired[i].feat && retired[i].fence <= done) N.release(retired[i].feat), retired[i].feat = NULL, nretired--;
+}
+static void retire_feature(NgxHandle *feat) {
+    uint64_t fence = vk_exec_recording_fence();
+    if (!fence) fence = vk_sync_issued() + 1;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
+            if (!retired[i].feat) {
+                retired[i].feat = feat, retired[i].fence = fence, nretired++;
+                return;
+            }
+        release_retired();
+    }
+    rt_log("dlss: retired feature list is full, a feature is not released");
+}
 static void free_size(struct Size *e) {
     vk_defer_view(e->out_view);
     vk_defer_view(e->mv_view);
@@ -370,12 +391,7 @@ static void free_size(struct Size *e) {
         vk_defer_view(e->chars_view[i]);
         if (e->chars[i]) vk_defer_image(e->chars[i], e->chars_mem[i]);
     }
-    if (e->feat) {
-        vk_queue_lock();
-        vkDeviceWaitIdle(vk_ctx()->device);
-        vk_queue_unlock();
-        N.release(e->feat);
-    }
+    if (e->feat) retire_feature(e->feat);
     memset(e, 0, sizeof *e);
 }
 
@@ -966,7 +982,14 @@ void vk_dlaa_viewport(VkExec *ex, VkViewport *v) {
     }
     if (ex->depth.image && pass_colors(ex) >= 3 && v->height < 0)   // the G-buffer's viewport: the scene's drawn rectangle
         D.rect_w = (uint32_t)(v->width + 0.5f), D.rect_h = (uint32_t)(-v->height + 0.5f);
-    if (!D.jit_ok || D.ended || !ex->depth.image || ex->depth.image != D.jdepth) return;
+    // TOTK_DLAA_DECAL_FIX=1 (default off): Z-A draws transparent meshes on the floor (the Pokemon Centre's line and
+    // ball) with the scene depth after the first small pass, where D.ended is already set. Without the jitter the depth
+    // under them has, their depth test fails on part of the jitter cycle and they flicker. So on Z-A's path keep
+    // jittering draws with the scene depth until DLSS has run (zasub is cleared there).
+    static int fix = -1;
+    if (fix < 0) fix = rt_knob("DLAA_DECAL_FIX", "0");
+    int late = D.ended && D.zasub && RT_KNOB_ON(fix);
+    if (!D.jit_ok || (D.ended && !late) || !ex->depth.image || ex->depth.image != D.jdepth) return;
     v->x += D.jx, v->y += D.jy;
     D.ux = D.jx, D.uy = D.jy, D.jit_used = 1;
 }
@@ -1171,6 +1194,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     if (sub) w = rw, h = rh;   // Z-A's subrect path: DLSS is made for, and told of, the drawn rectangle (top-left of the targets)
     g_ldr = sub, g_pq = sub ? perf_quality(rw, ow) : 0;   // sub 2: the HDR input (the bloom composite's image), 1: the tonemapped picture
     VkCommandBuffer cb = ex->cb;
+    release_retired();
     vk_exec_barrier(ex);   // what drew the scene is done (no pass is open here)
     if (D.preset_dirty) {   // another model: features are created with it, so every size gets a new one
         for (int i = 0; i < (int)(sizeof D.sizes / sizeof D.sizes[0]); i++)
@@ -1394,6 +1418,9 @@ static int za_sub_wanted(void) {
 
 void vk_dlaa_pass(VkExec *ex) {
     const VkExecTarget *c = &ex->color[0], *z = &ex->depth;
+    // Every pass comes here, so retired features go while DLSS is off too. Not from the present: with synchronous
+    // replay that can run on another guest thread than the recording one.
+    release_retired();
     zaaa_pass(ex);
     // TOTK_DLAA_SEQFRAME=<frame> (diagnostic, default off): every pass of that frame, in order, with its serial, colour 0
     // format and size, colour count and whether it has a depth target. Before any early return below, so the frame's
@@ -1518,18 +1545,17 @@ void vk_dlaa_pass(VkExec *ex) {
     }
 }
 
-// TOTK_DLSS, read at each present (the menu switches it live): the texture bias of the mode (resolution.c) while
-// DLSS runs.
+// TOTK_DLSS, read at each present (the menu switches it live): the texture bias of the mode (resolution.c) while DLSS
+// runs. TOTK_DLSS_LOD_BIAS (-1 to 0, default 0) goes on top of a mode below native: NVIDIA's guide asks for
+// log2(scene / output) - 1 there, and 0 to -1 for scenes that flicker (totk-pc-recomp 7064a56).
 static void dlss_mode(void) {
-    static char mode[32];
-    static int bias_on = -1;
-    const char *m = cfg_value("TOTK_DLSS");
-    if (strcmp(m, mode)) {
-        snprintf(mode, sizeof mode, "%s", m);
-        bias_on = -1;
+    static float bias;   // what the material samplers have (vk_texture.c starts at 0)
+    float b = 0.0f;
+    if (dl_active()) {
+        b = res_dlss_lod_bias();
+        if (b < 0) b += (float)fmin(0.0, fmax(-1.0, cfg_double("TOTK_DLSS_LOD_BIAS")));
     }
-    int b = dl_active();
-    if (b != bias_on) bias_on = b, vk_sampler_dlss_bias(b ? res_dlss_lod_bias() : 0.0f);
+    if (b != bias) bias = b, vk_sampler_dlss_bias(b);
 }
 
 

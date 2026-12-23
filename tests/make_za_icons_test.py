@@ -22,7 +22,9 @@ def fake_survey(path):
     out = {}
     for i, name in enumerate(sorted(m.ICONS)):
         w, h = (32, 40) if i % 5 == 0 else (32, 32)
-        fmt = 0x1e01 if i % 2 else 0x1d01
+        if name in m.BAKED:   # the menu tags are 102 pixels wide
+            w, h = 102, 42 if name.endswith('_00^t') else 36
+        fmt = 0x1e01 if i % 2 or name in m.BAKED else 0x1d01
         bpe = 16 if fmt == 0x1e01 else 8
         wg = ((w + 3) // 4 * bpe + 63) // 64
         size = (((h + 3) // 4 + 7) // 8) * 512 * wg

@@ -43,7 +43,31 @@ static char g_log_early[32768];
 static size_t g_log_early_n;
 static uint64_t g_log_bytes;
 
+// rt_log_hold: this thread's log lines wait in the caller's buffer until rt_log_release writes them.
+static __thread char *t_hold;
+static __thread size_t t_hold_size, t_hold_n;
+static __thread int t_hold_cut;
+
+void rt_log_hold(char *buf, size_t size) {
+    t_hold = buf, t_hold_size = size, t_hold_n = 0, t_hold_cut = 0;
+}
+
+void rt_log_release(void) {
+    char *p = t_hold;
+    if (!p) return;
+    t_hold = NULL;
+    rt_log_raw(p, t_hold_n);
+    if (t_hold_cut) rt_log("log: the held report did not fit its buffer, the rest of it is lost");
+}
+
 void rt_log_raw(const char *p, size_t n) {
+    if (t_hold) {
+        size_t room = t_hold_size - t_hold_n, k = n < room ? n : room;
+        memcpy(t_hold + t_hold_n, p, k);
+        t_hold_n += k;
+        if (k < n) t_hold_cut = 1;
+        return;
+    }
     fwrite(p, 1, n, stderr);
     int state = __atomic_load_n(&g_log_state, __ATOMIC_ACQUIRE);
     if (state == LOG_EARLY) {
@@ -263,6 +287,7 @@ static void crash_handler(const PlatCrash *x) {
     char d[160];
     uintptr_t rip = x->rip;
     report_crash(x->what, x->code, x->module ? x->module : "", x->offset);
+    rt_log_release();   // after the report, which a blocked log must not stop; what this thread held back goes out first
     // A stack overflow leaves no room to take a dump here: the launcher takes it from outside, so wait for it.
     if (x->code == 0xc00000fdu) plat_sleep_ms(5000);
     rt_logf("FATAL: %s (%#x) at host %p (", x->what, x->code, (void *)rip);
@@ -590,6 +615,10 @@ int main(int argc, char **argv) {
     if (cfg_bool("TOTK_TIMER_1MS")) plat_timer_1ms();
     unsigned power_err = plat_power_full();   // full speed even when Windows sees the game as in the background
     if (power_err) rt_log("platform: power throttling opt-out failed (error %u)", power_err);
+    if (cfg_bool("TOTK_PROC_TUNE")) {   // priority above normal and a soft working-set floor (totk-pc-recomp b990fb7)
+        char why[160];
+        if (plat_process_tune(why, sizeof why) >= 0) rt_log("platform: %s", why);
+    }
     cfg = (RtConfig){.exefs = rt_default_exefs, .romfs = rt_default_romfs, .profile = rt_default_profile,
                      .gpu = cfg_get("TOTK_GPU")};
     portable_paths(&cfg);   // command-line paths below still win

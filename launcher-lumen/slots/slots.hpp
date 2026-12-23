@@ -1,7 +1,8 @@
 // Save slots for the Lumen Recast launcher.
 // A slot is one game profile folder. The game reads it from TOTK_PROFILE_DIR and keeps account.uid and save/ there.
 // Layout under the launcher's saves root:
-//   <root>/slots.txt            list of slots (tab-separated, see slots.cpp)
+//   <root>/slots.txt            list of slots (tab-separated, see slots.cpp). A folder inside the folder that holds <root>
+//                               (the game folder) is written relative to it, so the game folder can be moved or renamed.
 //   <root>/slots/<id>/          folders of slots the launcher created
 //   <root>/backup/<stamp>-*/    copies made before migration and before risky changes
 //   <root>/_deleted/<stamp>-<id>/  slots moved here instead of being deleted
@@ -34,7 +35,9 @@ public:
 
     SlotStore(std::filesystem::path root, IsRunning is_running);
 
-    bool load();   // reads <root>/slots.txt; a missing file is an empty list, not an error
+    // Reads <root>/slots.txt; a missing file is an empty list, not an error. After a failed load() the file is left as it
+    // is: save(), create() and adopt_existing() refuse.
+    bool load();
     bool save();   // writes <root>/slots.txt via a temp file and rename
 
     const std::vector<Slot> &slots() const { return slots_; }
@@ -83,6 +86,9 @@ public:
     // Finishes or rolls back imports a crash interrupted (load() calls it; call again before starting the game).
     // Returns what was done or went wrong, empty when nothing.
     std::string recover();
+    // The same for one folder that no list names (slots.txt could not be read): false when it could not be settled.
+    bool broken() const { return broken_; }
+    bool recover_folder(const std::filesystem::path &folder, std::string *note);
     const std::string &recovery_note() const { return recovery_; }   // what load() had to finish or roll back
     bool import_unfinished(const std::string &id) const;              // a journal recover() could not settle
 
@@ -98,12 +104,14 @@ private:
     bool export_zip_impl(const std::string &id, const std::filesystem::path &dest_parent, const std::string &stamp);
     bool import_save_impl(const std::string &id, const std::filesystem::path &src, const std::string &stamp);
     bool guard(const std::string &id, const char *what);   // false when the slot is running or unknown
+    bool list_broken();
     bool pending_commit(const std::filesystem::path &profile) const;
     std::string new_id() const;
     std::filesystem::path rescue_dir(const std::string &id) const;
     std::filesystem::path root_;
     IsRunning is_running_;
     std::vector<Slot> slots_;
+    bool broken_ = false;   // slots.txt exists but could not be read
     std::string error_, warning_, source_kind_, recovery_;
 };
 
@@ -113,6 +121,10 @@ bool create_account_uid(const std::filesystem::path &profile, std::string *err);
 // Save folder name under <profile>/save/: the account uid as %016llx%016llx of hi then lo (fs_host.c).
 // account.uid is 16 bytes: lo then hi, little-endian. Returns "" when the file is missing or malformed.
 std::string save_dir_name(const std::filesystem::path &profile);
+
+// p as written to slots.txt and lumen.ini: relative to base ("saves/slots/slot-2") when inside it, else p unchanged.
+// The runtime resolves a relative profile_dir against the folder of lumen.exe (main.c portable_path).
+std::filesystem::path path_inside(const std::filesystem::path &base, const std::filesystem::path &p);
 
 // A name is usable when it is not empty, has no tab or line break, and is at most 40 characters.
 bool valid_slot_name(const std::string &name);

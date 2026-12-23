@@ -31,6 +31,10 @@ int rt_unknown_count(void);
 void rt_logf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void rt_vlogf(const char *fmt, va_list ap);
 void rt_log_raw(const char *p, size_t n);
+// Holds this thread's log lines in buf, for a report made under a lock that the game needs: stderr or the log file may
+// block. rt_log_release, after the unlock, writes them; a fatal error or a crash on the thread releases them itself.
+void rt_log_hold(char *buf, size_t size);
+void rt_log_release(void);
 const char *rt_log_path(void);                  // the log file, NULL when this run writes none
 enum { RT_TRACE_SVC = 1, RT_TRACE_HOSTCALL = 2, RT_TRACE_IPC = 4, RT_TRACE_FS = 8, RT_TRACE_GFX = 16, RT_TRACE_PERF = 32,
        RT_TRACE_SCHED = 64, RT_TRACE_AUDIO = 128, RT_TRACE_PRESENT = 256 };
