@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "cfg.h"
 #include "host.h"
 #include "nvn_api.h"
 #include "vk.h"
@@ -196,9 +197,33 @@ static int wr_by_lo(const void *a, const void *b) {
 // of the copy's 0.96 ms on the game thread, so they go through an LSD radix sort on (lo - lowest) / ALIGN, three
 // passes of 11 bits; qsort is left for a span that does not fit in 33 bits (2 TiB).
 #define RADIX_BITS 11
-static void sort_col(void) {
+// cap_lock serializes both builders. Keep the full endpoints: a hash collision
+// must never drop a distinct interval. Repeated starts have the same union
+// when only their largest end survives. A collision merely misses that saving.
+static int plan_mode = -1, plan_stats;
+static uint64_t plan_checked, plan_bad, plan_unstable;
+
+static void compact_col(void) {
+    enum { SLOTS = 4096 };
+    int slot[SLOTS] = {0}, n = 0;
+    for (int i = 0; i < K.ncol; i++) {
+        Rng r = K.col[i];
+        unsigned h = (unsigned)((r.lo >> 8) * 0x9e3779b97f4a7c15ull >> 52);
+        int j = slot[h] - 1;
+        if (j >= 0 && K.col[j].lo == r.lo) {
+            if (K.col[j].hi < r.hi) K.col[j].hi = r.hi;
+        } else {
+            slot[h] = n + 1;
+            K.col[n++] = r;
+        }
+    }
+    K.ncol = n;
+}
+
+static void sort_col(int fast) {
     static Rng *tmp;
     static int ctmp;
+    if (fast && K.ncol >= (1 << RADIX_BITS)) compact_col();
     int n = K.ncol;
     if (n < 2) return;
     uint64_t lo = UINT64_MAX, hi = 0;
@@ -216,7 +241,9 @@ static void sort_col(void) {
         if (!(tmp = malloc((size_t)ctmp * sizeof *tmp))) rt_fatal("vk_usnap: out of memory");
     }
     Rng *src = K.col, *dst = tmp;
+    uint64_t span = (hi - lo) / ALIGN;
     for (int pass = 0; pass < 3; pass++) {
+        if (fast && !(span >> (pass * RADIX_BITS))) break;
         int shift = pass * RADIX_BITS, count[1 << RADIX_BITS] = {0};
         for (int i = 0; i < n; i++) count[(src[i].lo - lo) / ALIGN >> shift & ((1 << RADIX_BITS) - 1)]++;
         for (int k = 0, sum = 0; k < 1 << RADIX_BITS; k++) {
@@ -227,7 +254,13 @@ static void sort_col(void) {
         Rng *t = src;
         src = dst, dst = t;
     }
-    if (src != K.col) memcpy(K.col, src, (size_t)n * sizeof *src);   // three passes end in tmp
+    if (src != K.col) {
+        if (fast) {
+            tmp = K.col, K.col = src;
+            int cap = K.ccol;
+            K.ccol = ctmp, ctmp = cap;
+        } else memcpy(K.col, src, (size_t)n * sizeof *src);
+    }
 }
 
 // Keeps the GPU writes of submissions that are not done, merged into disjoint ranges sorted by lo (the terrain rewrites
@@ -293,14 +326,11 @@ Snap *vk_usnap_capture(const uint64_t *handles, int n, int filter) {
     return r;
 }
 
-static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
-    uint64_t t0 = kern_now_ns(), done0 = vk_sync_fence_done();
-    K.ncol = 0;
-    for (int i = 0; i < n; i++)
-        if (handles[i]) collect(nvn_op_first(handles[i]), 0);
-    sort_col();
-    if (filter) wr_prune(vk_sync_fence_done());
+typedef struct { uint64_t total, refused, inflight; } Plan;
+
+static Plan merge_col(int filter, int fast) {
     // merge, keeping only what lies wholly in one imported pool (and, filtered, no GPU write in flight touches)
+    int w = 0;
     K.nreg = 0;
     uint64_t total = 0, refused = 0, inflight = 0;
     for (int i = 0; i < K.ncol;) {
@@ -313,7 +343,10 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
             refused++;
             continue;
         }
-        if (filter && wr_hits(lo, hi)) {
+        // Both lists are sorted and disjoint after wr_prune and merging.
+        if (filter && fast)
+            while (w < U.nwr && U.wr[w].hi <= lo) w++;
+        if (filter && (fast ? w < U.nwr && U.wr[w].lo < hi : wr_hits(lo, hi))) {
             inflight++;
             continue;
         }
@@ -321,7 +354,105 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
         K.reg[K.nreg++] = (Reg){lo, hi, total, 0};
         total += (hi - lo + ALIGN - 1) & ~(uint64_t)(ALIGN - 1);
     }
+    return (Plan){total, refused, inflight};
+}
+
+// Rebuild only what changed: collect and the completed-fence cutoff are shared.
+// The original plan and its first read always go to the game in check mode.
+static typeof(K) shadow;
+static void check_plan(Plan ref, int filter, const uint8_t *bytes, uint64_t gen) {
+    typeof(K) saved = K;
+    K = shadow;
+    sort_col(1);
+    Plan alt = merge_col(filter, 1);
+    shadow = K;
+    K = saved;
+    int bad = alt.total != ref.total || alt.refused != ref.refused ||
+              alt.inflight != ref.inflight || K.nreg != shadow.nreg;
+    int i = 0;
+    for (; !bad && i < K.nreg; i++) {
+        const Reg *a = &K.reg[i], *b = &shadow.reg[i];
+        if (a->lo != b->lo || a->hi != b->hi || a->off != b->off || a->dropped != b->dropped) {
+            bad = 1;
+            break;
+        }
+    }
+    const char *why = "regions";
+    if (!bad && gen != vk_mem_gen()) {
+        if (!plan_unstable++) rt_log("vk_usnap: PLAN check skipped: memory generation changed");
+        return;   // even an unrelated pool change can bump the global generation
+    }
+    if (!bad && ref.total) {
+        uint8_t *other = malloc(ref.total);
+        if (!other) rt_fatal("vk_usnap: check allocation failed");
+        for (i = 0; i < shadow.nreg; i++) {
+            const Reg *b = &shadow.reg[i];
+            memcpy(other + b->off, (const void *)(uintptr_t)b->lo, b->hi - b->lo);
+        }
+        for (i = 0; i < K.nreg; i++) {
+            const Reg *a = &K.reg[i];
+            if (memcmp(bytes + a->off, other + a->off, a->hi - a->lo)) {
+                bad = 1, why = "bytes (guest may have changed)";
+                break;
+            }
+        }
+        free(other);
+    }
+    plan_checked++;
+    if (bad) {
+        plan_bad++;
+        rt_log("vk_usnap: PLAN mismatch %s region=%d old=%d new=%d filter=%d", why, i, K.nreg, shadow.nreg, filter);
+        plan_mode = 0;
+    }
+    if (bad || !(plan_checked % 3600))
+        rt_log("vk_usnap: PLAN checked=%llu mismatches=%llu unstable=%llu", (unsigned long long)plan_checked,
+               (unsigned long long)plan_bad, (unsigned long long)plan_unstable);
+}
+
+static void plan_report(const uint64_t *t, int raw, int kept, int filter) {
+    static struct { uint64_t ns[7], n, raw, kept; } stats[2];
+    typeof(stats[0]) *p = &stats[!!filter];
+    for (int i = 0; i < 7; i++) p->ns[i] += t[i + 1] - t[i];
+    p->raw += raw, p->kept += kept;
+    if (++p->n < 3600) return;
+    double d = p->n * 1e6;
+    rt_log("vk_usnap: PLAN mode=%d filter=%d n=%llu raw=%.1f kept=%.1f ms collect=%.3f sort=%.3f prune=%.3f "
+           "merge=%.3f arena=%.3f copy=%.3f upload=%.3f", plan_mode, filter, (unsigned long long)p->n,
+           (double)p->raw / p->n, (double)p->kept / p->n, p->ns[0]/d, p->ns[1]/d, p->ns[2]/d,
+           p->ns[3]/d, p->ns[4]/d, p->ns[5]/d, p->ns[6]/d);
+    memset(p, 0, sizeof *p);
+}
+
+static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
+    if (plan_mode < 0) {
+        const char *v = cfg_get("TOTK_USNAP_PLAN");
+        plan_mode = v && !strcmp(v, "check") ? 2 : v && !strcmp(v, "1");
+        plan_stats = rt_knob("USNAP_PHASES", "0") == 1;
+        if (plan_mode || plan_stats) rt_log("vk_usnap: PLAN mode=%d phases=%d", plan_mode, plan_stats);
+    }
+    int fast = plan_mode == 1, check = plan_mode == 2;
+    uint64_t t0 = kern_now_ns(), done0 = vk_sync_fence_done();
+    uint64_t t[8], gen = check ? vk_mem_gen() : 0;
+    t[0] = t0;
+    K.ncol = 0;
+    for (int i = 0; i < n; i++)
+        if (handles[i]) collect(nvn_op_first(handles[i]), 0);
+    int raw = K.ncol;
+    if (check) {
+        while (shadow.ccol < raw) shadow.col = grow(shadow.col, &shadow.ccol, sizeof *shadow.col);
+        if (raw) memcpy(shadow.col, K.col, (size_t)raw * sizeof *K.col);
+        shadow.ncol = raw;
+    }
+    if (plan_stats) t[1] = kern_now_ns();
+    sort_col(fast);
+    if (plan_stats) t[2] = kern_now_ns();
+    if (filter) wr_prune(vk_sync_fence_done());
+    if (plan_stats) t[3] = kern_now_ns();
+    Plan plan = merge_col(filter, fast);
+    uint64_t total = plan.total, refused = plan.refused, inflight = plan.inflight;
+    if (plan_stats) t[4] = kern_now_ns();
     if (!K.nreg) {
+        if (check) check_plan(plan, filter, NULL, gen);
         U.refused += refused, U.inflight += inflight;   // counters only: a racy tally is fine
         return NULL;
     }
@@ -332,14 +463,18 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
         if (!arena->cpu && !(arena->cpu = malloc(arena->size))) rt_fatal("vk_usnap: out of memory");
         dst = arena->cpu;
     }
+    if (plan_stats) t[5] = kern_now_ns();
     for (int i = 0; i < K.nreg; i++)
         memcpy(dst + K.reg[i].off, (const void *)(uintptr_t)K.reg[i].lo, K.reg[i].hi - K.reg[i].lo);
+    if (plan_stats) t[6] = kern_now_ns();
     uint8_t *host = NULL;
     if (!filter && verify_on() && (host = malloc(total)))   // from guest memory again: the arena may be device memory, slow to read
         for (int i = 0; i < K.nreg; i++)
             memcpy(host + K.reg[i].off, (const void *)(uintptr_t)K.reg[i].lo, K.reg[i].hi - K.reg[i].lo);
     if (dst != arena->map) memcpy(arena->map, dst, total);   // one sequential write into the device copy
     vmaFlushAllocation(vk_ctx()->vma, arena->alloc, 0, total);   // a no-op on coherent memory
+    if (plan_stats) t[7] = kern_now_ns();
+    if (check) check_plan(plan, filter, dst, gen);
     Snap *sn = malloc(sizeof *sn);
     if (!sn) rt_fatal("vk_usnap: out of memory");
     sn->reg = malloc(sizeof *sn->reg * (size_t)K.nreg);
@@ -348,6 +483,7 @@ static Snap *capture_locked(const uint64_t *handles, int n, int filter) {
     sn->host = host, sn->arena = arena, sn->nreg = K.nreg, sn->filtered = filter, sn->total = total, sn->early = !filter;
     sn->refused = refused, sn->inflight = inflight, sn->done0 = done0;
     sn->copy_ns = kern_now_ns() - t0;
+    if (plan_stats) plan_report(t, raw, K.ncol, filter);
     return sn;
 }
 
