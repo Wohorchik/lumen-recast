@@ -68,6 +68,7 @@ void gfx_shader_prewarm(const uint8_t (*iids)[32], size_t n, const GfxShader **o
 // Answers met in play: from this call on, every (program, answers) a gfx_shader_get* call resolves is appended
 // to shader-answers.bin, and its program to shader-programs.bin, in the directory of `keys_path` (pipeline-keys.bin).
 void gfx_shader_record_at(const char *keys_path);
+void gfx_shader_write_drain(void);                          // waits for the cache writer (TOTK_SHADER_WRITE_BG)
 void gfx_shader_record_flush(int force);                   // appends pending records; without force at most every 2 s
 // Translates every recorded (program, answers) on `threads` threads with up to `procs` translators (TOTK_TEST_PREPARE_SHADERS).
 void gfx_shader_prepare_recorded(int threads, int procs);
