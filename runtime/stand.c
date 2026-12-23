@@ -12,6 +12,7 @@
 #include "layout.h"
 #include "nvn_api.h"
 #include "platform/platform.h"
+#include "vk_dlaa.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -128,12 +129,13 @@ static void mem_load(FILE *f, int notify) {
     }
 }
 
-static void shot(const tex_t *t, const char *dir, const char *name) {
+// The pixels of a presented texture as RGBA with opaque alpha, NULL for a format the stand does not read.
+static uint8_t *read_rgba(const tex_t *t) {
     int fmt = t->d.format;
     int bgra = fmt == NVN_FORMAT_BGRA8 || fmt == NVN_FORMAT_BGRA8_SRGB;
     if (!bgra && fmt != NVN_FORMAT_RGBA8 && fmt != NVN_FORMAT_RGBA8_SRGB) {
-        rt_log("stand: the presented texture has NVN format %#x, no %s", fmt, name);
-        return;
+        rt_log("stand: the presented texture has NVN format %#x, not read", fmt);
+        return NULL;
     }
     uint32_t w = t->d.width, h = t->d.height;
     uint8_t *px = malloc(4ull * w * h);
@@ -147,11 +149,21 @@ static void shot(const tex_t *t, const char *dir, const char *name) {
         if (bgra) { uint8_t x = px[4 * i]; px[4 * i] = px[4 * i + 2], px[4 * i + 2] = x; }
         px[4 * i + 3] = 255;
     }
+    return px;
+}
+
+static void write_shot(const uint8_t *px, uint32_t w, uint32_t h, const char *dir, const char *name) {
     char path[1024];
     snprintf(path, sizeof path, "%s/%s", dir, name);
     rt_write_png(path, px, w, h);
-    free(px);
     rt_log("stand: wrote %s (%ux%u)", path, w, h);
+}
+
+static void shot(const tex_t *t, const char *dir, const char *name) {
+    uint8_t *px = read_rgba(t);
+    if (!px) return;
+    write_shot(px, t->d.width, t->d.height, dir, name);
+    free(px);
 }
 
 static int capture_on(void) {
@@ -291,6 +303,8 @@ static void blank(const tex_t *t) {
 
 // Replays the recorded submissions once, from the file position of the first one, and presents. *ns: the time in the
 // back end (recording, submission and the GPU), without reading the file.
+static struct { int ran, jittered; float jx, jy; } dl;   // DLSS in the frame run_frame replayed last
+
 static void run_frame(FILE *f, tex_t *present, int *crop, int *subs, uint64_t *ns) {
     static uint64_t h[8192];
     *subs = 0, *ns = 0;
@@ -314,6 +328,7 @@ static void run_frame(FILE *f, tex_t *present, int *crop, int *subs, uint64_t *n
     uint64_t t = kern_now_ns();
     gfx_backend()->finish();   // the GPU is done with the frame; the present (display pacing) is not counted
     *ns += kern_now_ns() - t;
+    vk_dlaa_stand_state(&dl.ran, &dl.jittered, &dl.jx, &dl.jy);
     gfx_backend()->present(present, crop, 0);
     gfx_backend()->finish();
 }
@@ -395,6 +410,57 @@ int nvn_stand_play(const char *dir) {
         char name[32];
         snprintf(name, sizeof name, dry() ? "dry-pass%d.png" : pass == 0 ? "replay.png" : "replay-pass%d.png", pass);
         shot(&present, out, name);
+    }
+    // Jitter sweep (TOTK_STAND_SWEEP=1, DLSS on): the frame once per jitter phase from the same state and without history,
+    // the darkest and brightest value of every pixel over the phases. What flickers in the game as the jitter goes round
+    // differs between the two. Phase 0 is replayed again at the end: it must give the same picture.
+    const char *sw = getenv("TOTK_STAND_SWEEP");
+    if (sw && !strcmp(sw, "1")) {
+        uint32_t w = present.d.width, hh = present.d.height, phases = 0;
+        size_t bytes = 4ull * w * hh;
+        uint8_t *lo = malloc(bytes), *hi = malloc(bytes), *first = NULL;
+        if (!lo || !hi) rt_fatal("stand: out of memory");
+        memset(lo, 255, bytes), memset(hi, 0, bytes);
+        for (uint32_t i = 0; i <= (phases ? phases : 1); i++) {
+            _fseeki64(f, mem_at, SEEK_SET);
+            mem_load(f, 1);
+            _fseeki64(f, pool_at, SEEK_SET);
+            vk_stand_pools_load(f);
+            _fseeki64(f, dev_at, SEEK_SET);
+            vk_stand_devbuf_load(f);
+            _fseeki64(f, img_at, SEEK_SET);
+            vk_stand_images_load(f);
+            _fseeki64(f, exec_at, SEEK_SET);
+            vk_stand_exec_load(f);
+            blank(&present);
+            uint32_t n = vk_dlaa_stand_phase(phases && i == phases ? 0 : i);
+            if (!n) { rt_log("stand: sweep: DLSS has not run in this replay"); break; }
+            phases = n;
+            _fseeki64(f, sub_at, SEEK_SET);
+            uint64_t ns;
+            run_frame(f, &present, crop, &subs, &ns);
+            uint8_t *px = read_rgba(&present);
+            if (!px) break;
+            rt_log("stand: sweep %u/%u ran %d jittered %d offset %.3f %.3f", i, phases, dl.ran, dl.jittered, dl.jx, dl.jy);
+            if (i == phases) {
+                size_t diff = 0;
+                for (size_t k = 0; k < bytes; k += 4) diff += memcmp(px + k, first + k, 4) != 0;
+                rt_log("stand: sweep repeat of phase 0 differs in %llu pixels", (unsigned long long)diff);
+            } else {
+                for (size_t k = 0; k < bytes; k++) {
+                    if (px[k] < lo[k]) lo[k] = px[k];
+                    if (px[k] > hi[k]) hi[k] = px[k];
+                }
+                if (!i) { first = px; continue; }
+            }
+            free(px);
+        }
+        if (first) {
+            for (size_t k = 3; k < bytes; k += 4) lo[k] = hi[k] = 255;
+            write_shot(lo, w, hh, out, "sweep-min.png");
+            write_shot(hi, w, hh, out, "sweep-max.png");
+        }
+        free(lo), free(hi), free(first);
     }
     // Render time. The passes above read the file in between, so the GPU drops its clocks and each one meets another
     // clock: here the same submission is replayed back to back with nothing in between. The picture is no longer

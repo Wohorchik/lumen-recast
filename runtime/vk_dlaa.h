@@ -21,6 +21,8 @@ int vk_dlaa_usable(void);   // available and DLSS has not failed this run
 typedef struct VkExec VkExec;
 void vk_dlaa_pass(VkExec *ex);
 void vk_dlaa_frame(void);
+uint32_t vk_dlaa_stand_phase(uint32_t i);   // stand.c, see vk_dlaa.c
+void vk_dlaa_stand_state(int *ran, int *jittered, float *jx, float *jy);
 // vk_exec_draw.c, each draw before its fixed state is recorded: notes the scene camera block (vk_dlaa_draw), and moves
 // the viewport of the scene's draws by the frame's jitter (vk_dlaa_viewport, when the viewport is recorded).
 void vk_dlaa_draw(VkExec *ex);

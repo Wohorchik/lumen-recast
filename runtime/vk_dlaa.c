@@ -275,6 +275,7 @@ static struct {
     float ux, uy;                // the offset this frame's scene draws took (DLSS and the motion vectors get these)
     uint32_t jframe;
     int jit_ok, jit_used, hold;  // jitter allowed this frame / a draw used it / frames left without it
+    uint32_t jw, jow, jphases;  // the sizes and phase count of the last jitter step (vk_dlaa_stand_phase)
     uint64_t holds;
     // camera (vk_dlaa_draw) and motion vectors (mv_pass)
     uint64_t cam_addr;           // this frame's scene camera block (c4 of a scene draw's vertex stage), 0: none seen
@@ -1153,6 +1154,21 @@ static void next_jitter(uint32_t w, uint32_t ow) {
     float js = g_sub ? 1.0f : jscale;   // a scene smaller than the output needs the full sub-pixel jitter
     D.jx = (halton(i, 2) - 0.5f) * js, D.jy = (halton(i, 3) - 0.5f) * js;
     D.jit_ok = !D.hold && !nj;
+    D.jw = w, D.jow = ow, D.jphases = phases;
+}
+
+// stand.c (frame replay): the next frame replayed gets jitter phase i and no DLSS history, so its picture depends on the
+// frame and the phase alone. Returns the number of phases, 0 while DLSS has not run yet.
+uint32_t vk_dlaa_stand_phase(uint32_t i) {
+    if (!D.jphases) return 0;
+    D.hold = 0, D.reset = 1, D.cam_prev_ok = 0, D.jframe = i;
+    next_jitter(D.jw, D.jow);
+    return D.jphases;
+}
+
+// Asked after the replay of a frame, before its present.
+void vk_dlaa_stand_state(int *ran, int *jittered, float *jx, float *jy) {
+    *ran = D.done, *jittered = D.jit_used, *jx = D.ux, *jy = D.uy;
 }
 
 // The DLSS model (TOTK_DLSS_PRESET, live): default takes NVIDIA's model per mode (evaluate: K for DLAA, Quality and
