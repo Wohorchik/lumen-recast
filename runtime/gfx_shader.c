@@ -1565,6 +1565,9 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
             snprintf(to, PATH_CAP + 80, "%s/%s.res.json", cache_dir, mhex);
             moved = moved && plat_file_replace(res_path, to);
         }
+        memcpy(s->key, mk, 32), memcpy(s->iid, miid, 32);
+        // in memory before the mask is published: whoever builds the final key from the mask must find the shader
+        if (bg) s = (GfxShader *)mem_insert(s);
         if (moved && !bg) {
             use_store(r->code_hash, &m);
         } else {                                           // in memory now (on disk later, or for this run only)
@@ -1573,7 +1576,8 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
             use_put(r->code_hash, 1, &m);
             plat_mutex_unlock(&cache_lock);
         }
-        memcpy(s->key, mk, 32), memcpy(s->iid, miid, 32);
+    } else if (bg) {
+        s = (GfxShader *)mem_insert(s);
     }
     size_t in_size = 0;
     uint8_t *in = in_build(s->iid, stage, control, code, r, a, &in_size);
@@ -1582,7 +1586,6 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
         memcpy(w->key, s->key, 32), memcpy(w->iid, s->iid, 32), memcpy(w->code_hash, r->code_hash, 32);
         if (!r->final) w->has_use = 1, w->m = m;
         w->in = in, w->in_size = in_size;
-        s = (GfxShader *)mem_insert(s);                    // before the files appear under their final names
         write_push(w);
         plat_inc64(&n_xlated);
         return s;
