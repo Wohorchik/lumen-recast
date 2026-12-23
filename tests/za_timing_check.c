@@ -70,6 +70,24 @@ int main(void) {
     CHECK(!za_timeline_scale(5.0f, 5.0f + 0.0083333f * 60.0f * 1.0f, 0.0083333f, 1.0f, 8333333ull, ZA_T_NS60, &nt) && nt == 5.0f + 0.0083333f * 60.0f, "by-time player scaled");
     // a 1 s delay of the same update scales up, bounded by the caller's 100 ms cap (here 100 ms = 6 frames)
     CHECK(za_timeline_scale(0.0f, 1.0f, 0.0166667f, 0.5f, 100000000ull, ZA_T_NS60, &nt) && fabsf(nt - 6.0f) < 0.01f, "timeline late: %g", nt);
+    // ladder: 6 presents straight up start the hold; walking, a teleport, standing and a lost body don't
+    ZaClimb cl = {{0}, 0, 0};
+    float p[3] = {1.0f, 2.0f, 3.0f};
+    int on = 0;
+    for (int i = 0; i < 6; i++) { p[1] += 0.01f; on = za_climb_step(&cl, p); }
+    CHECK(!on, "ladder: held after 5 steps");
+    p[1] += 0.01f;
+    CHECK(za_climb_step(&cl, p), "ladder: 6 steps up");
+    p[1] -= 0.01f;
+    CHECK(za_climb_step(&cl, p), "ladder: down counts too");
+    p[1] += 0.01f, p[0] += 0.01f;
+    CHECK(!za_climb_step(&cl, p), "ladder: a step sideways ends it");
+    for (int i = 0; i < 10; i++) { p[1] += 0.5f; CHECK(!za_climb_step(&cl, p), "ladder: a jump of 50 cm is no climb"); }
+    for (int i = 0; i < 10; i++) CHECK(!za_climb_step(&cl, p), "ladder: standing");
+    for (int i = 0; i < 5; i++) { p[1] += 0.01f; za_climb_step(&cl, p); }
+    CHECK(!za_climb_step(&cl, NULL), "ladder: no body");
+    p[1] += 0.01f;
+    CHECK(!za_climb_step(&cl, p), "ladder: the run starts over after it");
     // NPC gate B
     uint64_t r = za_gate_b_result(0.25f, 0.5f);
     float f; uint32_t b = (uint32_t)r; memcpy(&f, &b, 4);

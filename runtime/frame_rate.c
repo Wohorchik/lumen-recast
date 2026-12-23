@@ -515,7 +515,74 @@ static int za_scene60_hook(Cpu *c, uint64_t a) {
     if (za_highfps) atomic_store_explicit(&za_scene60_until, kern_now_ns() + za_scene60_ns, memory_order_release);
     return 0;
 }
+// ---- Ladders above 60 (TOTK_ZA_LADDER60=1, default off; with TOTK_ZA_HIGHFPS only)
+// Adapted from LZA-Recomp za_fixes.c ladder60 and warp.c player_body (cfb3b04): above 60 the game's step off the top of a
+// ladder never moves the player, who falls back down; a climb runs at 60 until ZA_LADDER_HOLD_NS after its last step.
+// The character bodies (vtable 0x7003be6218, position at +0x90, collision filter at +0x40) are found by the two functions
+// that step every one of them; the player's is the oldest still stepped on the Player layer (none: the oldest of any).
+#define ZA_BODY_STEP_A 0x7000081ce0ull
+#define ZA_BODY_STEP_B 0x700004c3e8ull
+#define ZA_BODY_VTABLE 0x7003be6218ull
+#define ZA_LADDER_HOLD_NS 3000000000ull
+#define ZA_NBODY 128
+static struct { uint64_t o, first, last; } za_bodies[ZA_NBODY];   // first / last: za_body_present
+static PlatMutex za_body_lock = PLAT_MUTEX_INIT;
+static uint64_t za_body_present = 1;   // under za_body_lock
+static int za_ladder_on;
+static _Atomic uint64_t za_ladder_until;
+
+static int za_body_hook(Cpu *c, uint64_t a) {
+    (void)a;
+    uint64_t o = c->x[0], vt = 0;
+    if (!o || !plat_mem_read(o, &vt, 8) || vt != ZA_BODY_VTABLE) return 0;
+    plat_mutex_lock(&za_body_lock);
+    int i = 0, free_slot = -1;
+    for (; i < ZA_NBODY && za_bodies[i].o != o; i++)
+        if (free_slot < 0 && (!za_bodies[i].o || za_body_present - za_bodies[i].last > 300)) free_slot = i;
+    if (i == ZA_NBODY && free_slot >= 0) i = free_slot, za_bodies[i].o = o, za_bodies[i].first = za_body_present;
+    if (i < ZA_NBODY) za_bodies[i].last = za_body_present;
+    plat_mutex_unlock(&za_body_lock);
+    return 0;
+}
+
+static int za_player_body_pos(float p[3]) {
+    uint64_t best = 0, best_first = ~0ull, any = 0, any_first = ~0ull;
+    plat_mutex_lock(&za_body_lock);
+    uint64_t now = za_body_present++;
+    for (int i = 0; i < ZA_NBODY; i++) {
+        uint64_t o = za_bodies[i].o, vt = 0;
+        uint32_t filter = 0;
+        if (!o || now - za_bodies[i].last > 30 || !plat_mem_read(o, &vt, 8) || vt != ZA_BODY_VTABLE) continue;
+        if (za_bodies[i].first < any_first) any = o, any_first = za_bodies[i].first;
+        if (plat_mem_read(o + 0x40, &filter, 4) && (filter & 0x1f) == 3 && za_bodies[i].first < best_first)
+            best = o, best_first = za_bodies[i].first;
+    }
+    plat_mutex_unlock(&za_body_lock);
+    int how = best ? 2 : 1;   // 2: on the Player layer, 1: none there, the oldest of any
+    if (!best) best = any;
+    return best && plat_mem_read(best + 0x90, p, 12) ? how : 0;
+}
+
+static void za_ladder_present(void) {
+    if (!za_ladder_on) return;
+    static ZaClimb climb;
+    static int found;
+    float p[3];
+    int have = za_player_body_pos(p);
+    if (have > found) {   // once for each way of picking it
+        found = have;
+        rt_log("[za] ladder: player body found at %.1f %.1f %.1f (%s)", p[0], p[1], p[2],
+               have == 2 ? "Player layer" : "none on the Player layer: the oldest body");
+    }
+    if (!za_climb_step(&climb, have ? p : NULL)) return;
+    uint64_t now = kern_now_ns(), until = atomic_load_explicit(&za_ladder_until, memory_order_relaxed);
+    static int n;
+    if (until < now && za_present_hz() > 60.5 && n++ < 30) rt_log("[za] ladder: 60 fps for now");
+    atomic_store_explicit(&za_ladder_until, now + ZA_LADDER_HOLD_NS, memory_order_release);
+}
+
 static double za_effective_hz(double requested) {
+    if (requested > 60 && kern_now_ns() < atomic_load_explicit(&za_ladder_until, memory_order_acquire)) return 60;
     uint64_t u = atomic_load_explicit(&za_scene60_until, memory_order_acquire);
     int held = u && kern_now_ns() < u && requested > 60;
     if (held != za_scene60_prev) {
@@ -576,6 +643,13 @@ void za_fps_init(void) {
                 rt_register_fnhook_at(ZA_MOVE_TO, za_scene60_hook);
             }
             if (!(cs && !strcmp(cs, "0"))) rt_register_fnhook_at(ZA_TIMELINE_SET_TIME, za_timeline_hook);
+            const char *ld = cfg_get("TOTK_ZA_LADDER60");
+            if (ld && !strcmp(ld, "1")) {
+                za_ladder_on = 1;
+                rt_register_fnhook_at(ZA_BODY_STEP_A, za_body_hook);
+                rt_register_fnhook_at(ZA_BODY_STEP_B, za_body_hook);
+                rt_log("[za] TOTK_ZA_LADDER60=1: ladder climbs run at 60 fps");
+            }
         }
     }
     {
@@ -712,6 +786,7 @@ void za_npc_present(void);   // za_npc.c
 void frame_step_present(uint64_t display_ns, int interval) {
     frame_limit_live();
     za_npc_present();
+    za_ladder_present();
     uint64_t za_period = za_world_step(display_ns);
     za_trace_present(display_ns);
     {
