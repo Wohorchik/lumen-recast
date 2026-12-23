@@ -1139,12 +1139,16 @@ static void overlay_init(void) {
     if (!patches && !prompts_loaded && plain_ok) patches = plain;
     if (patches && *patches && strcmp(patches, "0")) overlay_load(patches, 0, 0);
     // Z-A on a pad played by label (A at the bottom): the move diamonds with A at the bottom, B right, X left, Y top
-    // (tools/make_za_places.py). The folder is there for Z-A only; "auto" counts as Xbox, as for the prompts above.
+    // (tools/make_za_places.py). The folder is there for Z-A only. "auto" follows the pad there at start: one with
+    // Nintendo labels keeps the game's diamonds, another pad or none counts as Xbox.
     // Its files are packed in the game, so their hashes leave arc/data.trpfd as a mod's do.
     char places_dir[2100];
     int places = 0;
-    if (input_pad_layout_pick(layout, 0) != PAD_LAYOUT_NINTENDO &&
-        snprintf(places_dir, sizeof places_dir, "%s/romfs-places-xbox", index_dir) < (int)sizeof places_dir) {
+    char places_list[2120];
+    if (snprintf(places_dir, sizeof places_dir, "%s/romfs-places-xbox", index_dir) < (int)sizeof places_dir &&
+        snprintf(places_list, sizeof places_list, "%s/manifest.tsv", places_dir) < (int)sizeof places_list &&
+        plat_file_exists(places_list) &&   // before the pad is asked for: only a Z-A folder has it
+        input_places_wanted(layout, input_prompts_resolve(PROMPTS_AUTO))) {
         overlay_load(places_dir, 1, 0);
         places = 1;
     }
