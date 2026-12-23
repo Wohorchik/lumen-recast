@@ -104,6 +104,7 @@ static struct {
     VkPipeline pipe[2];                  // bound per bind point: 0 graphics, 1 compute
     VkPipeState st;                      // the state vk_pipeline_set_dynamic last recorded
     int st_valid;
+    int st_matches_pm;                   // only meaningful while st_valid and PM.valid
     int dyn_valid;                       // vk_pipeline_set_dynamic_delta's record of this command buffer's dynamic state
                                          // holds (TOTK_DYN_DELTA); pipeline binds keep it, the memset clears it
     uint32_t vmask;                      // the vertex bindings st's vertex input reads (valid with st_valid)
@@ -2457,6 +2458,9 @@ static int shader_memo_on(void) {
 
 static struct { int on, valid; VkPipeState s; const VkPipeInfo *info; } PM = {-1};
 
+static int dyn_reuse = -1;
+static uint64_t dr_calls, dr_hits, dr_bad;
+
 static int pipe_memo_on(void) {
     if (PM.on < 0) PM.on = cfg_bool("TOTK_PIPE_MEMO");
     return PM.on;
@@ -2570,7 +2574,13 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     VkPipeline p;
     const char *why = NULL;
     uint64_t w0 = 0;
-    if (pipe_memo_on() && PM.valid && !memcmp(&PM.s, &s, sizeof s)) {
+    if (dyn_reuse < 0) {
+        const char *v = cfg_get("TOTK_DYN_REUSE");
+        dyn_reuse = v && !strcmp(v, "check") ? 2 : v && !strcmp(v, "1");
+        if (dyn_reuse) rt_log("vk_exec: DYN_REUSE=%s", v);
+    }
+    int pm_hit = pipe_memo_on() && PM.valid && !memcmp(&PM.s, &s, sizeof s);
+    if (pm_hit) {
         info = PM.info, pending = 0;
         p = __atomic_load_n(&info->pipeline, __ATOMIC_ACQUIRE);
     } else {
@@ -2588,7 +2598,12 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
             p = vk_pipeline_graphics_async(&s, &info, &pending, ONESHOT_WAIT_MS);
         }
         PM.valid = !pending && p && info;
-        if (PM.valid) PM.s = s, PM.info = info;
+        B.st_matches_pm = 0;   // invalidate even on a pending or failed lookup
+        if (PM.valid) {
+            if (dyn_reuse) memcpy(&PM.s, &s, sizeof s);
+            else PM.s = s;
+            PM.info = info;
+        }
     }
     uint64_t waited = w0 ? kern_now_ns() - w0 : 0;
     static int wait_logs;
@@ -2607,7 +2622,20 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     if (pending) return vk_exec_frame.pending++, 0;   // a background worker is building it: skipped until it is ready
     if (!p || !info) return warn_once(W_PIPELINE, "a graphics pipeline could not be created: draws with it are skipped"), 0;
     bind_pipeline(ex, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-    if (!B.st_valid || memcmp(&B.st, &s, sizeof s)) {
+    // bind_pipeline can invalidate st even on a memo hit (new pipeline handle).
+    // Both cached byte images came from the same s or compared equal to it.
+    int reuse = dyn_reuse && pm_hit && B.st_valid && B.st_matches_pm;
+    int emit = (reuse && dyn_reuse == 1) ? 0 : !B.st_valid || memcmp(&B.st, &s, sizeof s);
+    if (dyn_reuse) {
+        dr_calls++;
+        dr_hits += reuse;
+        if (reuse && emit) {
+            if (!dr_bad++) rt_log("DYN_REUSE mismatch fence=%llu program=%llu",
+                                  (unsigned long long)ex->fence, (unsigned long long)ex->prog->serial);
+            dyn_reuse = 0;   // check always follows the original decision
+        }
+    }
+    if (emit) {
         // TOTK_DYN_DELTA: only the dynamic states whose values changed since the last call in this command buffer. A
         // pipeline bind clears st_valid but not dyn_valid: every pipeline here declares the same dynamic states, which
         // the bind leaves as they were (the viewport, scissor and stencil values of record_fixed rely on that too).
@@ -2622,9 +2650,12 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
         }
         DD.calls++, DD.cmds += cmds, DD.empty += !cmds;
         ex->recorded += cmds != 0;
-        B.st = s, B.st_valid = 1;
+        if (dyn_reuse) memcpy(&B.st, &s, sizeof s);
+        else B.st = s;
+        B.st_valid = 1;
         if (ex->mark && vk_exec_frame.draws == ex->mark_draws0) ex->mark->first[0] = vs, ex->mark->first[1] = fs;
     }
+    B.st_matches_pm = dyn_reuse && PM.valid;
     vk_dlaa_draw(ex);
     vk_mvsurvey_draw(ex);
     vk_mvprev_draw(ex);
@@ -4270,6 +4301,12 @@ void vk_exec_ub_perf(void) {
                "nothing changed%s", DD.calls / 600.0, DD.cmds / 600.0, DD.empty / 600.0,
                DD.mode == 2 ? " (TOTK_DYN_DELTA=ab)" : DD.mode ? "" : " (TOTK_DYN_DELTA=0)");
         DD.calls = DD.cmds = DD.empty = 0;
+    }
+    static unsigned dr_window;
+    if ((dyn_reuse > 0 || dr_bad) && ++dr_window % 600 == 0) {
+        rt_log("perf: DYN_REUSE calls=%llu hits=%llu mismatches_total=%llu",
+               (unsigned long long)dr_calls, (unsigned long long)dr_hits, (unsigned long long)dr_bad);
+        dr_calls = dr_hits = 0;
     }
     if (OV.mode <= 0 || ++subs % 600) return;
     const double k = 1 / 600.0;
