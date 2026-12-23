@@ -469,7 +469,7 @@ if __name__ == '__main__':
             raise SystemExit(__doc__)
         ooz_dir = a[at + 1]
         del a[at:at + 2]
-    if len(a) > 4 and a[0] in ('survey', 'all'):
+    if ooz_dir is None and len(a) > 4 and a[0] in ('survey', 'all'):
         ooz_dir = a[4]
     if len(a) > 3 and a[0] == 'survey':
         survey(a[1], a[2], a[3], ooz_dir)
