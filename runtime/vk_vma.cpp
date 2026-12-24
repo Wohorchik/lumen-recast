@@ -4,4 +4,6 @@
 #define VMA_STATIC_VULKAN_FUNCTIONS 1
 #define VMA_DYNAMIC_VULKAN_FUNCTIONS 0
 #include <vulkan/vulkan.h>
+// VMA annotates only some of its pointers; clang reports every other one, 10,000 lines that bury the rest of the log.
+#pragma clang diagnostic ignored "-Wnullability-completeness"
 #include "vk_mem_alloc.h"

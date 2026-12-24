@@ -1,4 +1,8 @@
-"""Exercise texture copy replay with a CPU-only Vulkan command recorder."""
+"""Exercise texture copy replay with a CPU-only Vulkan command recorder.
+
+Usage: python tests/vk_depth_copy_check.py [--cc <clang>] [--deps <include directory with vulkan/>]
+"""
+import argparse
 from pathlib import Path
 import subprocess
 import tempfile
@@ -116,6 +120,10 @@ int main(void) {
 
 
 def main():
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--cc", default=ROOT / "toolchain/llvm-mingw/bin/clang.exe")
+    ap.add_argument("--deps", type=Path, default=ROOT / "toolchain/deps-mingw/include")
+    args = ap.parse_args()
     source = (ROOT / "runtime/vk_exec_xfer.c").read_text(encoding="utf-8")
     start = source.index("typedef struct {\n    const VkTexImage *img;")
     first = source[start:source.index("// Buffer side", start)]
@@ -124,9 +132,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vk-depth-copy-", dir=ROOT / "build") as tmp:
         c_file, executable = Path(tmp) / "check.c", Path(tmp) / "check.exe"
         c_file.write_text(HARNESS + first + second + CASES, encoding="utf-8")
-        clang = ROOT / "toolchain/llvm-mingw/bin/clang.exe"
-        includes = ROOT / "toolchain/deps-mingw/include"
-        subprocess.run([clang, "-Wall", "-Wextra", "-Werror", "-I", includes, c_file, "-o", executable], check=True)
+        subprocess.run([args.cc, "-Wall", "-Wextra", "-Werror", "-I", args.deps, c_file, "-o", executable], check=True)
         subprocess.run([executable], check=True)
     print("depth/stencil copy: fallback, both planes, scaled nearest and rejection cases passed")
 
