@@ -96,6 +96,9 @@ static volatile int32_t save_writers, save_dirty;
 static volatile int64_t save_changed_ns;
 static void save_wait_commit(void);
 static void save_touched(void) {
+    // The time is stamped before the wait too: a retry of a failed commit that claimed just after the wait looked
+    // then sees the change and keeps off (work_kept).
+    plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     save_wait_commit();   // every change to save data comes here first: none lands in a commit's snapshot
     plat_xchg64(&save_changed_ns, (int64_t)plat_now_ns());
     plat_xchg32(&save_dirty, 1);
@@ -212,6 +215,7 @@ static int remove_tree_retry(const char *path) {
 static char tx_root[1100], backup_root[1100], new_root[1100], old_root[1100];
 static char ready_root[1100];   // the newest finished commit not swapped in, empty when none
 static unsigned ready_seq;      // the highest ready-<n> this run made or found
+static Listing superseded;      // older ready directories to remove before swapping in ready_root
 static PlatMutex tx_lock = PLAT_MUTEX_INIT;   // taken before lock, never inside it
 static int save_mounts;                  // M_SAVE mounts: the working copy exists while this is above 0
 
@@ -413,6 +417,18 @@ static const char *newest_save(void) { return *ready_root ? ready_root : save_ro
 #define SWAP_TRIES 4
 static int swap_in(void) {
     if (!*ready_root) return 0;
+    // If cleanup leaves even part of an older ready directory, recovery would pick it once ready_root moved away.
+    while (superseded.n) {
+        char *path = superseded.e[superseded.n - 1].name;
+        if (remove_tree(path)) {
+            rt_log("fs: cannot remove superseded save %s; the newest save waits in %s", path, ready_root);
+            return -1;
+        }
+        free(path);
+        superseded.n--;
+    }
+    free(superseded.e);
+    superseded = (Listing){0};
     rotate_backup();   // an old left by a failed (5): (3) needs its name
     if (exists(save_root) && move_dir(save_root, old_root, SWAP_TRIES)) {
         char why[512];
@@ -448,11 +464,12 @@ static void ready_scan(void) {
     *ready_root = 0, ready_seq = 0;
     for (int i = 0; i < l.n; i++)
         if (l.e[i].kind == PLAT_FS_DIR && ready_number(l.e[i].name) > ready_seq) ready_seq = ready_number(l.e[i].name);
+    // Queue the deletions for swap_in so a failed removal keeps the newest commit in place.
     for (int i = 0; i < l.n; i++) {
         unsigned n = l.e[i].kind == PLAT_FS_DIR ? ready_number(l.e[i].name) : 0;
         char *p = n ? join(tx_root, l.e[i].name) : NULL;
         if (n == ready_seq && p) snprintf(ready_root, sizeof ready_root, "%s", p);
-        else if (p) remove_tree(p);
+        else if (p) listing_add(p, PLAT_FS_DIR, 0, &superseded);
         free(p);
     }
     listing_free(l.e, l.n);
@@ -461,6 +478,8 @@ static void ready_scan(void) {
 // Startup: finish or roll back an interrupted Commit and drop uncommitted changes (the rule above).
 static void save_recover(void) {
     const char *did = "nothing to recover";
+    listing_free(superseded.e, superseded.n);
+    superseded = (Listing){0};
     ready_scan();
     int has_save = exists(save_root);
     if (exists(new_root) && !has_save && !*ready_root) {
@@ -498,8 +517,14 @@ static void work_create(void) {
     rt_log("host save working copy: %d files, %.1f MiB", n, bytes / 1048576.0);
 }
 
+static int work_kept(void);
+
 // The last save unmount: changes no Commit took are dropped.
 static void work_discard(void) {
+    if (work_kept()) {
+        rt_log("fs: save unmounted; its failed commit keeps the working copy");
+        return;
+    }
     if (plat_xchg32(&save_dirty, 0)) rt_log("fs: save unmounted without Commit; changes discarded");
     if (remove_tree(work_root)) rt_log("fs: save working copy not fully deleted (a file still open?)");
 }
@@ -538,7 +563,7 @@ static uint32_t save_commit_locked(void) {
         return FS_R_INVALID_ARGUMENT;
     }
     ready_seq++;
-    if (*ready_root) remove_tree(ready_root);   // superseded: the working copy it was made from held all of it
+    if (*ready_root) listing_add(ready_root, PLAT_FS_DIR, 0, &superseded);
     snprintf(ready_root, sizeof ready_root, "%s", ready);
     plat_xchg32(&save_dirty, 0);
     if (crashed()) return FS_R_INVALID_ARGUMENT;
@@ -554,6 +579,20 @@ static PlatMutex pend_lock = PLAT_MUTEX_INIT;
 static PlatCond pend_cv = PLAT_COND_INIT;
 static volatile int32_t commit_pending;
 
+static void commit_claim(void) {   // waits for a running commit, then marks one as running
+    plat_mutex_lock(&pend_lock);
+    while (commit_pending) plat_cond_wait(&pend_cv, &pend_lock);
+    plat_xchg32(&commit_pending, 1);
+    plat_mutex_unlock(&pend_lock);
+}
+
+static void commit_release(void) {
+    plat_mutex_lock(&pend_lock);
+    commit_pending = 0;
+    plat_mutex_unlock(&pend_lock);
+    plat_cond_broadcast(&pend_cv);
+}
+
 static void save_wait_commit(void) {
     if (!plat_cas32(&commit_pending, 0, 0)) return;
     plat_mutex_lock(&pend_lock);
@@ -561,17 +600,72 @@ static void save_wait_commit(void) {
     plat_mutex_unlock(&pend_lock);
 }
 
-void fs_save_flush(void) { save_wait_commit(); }
+// ---- a failed commit
+// The game was answered 0 before the commit ran, so a failure (a full disk) is shown to the player
+// (fs_save_failed, ui/menu.cpp) until a commit succeeds. Until then the working copy is tried again every
+// SAVE_RETRY_MS and on every exit path, as long as it holds exactly what the game committed, and the last Unmount and
+// the next mount keep it.
+#define SAVE_RETRY_MS 10000
+static volatile int32_t save_failed, retry_running;
+static volatile int64_t failed_changed_ns;   // save_changed_ns of the commit that failed
+
+int fs_save_failed(void) { return plat_cas32(&save_failed, 0, 0); }
+
+// tx_lock held: the working copy still is what the failed commit was asked to save.
+static int work_kept(void) {
+    return fs_save_failed() && plat_cas64(&save_changed_ns, 0, 0) == plat_cas64(&failed_changed_ns, 0, 0) &&
+           exists(work_root);
+}
+
+// tx_lock held, after save_commit_locked.
+static void commit_result(uint32_t r) {
+    if (!r) {
+        if (plat_xchg32(&save_failed, 0)) rt_log("fs: the save is written after the earlier failure");
+    } else if (!tx_dead) {
+        plat_xchg64(&failed_changed_ns, plat_cas64(&save_changed_ns, 0, 0));
+        plat_xchg32(&save_failed, 1);
+    }
+}
+
+static void save_retry(void) {
+    // Same order as a Commit (save_commit claims, its thread then takes tx_lock); the other order deadlocks the two.
+    commit_claim();   // no change to save data lands in the copy
+    plat_mutex_lock(&tx_lock);
+    if (fs_save_failed()) {
+        if (!plat_cas32(&save_writers, 0, 0) && work_kept()) {
+            commit_result(save_commit_locked());
+            if (!fs_save_failed() && !save_mounts) remove_tree(work_root);
+        }
+    }
+    plat_mutex_unlock(&tx_lock);
+    commit_release();
+}
+
+static void retry_main(void *arg) {
+    (void)arg;
+    do {
+        while (fs_save_failed()) {
+            plat_sleep_ms(SAVE_RETRY_MS);
+            save_retry();
+        }
+        plat_xchg32(&retry_running, 0);
+    } while (fs_save_failed() && !plat_xchg32(&retry_running, 1));   // a commit failed while this thread was leaving
+}
+
+void fs_save_flush(void) {
+    save_wait_commit();
+    if (fs_save_failed()) save_retry();   // the process is about to end: the last chance
+}
 
 static uint32_t commit_run(void) {
     plat_mutex_lock(&tx_lock);
     uint32_t r = save_commit_locked();
+    commit_result(r);
     plat_dec32(&save_writers);
     plat_mutex_unlock(&tx_lock);
-    plat_mutex_lock(&pend_lock);
-    commit_pending = 0;
-    plat_mutex_unlock(&pend_lock);
-    plat_cond_broadcast(&pend_cv);
+    commit_release();
+    if (fs_save_failed() && !plat_xchg32(&retry_running, 1) && !plat_thread_spawn(retry_main, NULL, "save retry", 0))
+        plat_xchg32(&retry_running, 0);
     return r;
 }
 
@@ -588,8 +682,8 @@ static uint32_t save_commit(void) {
         if (!quiet++) rt_log("fs commit save: nothing changed (logged once)");
         return 0;
     }
+    commit_claim();   // a retry of a failed commit may have started meanwhile
     plat_inc32(&save_writers);   // fs_save_busy until the thread is done
-    plat_xchg32(&commit_pending, 1);
     if (plat_thread_spawn(commit_main, NULL, "save commit", 0)) {
         return 0;
     }
@@ -736,10 +830,10 @@ static uint32_t mount_save(const char *name, const uint64_t *uid) {
     ready();
     if (!my_uid(uid)) return FS_R_TARGET_NOT_FOUND;
     plat_mutex_lock(&tx_lock);
-    if (!save_mounts) work_create();
+    if (!save_mounts && !work_kept()) work_create();
     uint32_t r = mount_add(name, M_SAVE, work_root);
     if (!r) save_mounts++;
-    else if (!save_mounts) remove_tree(work_root);
+    else if (!save_mounts && !work_kept()) remove_tree(work_root);
     plat_mutex_unlock(&tx_lock);
     return r;
 }
@@ -1105,7 +1199,7 @@ static uint32_t open_directory(uint64_t *out, const char *path, int mode) {
     rt_fatal("fs: host directory handle table full (%d)", NDIRS);
 }
 
-static uint32_t read_directory(int64_t *count, DirectoryEntry *out, uint64_t h, int64_t max) {
+static uint32_t read_directory_locked(int64_t *count, DirectoryEntry *out, uint64_t h, int64_t max) {
     if (h < DIR_BASE || h >= DIR_BASE + NDIRS || !count || max < 0 || (!out && max)) return FS_R_INVALID_ARGUMENT;
     Dir *d = &dirs[h - DIR_BASE];
     if (!d->used) return FS_R_INVALID_ARGUMENT;
@@ -1124,6 +1218,14 @@ static uint32_t read_directory(int64_t *count, DirectoryEntry *out, uint64_t h, 
     }
     *count = n;
     return 0;
+}
+
+// A close on another thread must not free the listing while it is read.
+static uint32_t read_directory(int64_t *count, DirectoryEntry *out, uint64_t h, int64_t max) {
+    plat_mutex_lock(&lock);
+    uint32_t r = read_directory_locked(count, out, h, max);
+    plat_mutex_unlock(&lock);
+    return r;
 }
 
 // nn::fs::GetDirectoryEntryCount(int64_t *out, DirectoryHandle h): how many entries the directory holds for the open
@@ -1145,9 +1247,11 @@ static uint32_t directory_entry_count(int64_t *out, uint64_t h) {
 }
 
 static void close_directory(uint64_t h) {
-    if (h < DIR_BASE || h >= DIR_BASE + NDIRS || !dirs[h - DIR_BASE].used)
-        rt_fatal("fs: close of invalid directory handle %#llx", (unsigned long long)h);
     plat_mutex_lock(&lock);
+    if (h < DIR_BASE || h >= DIR_BASE + NDIRS || !dirs[h - DIR_BASE].used) {
+        plat_mutex_unlock(&lock);
+        rt_fatal("fs: close of invalid directory handle %#llx", (unsigned long long)h);
+    }
     Dir d = dirs[h - DIR_BASE];
     dirs[h - DIR_BASE] = (Dir){0};
     plat_mutex_unlock(&lock);
@@ -1364,6 +1468,7 @@ static void probe_restart(const uint64_t *uid) {
     plat_mutex_unlock(&lock);
     save_mounts = tx_crash_at = tx_dead = 0;
     plat_xchg32(&save_dirty, 0);
+    plat_xchg32(&save_failed, 0);
     save_recover();
     CHECK(RES(S_MOUNT_SAVE, U("save"), U(uid)) == 0, "MountSaveData after a restart");
 }
@@ -1531,6 +1636,23 @@ static void probe_save_tx(const uint64_t *uid) {
           "the held-open Commits after the file was closed and a restart: tx_a %d, on disk %d, expected %d",
           tx_read(a), tx_read_committed("tx_a.sav"), pending);
     committed = pending;
+
+    // A file held without delete sharing leaves a partly deleted older commit. It must never win a later restart.
+    char *older = join(tx_root, "ready-0000000001");
+    CHECK(!move_dir(save_root, older, MOVE_TRIES), "stage a pending save");
+    ready_scan();
+    held_path = join(older, "tx_a.sav");
+    held = plat_file_open(held_path);
+    free(held_path);
+    free(older);
+    committed = ++gen;
+    CHECK(held && tx_write(a, committed) && tx_write(b, committed) && tx_commit() == 0, "supersede a held save");
+    probe_restart(uid);
+    CHECK(tx_read(a) == committed && tx_read(b) == committed, "a held older commit displaced the newest save");
+    if (held) plat_file_close(held);
+    probe_restart(uid);
+    CHECK(tx_read_committed("tx_a.sav") == committed && tx_read_committed("tx_b.sav") == committed,
+          "a superseded commit survived recovery");
 
     // the read-only mount shows the committed save and refuses changes
     CHECK(tx_write(a, 99) && RES(S_MOUNT_SAVE_RO, U("ro"), TOTK_APPLICATION_ID, U(uid)) == 0 &&

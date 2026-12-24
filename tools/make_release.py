@@ -15,7 +15,7 @@ cached in toolchain/release-dl/ and checked against the sha256 in PINS; a mismat
                runtime headers, romfs.c and patches.c (compiled per install), deps/ (headers and import
                libraries of SDL3, Opus, libvpx, Vulkan and VMA)
     bin/       totk_xlate.exe (+ .id), hactool.exe, SDL3.dll (upstream), libopus-0.dll, ninja.exe
-    recomp/, tools/, data/, installer/, updater/, licenses/, THIRD_PARTY_NOTICES.md, lumen.ini.example
+    recomp/, tools/, data/, installer/, updater/, licenses/, LICENSE, THIRD_PARTY_NOTICES.md, lumen.ini.example
     data/pgo-<v>.profdata  build/pgo's execution profile of an update (tools/pgo.py) and its .json record: the
                install compiles that update's code and the runtime libraries with it
     VERSION    the repository's VERSION plus the commit, 0.1.0+973c626; the release string
@@ -97,6 +97,8 @@ PINS = {
                    '049b9dd711e3fb3f8d84feb998dfec54a75e17cf539c4a80ff4d058d839771cf'),
     'ninja': ('https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip',
               '07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65'),
+    'ninja-src': ('https://github.com/ninja-build/ninja/archive/refs/tags/v1.13.2.tar.gz',   # COPYING only
+                  '974d6b2f4eeefa25625d34da3cb36bdcebe7fbce40f4c16ac0835fd1c0cbae17'),
     'opus': (MSYS2 + 'mingw-w64-ucrt-x86_64-opus-1.6.1-2-any.pkg.tar.zst',
              'bb114bcf26225f50f874497ebfd6b8224fff2a20bda3f8ee45cd07ce5f02657b'),
     'libvpx': (MSYS2 + 'mingw-w64-ucrt-x86_64-libvpx-1.17.0-1-any.pkg.tar.zst',
@@ -132,7 +134,9 @@ TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_co
                'romfs_index.py', 'shader_census.py', 'shader_list.py', 'code_patch.py',
                'exefs_patches.py', 'game_profile.py']
 # Z-A's prepare (installer/prepare_za.py) imports these: NSZ unpacking and the ExeFS and RomFS extraction.
-ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py', 'za_dlc.py']   # za_dlc: the optional DLC step
+ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py', 'za_dlc.py',   # za_dlc: the optional DLC step
+                  # the button prompts and the move places, made from the player's RomFS (za_trpfs reads its packs)
+                  'make_za_icons.py', 'make_za_places.py', 'za_trpfs.py']
 # not in the repository (GPL data, see THIRD_PARTY_NOTICES.md): copied when the tree has it, the ultrawide menu layout
 # (make_romfs_patches.py --aspect) needs it
 OPTIONAL_TOOLS_FILES = ['ultrawide_layout.py']
@@ -480,6 +484,13 @@ def collect_licenses(out):
     lic = out / 'licenses'
     lic.mkdir(parents=True, exist_ok=True)
     pairs = [
+        (ROOT / 'LICENSE', 'LumenRecast-LICENSE.txt'),   # this project and totk-pc-recomp, its base
+        (ROOT / 'tools' / 'vendor' / 'ryujinx' / 'LICENSE.txt', 'Ryujinx-LICENSE.txt'),
+        (ROOT / 'tools' / 'vendor' / 'ryujinx' / 'src' / 'Spv.Generator' / 'LICENSE', 'Spv.Generator-LICENSE.txt'),
+        (ROOT / 'tools' / 'xlate' / 'LICENSE', 'totk_xlate-LICENSE.txt'),
+        (ROOT / 'runtime' / 'third_party' / 'imgui' / 'LICENSE.txt', 'DearImGui-LICENSE.txt'),
+        (ROOT / 'runtime' / 'third_party' / 'FidelityFX' / 'LICENSE.txt', 'FidelityFX-SDK-LICENSE.txt'),
+        (ROOT / 'runtime' / 'ui' / 'fonts' / 'LICENSE-Roboto.txt', 'Roboto-LICENSE.txt'),
         (unpack('opus') / 'ucrt64' / 'share' / 'licenses' / 'opus' / 'COPYING', 'opus-COPYING.txt'),
         (unpack('vulkan-headers') / 'ucrt64' / 'share' / 'licenses' / 'vulkan-headers' / 'LICENSE', 'vulkan-headers-LICENSE.txt'),
         (unpack('vulkan-loader') / 'ucrt64' / 'share' / 'licenses' / 'vulkan-loader' / 'LICENSE', 'vulkan-loader-LICENSE.txt'),
@@ -492,6 +503,8 @@ def collect_licenses(out):
     ]
     for src, name in pairs:
         shutil.copy2(src, lic / name)
+    with tarfile.open(fetch('ninja-src')) as t:   # ninja-win.zip holds only the program
+        (lic / 'ninja-COPYING.txt').write_bytes(t.extractfile('ninja-1.13.2/COPYING').read())
     with tarfile.open(fetch('libvpx-src')) as t:   # the MSYS2 package carries no licence text; the notice needs both
         for member, name in (('libvpx-1.17.0/LICENSE', 'libvpx-LICENSE.txt'), ('libvpx-1.17.0/PATENTS', 'libvpx-PATENTS.txt')):
             (lic / name).write_bytes(t.extractfile(member).read())
@@ -599,6 +612,7 @@ def build_sources(out, pgo):
     # the Russian patcher: builds the mod on the player's PC from the player's own RomFS (nothing of the game is shipped)
     copy_tree(ROOT / 'ru-patcher', out / 'ru-patcher', lambda r: '__pycache__' in r)
     shutil.copy2(ROOT / 'THIRD_PARTY_NOTICES.md', out / 'THIRD_PARTY_NOTICES.md')
+    shutil.copy2(ROOT / 'LICENSE', out / 'LICENSE')
     (out / 'VERSION').write_text(version() + '\n', encoding='utf-8')
 
 
@@ -684,10 +698,11 @@ def check_folder(out):
 
 
 ZA_BUNDLE = [
-    'LumenRecast.exe', 'python/python.exe', 'VERSION', 'THIRD_PARTY_NOTICES.md',
+    'LumenRecast.exe', 'python/python.exe', 'VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
+    'licenses/Ryujinx-LICENSE.txt', 'licenses/DearImGui-LICENSE.txt', 'licenses/ninja-COPYING.txt',
     'installer/prepare_za.py', 'installer/za_check.py',
     'tools/build_game.py', 'tools/game_profile.py', 'tools/za_recon.py', 'tools/extract_game_romfs.py', 'tools/extract.py',
-    'tools/za_dlc.py',
+    'tools/za_dlc.py', 'tools/make_za_icons.py', 'tools/make_za_places.py', 'tools/za_trpfs.py', 'tools/button_icons.py',
     'tools/ncz.py', 'tools/romfs_index.py', 'tools/vendor/macnativegames/extract_exefs.py',
     'tools/vendor/macnativegames/extract_romfs.py',
     'recomp/gen.py', 'recomp/patches-v202.txt', 'games/za/game.toml', 'games/za/patches-v202.txt',
@@ -708,7 +723,7 @@ def check_bundle_za(out):
         sys.exit('bundle check: missing in the release folder: ' + ', '.join(missing))
     py = out / 'python' / 'python.exe'
     code = ('import sys; sys.path[:0] = ["tools", "installer"]; '
-            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz, za_dlc; print("imports ok")')
+            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz, za_dlc, make_za_icons, make_za_places, za_trpfs; print("imports ok")')
     r = subprocess.run([py, '-c', code], cwd=out, env=clean_env(out / 'python'), capture_output=True, text=True,
                        timeout=300)
     if r.returncode or 'imports ok' not in r.stdout:

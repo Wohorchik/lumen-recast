@@ -64,7 +64,6 @@ static volatile int64_t ts_busy_ns, ts_parts, ts_missed;
 // GPU idle (with calibrated timestamps): the gap before each timed part, split by whether the part was submitted after
 // the previous one had ended (the GPU waited for the CPU: starved) or before (it waited for untimed work or a wait).
 static uint64_t ts_sub_ns[TS_PAIRS];       // CPU time the part was handed to vkQueueSubmit2
-static int ts_unsent[4], ts_n_unsent;      // pairs closed and not yet submitted (sub_lock)
 static uint64_t ts_last_end_ns;            // completion thread: ts_last_end on the CPU clock
 static volatile int64_t ts_idle_ns, ts_starved_ns, ts_gaps, ts_max_gap_ns, ts_queued_ns;
 static int64_t cal_tick, cal_ns, cal_at;   // completion thread: a calibrated (GPU tick, CPU ns) pair and when it was taken
@@ -135,13 +134,6 @@ static void max64(volatile int64_t *m, int64_t v) {
     while (v > o && !__atomic_compare_exchange_n(m, &o, v, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
 }
 
-// Just before vkQueueSubmit2 (sub_lock held): the parts closed since the last submit leave the CPU now.
-static void ts_submitted(void) {
-    uint64_t now = plat_now_ns();
-    for (int i = 0; i < ts_n_unsent; i++) ts_sub_ns[ts_unsent[i]] = now;
-    ts_n_unsent = 0;
-}
-
 static void ts_read_cb(void *arg) {   // completion thread, in submission order
     TsRead *t = arg;
     VkCtx *c = vk_ctx();
@@ -191,24 +183,37 @@ static int ts_open(VkCommandBuffer cb) {
     return (int)p;
 }
 
-// At its end, before vkEndCommandBuffer; fence: the value whose completion covers it.
-static void ts_close(VkCommandBuffer cb, int pair, uint64_t fence) {
+// At its end, before vkEndCommandBuffer.
+static void ts_close(VkCommandBuffer cb, int pair) {
+    if (pair >= 0) vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, ts_pool, 2 * (uint32_t)pair + 1);
+}
+
+// Just before vkQueueSubmit2 (sub_lock held): the pair leaves the CPU now; its read is queued on fence.
+static void ts_register(int pair, uint64_t fence) {
     if (pair < 0) return;
-    vkCmdWriteTimestamp(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, ts_pool, 2 * (uint32_t)pair + 1);
-    ts_sub_ns[pair] = 0;
-    if (ts_n_unsent < 4) ts_unsent[ts_n_unsent++] = pair;
+    ts_sub_ns[pair] = plat_now_ns();
     TsRead *t = malloc(sizeof *t);
     if (!t) rt_fatal("vk: out of memory");
     t->pair = (uint32_t)pair;
     vk_completion_add(fence, ts_read_cb, t);
 }
 
+// The reads run in the order queued, which must be the order the GPU runs the parts: the prologue (pre) is recorded
+// after its part but runs first. Queued when each buffer closed, ts_read_cb took the prologue for an overlap and
+// dropped its time.
+static void ts_submitted(int pre, int part, uint64_t fence) {
+    ts_register(pre, fence);
+    ts_register(part, fence);
+}
+
 // The pair of the part being recorded.
 static void ts_begin(VkCommandBuffer cb) { ts_cur = ts_open(cb); }
 
-static void ts_end(VkCommandBuffer cb, uint64_t fence) {
-    ts_close(cb, ts_cur, fence);
+static int ts_end(VkCommandBuffer cb) {
+    int pair = ts_cur;
+    ts_close(cb, pair);
     ts_cur = -1;
+    return pair;
 }
 
 // An empty submission records no command buffer: its pair is never written.
@@ -392,15 +397,16 @@ static CmdSlot *take_slot(VkCtx *c, uint64_t fence) {
 // submitted right before the part that needs them and timed like a part; VK_NULL_HANDLE when there are none. After the
 // part was recorded, sub_lock held; may move slots[].
 // First brings the shadow storage up to date with the CPU's writes, which needs no command buffer.
-static VkCommandBuffer prologue(VkCtx *c, uint64_t fence) {
+static VkCommandBuffer prologue(VkCtx *c, uint64_t fence, int *pair) {
+    *pair = -1;
     vk_mem_shadow_sync();   // shadow storage: the CPU's writes go in before the part is submitted
     if (!vk_mem_mirror_pending()) return VK_NULL_HANDLE;
     int i = claim_slot(c, fence);   // before reading slots: the claim may move it
     VkCommandBuffer cb = slots[i].cb;
     rec_begin(cb, fence, 0, 0);   // a command buffer of the part pool: the recorder's like the parts
-    int pair = ts_open(cb);
+    *pair = ts_open(cb);
     vk_mem_mirror_prologue(cb);
-    ts_close(cb, pair, fence);
+    ts_close(cb, *pair);
     if (!rec_end_cb(cb, 0, 0)) vkEndCommandBuffer(cb);
     return cb;
 }
@@ -409,15 +415,15 @@ VkCommandBuffer vk_sync_split(void) {
     VkCtx *c = vk_ctx();
     VkCommandBuffer cb = slots[cur_slot].cb;
     uint64_t ps0 = perf_sub_t0();
-    ts_end(cb, cur_fence);
+    int part = ts_end(cb), pre;
     if (!rec_end_cb(cb, 0, 0)) vkEndCommandBuffer(cb);   // every command of the part is in cb, ended by its recorder
     vk_upload_flush(0);   // the uploads this part asked for precede it in queue order
-    VkCommandBuffer pro = prologue(c, cur_fence);
+    VkCommandBuffer pro = prologue(c, cur_fence, &pre);
     VkCommandBufferSubmitInfo cbi[2] = {{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = pro},
                                         {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = cb}};
     VkSubmitInfo2 si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .commandBufferInfoCount = pro ? 2 : 1,
                         .pCommandBufferInfos = pro ? cbi : cbi + 1};
-    ts_submitted();
+    ts_submitted(pre, part, cur_fence);
     VkResult r = rec_submit(&si);   // by the recorder when it recorded the part
     if (r != VK_SUCCESS) {
         vk_device_fault_report(r);
@@ -459,7 +465,8 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
     int recorded = vk_exec_record(s->cb, handles, n, fence);
     perf_sub_add(PSUB_RECORD, ps0);
     s = &slots[cur_slot];   // the last part (vk_sync_split)
-    if (recorded) ts_end(s->cb, fence);
+    int part = -1, pre;
+    if (recorded) part = ts_end(s->cb);
     else ts_drop();
     // The recorder is done with the part: the end-of-submission crumb, then the end, by the recorder when it records.
     if (!rec_end_cb(s->cb, VK_CRUMB_SUBMIT_END, fence)) vkEndCommandBuffer(s->cb);
@@ -469,7 +476,7 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
     vk_upload_flush(0);
     perf_sub_add(PSUB_UPLOAD_FLUSH, ps0);
     ps0 = perf_sub_t0();
-    VkCommandBuffer pro = prologue(c, fence);
+    VkCommandBuffer pro = prologue(c, fence, &pre);
     perf_sub_add(PSUB_PROLOGUE, ps0);
     s = &slots[cur_slot];
     VkCommandBufferSubmitInfo cbi[2] = {{.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO, .commandBuffer = pro},
@@ -480,7 +487,7 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n) {
                         .commandBufferInfoCount = (pro ? 1u : 0u) + (recorded ? 1u : 0u),
                         .pCommandBufferInfos = pro ? cbi : cbi + 1, .signalSemaphoreInfoCount = 1,
                         .pSignalSemaphoreInfos = &sig};
-    ts_submitted();
+    ts_submitted(pre, part, fence);
     VkResult r = rec_submit(&si);   // by the recorder when it recorded the part
     if (r != VK_SUCCESS) {
         vk_device_fault_report(r);

@@ -1,4 +1,4 @@
-// Button prompt images for Pokemon Legends Z-A: replaces the game's small button textures (the icon_key_* images of its
+// Button prompt images for Pokemon Legends Z-A: replaces the game's small button textures (the icon_key_* images and two menu tags of its
 // UI layout archives) with the PC, PlayStation or Xbox ones when the texture is uploaded (runtime/vk_texture.c upload),
 // and again when the style changes (prompts = auto follows the pad in use).
 // The game's UI archives are packed in arc/data.trpfs, which the RomFS overlay cannot patch in parts, and every one of

@@ -87,6 +87,8 @@ void input_map_configure(void);
 // layout with the Xbox prompts, maps the buttons as "nintendo". Anything else ("auto", NULL) picks Nintendo when the
 // pad's east button is labelled A (a Switch Pro Controller, a GuliKit) and Xbox otherwise.
 int input_pad_layout_pick(const char *setting, int east_labelled_a);
+// Whether Z-A's move diamonds with A at the bottom (romfs-places-xbox) fit this pad_layout and the pad there at start.
+int input_places_wanted(const char *pad_layout, int auto_prompts);
 
 // Button prompts (TOTK_PROMPTS): the controller whose buttons the game's prompts show. Nintendo: the game's own. Xbox:
 // LB RB LT RT, Menu, View and a d-pad cross for the other buttons, and the face buttons named by the label of the

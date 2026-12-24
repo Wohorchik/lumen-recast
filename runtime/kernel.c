@@ -934,7 +934,9 @@ static void cv_trace_publish(uint64_t last, uint64_t now) {
 
 static int hang_dump(uint64_t stalled_ns) {
     char d[160];
+    static char report[1 << 20];   // the watcher thread's alone
     if (!plat_mutex_trylock(&G)) return 0;   // keep watchdog alive; retry after the next heartbeat
+    rt_log_hold(report, sizeof report);      // nothing is written under G: a blocked log would stop every guest thread
     int n = 0;
     for (RtThread *t = g_all; t; t = t->all) n++;
     rt_log("hang: no present for %.1f s; %d guest threads:", stalled_ns / 1e9, n);
@@ -964,6 +966,7 @@ static int hang_dump(uint64_t stalled_ns) {
     }
     cv_trace_dump();
     unlock();
+    rt_log_release();
     fiber_dump(32);
     return 1;
 }

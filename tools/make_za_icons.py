@@ -1,10 +1,10 @@
 """Button prompt images for Pokemon Legends: Z-A: keyboard and mouse (pc), PlayStation (ps, ps-label) and Xbox (xbox,
-xbox-label) versions of the icon_key_* textures of the game's UI layout archives, drawn here, as a table
+xbox-label) versions of the icon_key_* textures (and two menu tags with a button baked in) of the game's UI layout archives, drawn here, as a table
 runtime/ui_icons.c reads.
 
-  python tools/make_za_icons.py survey <romfs.bin> <index.json> <survey.json> [<ooz folder>]   (needs ooz, for Oodle)
+  python tools/make_za_icons.py survey <romfs.bin> <index.json> <survey.json> [--ooz FOLDER]   (needs ooz, for Oodle)
   python tools/make_za_icons.py make <survey.json> <style> <out.bin> [--png <sheet.png>]
-  python tools/make_za_icons.py all <romfs.bin> <index.json> <out folder> [<ooz folder>]   (survey + every style)
+  python tools/make_za_icons.py all <romfs.bin> <index.json> <out folder> [--ooz FOLDER]   (survey + every style)
 
 survey reads the game's UI archives (tools/za_trpfs.py), and writes, for each icon_key_* image, its format, size, block
 height, FNV-1a hash and bytes: it is the only step that reads game data, and stays under build/. make draws the images of a
@@ -23,7 +23,7 @@ import struct
 import sys
 import tempfile
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 
 SS = 8   # supersampling of the drawing
 FONT_FILES = ('C:/Windows/Fonts/segoeuib.ttf', 'C:/Windows/Fonts/arialbd.ttf', 'C:/Windows/Fonts/verdanab.ttf',
@@ -165,7 +165,7 @@ def bntx_icons(d):
         info = struct.unpack_from('<Q', d, table + 8 * k)[0]
         at = struct.unpack_from('<Q', d, info + 0x60)[0]
         name = d[at + 2:at + 2 + struct.unpack_from('<H', d, at)[0]].decode()
-        if not name.startswith('icon_key_'):
+        if not (name.startswith('icon_key_') or name in BAKED):
             continue
         size, = struct.unpack_from('<I', d, info + 0x50)
         fmt, = struct.unpack_from('<I', d, info + 0x1c)
@@ -342,6 +342,13 @@ ICONS = {
     'icon_key_l_ol_00^t': ('L', 'keep'), 'icon_key_r_ol_00^t': ('R', 'keep'),
     'icon_key_lr_00^t': ('L+R', 'keep'), 'icon_key_zlzr_00^t': ('ZL+ZR', 'keep'),
     'icon_key_tenkey_leftright_00^t': ('LEFT+RIGHT', 'pair'), 'icon_key_tenkey_updown_00^t': ('UP+DOWN', 'pair'),
+    'main_menu_guide_icon_00^t': ('ZR', 'baked'), 'main_menu_guide_icon_01^t': ('PLUS', 'baked'),
+}
+# Menu tags with a button baked into the picture (ZR beside two arrows, Plus beside a compass): only the button's own
+# letters are redrawn. image -> (the dark shape's inside to clear, the box of the new glyph), pixels of the image.
+BAKED = {
+    'main_menu_guide_icon_00^t': ((25, 14, 49, 31), (25, 12, 49, 31)),
+    'main_menu_guide_icon_01^t': ((37, 11, 52, 26), (34, 8, 54, 29)),
 }
 
 
@@ -355,6 +362,15 @@ def key_silhouette(w, h):
 def draw_icon(name, e, keys, style, R0, G0):
     roles, sil = ICONS[name]
     w, h = e['w'], e['h']
+    if sil == 'baked':
+        clear, box = BAKED[name]
+        cv = Canvas(box[2] - box[0], box[3] - box[1])
+        label(cv, keys[roles], (0, 0, cv.w, cv.h))
+        glyph = Image.new('L', (w, h), 0)
+        glyph.paste(ImageOps.invert(cv.done()), box[:2])   # white on the dark shape
+        R = R0.copy()
+        R.paste(0, clear)
+        return ImageChops.lighter(R, glyph), G0
     if sil in ('dpad', 'pair') and style in KEEP_ARROWS:
         return None
     cv = Canvas(w, h)
@@ -446,11 +462,20 @@ def make_all(romfs_bin, index_json, out_dir, ooz_path=None, styles=None):
 
 if __name__ == '__main__':
     a = sys.argv[1:]
-    if a and a[0] == 'survey':
-        survey(a[1], a[2], a[3], a[4] if len(a) > 4 else None)
-    elif a and a[0] == 'all':
-        make_all(a[1], a[2], a[3], a[4] if len(a) > 4 else None)
-    elif a and a[0] == 'make':
+    ooz_dir = None
+    if '--ooz' in a:   # as in make_za_places.py; a fourth plain argument still works
+        at = a.index('--ooz')
+        if at + 1 >= len(a):
+            raise SystemExit(__doc__)
+        ooz_dir = a[at + 1]
+        del a[at:at + 2]
+    if ooz_dir is None and len(a) > 4 and a[0] in ('survey', 'all'):
+        ooz_dir = a[4]
+    if len(a) > 3 and a[0] == 'survey':
+        survey(a[1], a[2], a[3], ooz_dir)
+    elif len(a) > 3 and a[0] == 'all':
+        make_all(a[1], a[2], a[3], ooz_dir)
+    elif len(a) > 3 and a[0] == 'make':
         make(a[1], a[2], a[3], a[a.index('--png') + 1] if '--png' in a else None)
     else:
         raise SystemExit(__doc__)

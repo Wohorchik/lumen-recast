@@ -46,6 +46,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ON] = "On", [UI_MENU_OFF] = "Off", [UI_MENU_AUTO] = "Automatic", [UI_MENU_DEFAULT_MARK] = "default",
     [UI_MENU_AFTER_RESTART] = "after restart", [UI_MENU_SET_BY_ENV] = "set by environment variable",
     [UI_MENU_SAVE_FAILED] = "could not save settings",
+    [UI_MENU_GAME_SAVE_FAILED] = "The game could not be saved! Free up disk space; do not close the game.",
     [UI_MENU_VERSION] = "Lumen Recast %s, game %s",
 
     [UI_MENU_FULLSCREEN] = "Fullscreen", [UI_MENU_FULLSCREEN_DESC] = "Fills the screen with the game; F11 toggles it.",
@@ -163,6 +164,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "edges a little less smooth. Applies at once.",
     [UI_MENU_DLSS_CHARS_OFF] = "Off", [UI_MENU_DLSS_CHARS_LIGHT] = "Light", [UI_MENU_DLSS_CHARS_MEDIUM] = "Medium",
     [UI_MENU_DLSS_CHARS_FULL] = "Full",
+    [UI_MENU_FRAMEGEN] = "DLSS Frame Generation",
+    [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 series and newer): inserts generated frames for smoother motion. "
+        "Needs the sl.*.dll and nvngx_dlssg.dll files next to the exe (not included). Applies after a restart. Off by default.",
     [UI_MENU_DLSS] = "DLSS mode",
     [UI_MENU_DLSS_DESC] = "Quality, Balanced and Performance draw the 3D scene smaller and DLSS scales it up: faster on a busy GPU, but softer, with more shimmer on outlines and leaves. New and lightly tested; Ultra Performance not at all. DLAA is recommended.",
     [UI_MENU_DLSS_DLAA] = "DLAA (native)", [UI_MENU_DLSS_QUALITY] = "Quality", [UI_MENU_DLSS_BALANCED] = "Balanced",
@@ -255,10 +259,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                              "RB, LT, RT, Menu, View and a d-pad cross, and A, B, X and Y as labelled on the button "
                              "the layout above presses (with Nintendo (A right) the right button is labelled B, so the "
                              "prompts for A show B). PC: the keys and mouse buttons of the keyboard's default layout "
-                             "(E, Shift, Space, left click...) and the mouse for the camera. The game reads its prompts "
-                             "at start, so they change after a restart. They are part of the game's files, so a button "
-                             "you remap in Controls keeps its old prompt on screen. Automatic: the prompts of the "
-                             "controller connected when the game starts (Xbox, PlayStation or Nintendo), PC without one.",
+                             "(E, Shift, Space, left click...) and the mouse for the camera. They are part of the game's "
+                             "files, so a button you remap in Controls keeps its old prompt on screen. Automatic: the "
+                             "prompts of the controller in use (PlayStation, Xbox, else the game's own), changed at once "
+                             "when another controller connects.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PROMPTS_XBOX] = "Xbox", [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
     [UI_MENU_PROMPTS_AUTO] = "Automatic",
     [UI_MENU_PROMPTS_MISSING] = "prompt files missing: run the setup again",
@@ -463,6 +467,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DEFAULT_MARK] = "по умолчанию",
     [UI_MENU_AFTER_RESTART] = "после перезапуска", [UI_MENU_SET_BY_ENV] = "задано переменной окружения",
     [UI_MENU_SAVE_FAILED] = "не удалось сохранить настройки",
+    [UI_MENU_GAME_SAVE_FAILED] = "Игра не сохранилась! Освободите место на диске и не закрывайте игру.",
     [UI_MENU_VERSION] = "Lumen Recast %s, игра %s",
 
     [UI_MENU_FULLSCREEN] = "Полный экран", [UI_MENU_FULLSCREEN_DESC] = "Игра на весь экран; F11 переключает режим.",
@@ -582,6 +587,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "гладкие края. Действует сразу.",
     [UI_MENU_DLSS_CHARS_OFF] = "Выкл.", [UI_MENU_DLSS_CHARS_LIGHT] = "Слабо", [UI_MENU_DLSS_CHARS_MEDIUM] = "Средне",
     [UI_MENU_DLSS_CHARS_FULL] = "Полностью",
+    [UI_MENU_FRAMEGEN] = "Генерация кадров DLSS",
+    [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 и новее): добавляет промежуточные кадры для плавности. "
+        "Нужны файлы sl.*.dll и nvngx_dlssg.dll рядом с exe (в поставку не входят). Применяется после перезапуска. По умолчанию выкл.",
     [UI_MENU_DLSS] = "Режим DLSS",
     [UI_MENU_DLSS_DESC] = "«Качество», «Баланс» и «Производительность» рисуют 3D-сцену меньше, а DLSS растягивает её: легче для видеокарты, но картинка мягче и контуры с листвой рябят сильнее. Это новое и проверено мало, «Макс. производительность» не проверялась. Советуем DLAA.",
     [UI_MENU_DLSS_DLAA] = "DLAA (родное)", [UI_MENU_DLSS_QUALITY] = "Качество", [UI_MENU_DLSS_BALANCED] = "Баланс",
@@ -671,11 +679,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                              "LB, RB, LT, RT, Menu, View и крестовина, а A, B, X и Y подписаны так же, как кнопка, "
                              "которую нажимает раскладка выше (в Nintendo (A справа) правая кнопка подписана B, и "
                              "подсказки A показывают B). PC: клавиши и кнопки мыши стандартной раскладки клавиатуры "
-                             "(E, Shift, пробел, левый клик...) и мышь для камеры. Игра читает подсказки при запуске, "
-                             "так что они меняются после перезапуска. Подсказки записаны в файлах игры, поэтому у "
-                             "кнопки, переназначенной на вкладке управления, на экране остаётся прежняя подсказка. "
-                             "Автоматически: подсказки контроллера, подключённого при запуске игры (Xbox, PlayStation "
-                             "или Nintendo), без него PC.",
+                             "(E, Shift, пробел, левый клик...) и мышь для камеры. Подсказки записаны в файлах игры, "
+                             "поэтому у кнопки, переназначенной на вкладке управления, на экране остаётся прежняя "
+                             "подсказка. Автоматически: подсказки используемого контроллера (PlayStation, Xbox, иначе "
+                             "как в игре), меняются сразу при подключении другого.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PROMPTS_XBOX] = "Xbox", [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
     [UI_MENU_PROMPTS_AUTO] = "Автоматически",
     [UI_MENU_PROMPTS_MISSING] = "нет файлов подсказок: запустите установку снова",
@@ -918,6 +925,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_DEFAULT_MARK] = "padrão",
     [UI_MENU_AFTER_RESTART] = "após reiniciar", [UI_MENU_SET_BY_ENV] = "definido por variável de ambiente",
     [UI_MENU_SAVE_FAILED] = "não foi possível salvar as configurações",
+    [UI_MENU_GAME_SAVE_FAILED] = "O jogo não foi salvo! Libere espaço no disco e não feche o jogo.",
     [UI_MENU_VERSION] = "Lumen Recast %s, jogo %s",
 
     [UI_MENU_FULLSCREEN] = "Tela cheia", [UI_MENU_FULLSCREEN_DESC] = "O jogo ocupa a tela inteira; F11 alterna.",
@@ -1237,8 +1245,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                              "Xbox: LB, RB, LT, RT, Menu, Exibir e uma cruz direcional, e A, B, X e Y com a letra do "
                              "botão que o layout acima aperta (com Nintendo (A à direita) o botão da direita tem a "
                              "letra B, então os ícones de A mostram B). PC: as teclas e os botões do mouse do layout "
-                             "padrão do teclado (E, Shift, Espaço, clique esquerdo...) e o mouse para a câmera. O jogo "
-                             "lê os ícones ao iniciar, então eles mudam depois de reiniciar. Eles fazem parte dos "
+                             "padrão do teclado (E, Shift, Espaço, clique esquerdo...) e o mouse para a câmera. Eles fazem parte dos "
                              "arquivos do jogo, então um botão remapeado em Controles continua com o ícone antigo na "
                              "tela. Automático (Pokemon Legends Z-A): os ícones do controle em uso (PlayStation, Xbox, senão os do "
                              "jogo), trocados na hora quando outro controle se conecta.",
@@ -1303,6 +1310,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                 "bordas um pouco menos suaves. Vale na hora.",
     [UI_MENU_DLSS_CHARS_OFF] = "Desligado", [UI_MENU_DLSS_CHARS_LIGHT] = "Leve", [UI_MENU_DLSS_CHARS_MEDIUM] = "Médio",
     [UI_MENU_DLSS_CHARS_FULL] = "Total",
+    [UI_MENU_FRAMEGEN] = "Geração de quadros DLSS",
+    [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 e mais recentes): adiciona quadros intermediários para mais fluidez. "
+        "Precisa dos arquivos sl.*.dll e nvngx_dlssg.dll ao lado do exe (não incluídos). Vale após reiniciar. Desligado por padrão.",
     [UI_MENU_FXAA] = "Antisserrilhado do jogo (FXAA)",
     [UI_MENU_FXAA_DESC] = "A suavização de bordas FXAA do próprio jogo. Borra um pouco os detalhes finos; com o DLAA "
                           "ligado não é necessária.",
@@ -1366,6 +1376,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_AFTER_RESTART] = "重启后生效",
     [UI_MENU_SET_BY_ENV] = "由环境变量设定",
     [UI_MENU_SAVE_FAILED] = "无法保存设置",
+    [UI_MENU_GAME_SAVE_FAILED] = "游戏未能存档！请清理磁盘空间，不要关闭游戏。",
     [UI_MENU_VERSION] = "Lumen Recast %s，游戏 %s",
     [UI_MENU_FULLSCREEN] = "全屏",
     [UI_MENU_FULLSCREEN_DESC] = "游戏铺满屏幕；按 F11 切换。",
@@ -1793,7 +1804,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PROMPTS_DESC] = "游戏的按键提示显示哪种手柄的按键。Nintendo：游戏原有的提示。Xbox：LB、RB、LT、RT、Menu、View 和十字键，以及上方布局所按下的按键上标注的 "
                              "A、B、X、Y（使用 Nintendo（A 在右）时右侧按键标为 B，因此 A 的提示显示 "
                              "B）。PC：键盘默认布局的按键和鼠标按键（E、Shift、空格、左键……），镜头用鼠标。"
-                             "游戏在启动时读取按键提示，因此重启后才会改变。提示属于游戏文件，在“操作”中重新映射的按键在屏幕上仍显示原来的提示。自动（Pokemon Legends Z-A）：显示当前手柄的提示（PlayStation、Xbox，否则为游戏原有），连接其他手柄时立即切换。",
+                             "提示属于游戏文件，在“操作”中重新映射的按键在屏幕上仍显示原来的提示。自动（Pokemon Legends Z-A）：显示当前手柄的提示（PlayStation、Xbox，否则为游戏原有），连接其他手柄时立即切换。",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
@@ -1843,6 +1854,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
                                 "这些边缘也略欠平滑。立即生效。",
     [UI_MENU_DLSS_CHARS_OFF] = "关", [UI_MENU_DLSS_CHARS_LIGHT] = "弱", [UI_MENU_DLSS_CHARS_MEDIUM] = "中",
     [UI_MENU_DLSS_CHARS_FULL] = "强",
+    [UI_MENU_FRAMEGEN] = "DLSS 帧生成",
+    [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS 帧生成（RTX 40 系列及更新型号）：插入生成的中间帧，使运动更流畅。"
+        "需要 exe 旁的 sl.*.dll 与 nvngx_dlssg.dll（不随附）。重启后生效。默认关闭。",
     [UI_MENU_FXAA] = "游戏抗锯齿（FXAA）",
     [UI_MENU_FXAA_DESC] = "游戏自身的 FXAA 边缘平滑。会让细节略微模糊；开启 DLAA 时不需要。",
     [UI_MENU_MODS_REBUILD] = "立即重新构建游戏",

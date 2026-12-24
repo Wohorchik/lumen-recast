@@ -310,6 +310,12 @@ int input_pad_layout_pick(const char *setting, int east_labelled_a) {
     return east_labelled_a ? PAD_LAYOUT_NINTENDO : PAD_LAYOUT_XBOX;
 }
 
+int input_places_wanted(const char *pad_layout, int auto_prompts) {
+    // auto_prompts: the pad there at start (input_prompts_resolve), PROMPTS_NINTENDO for one with Nintendo labels, which
+    // auto plays by position, so its diamond is the game's own. Without a pad auto counts as Xbox.
+    return input_pad_layout_pick(pad_layout, auto_prompts == PROMPTS_NINTENDO) != PAD_LAYOUT_NINTENDO;
+}
+
 int input_prompts_pick(const char *prompts, const char *pad_layout) {
     if (prompts && *prompts)
         return !strcasecmp(prompts, "xbox") ? PROMPTS_XBOX : !strcasecmp(prompts, "pc") ? PROMPTS_PC

@@ -240,3 +240,4 @@ void vk_exec_wide_presented(VkImage image);   // TOTK_ULTRAWIDE: an image the ga
 void vk_exec_oq_resets(VkExec *ex);   // a pass about to begin: read-back query slots reset on the GPU (bacf922)
 void vk_exec_oq_draw(VkExec *ex);
 void vk_exec_oq_pass_end(VkExec *ex);
+void vk_exec_oq_flush(void);            // queued segments go to the completion thread (TOTK_OQ_BATCH=1)

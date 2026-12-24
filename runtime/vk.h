@@ -11,8 +11,8 @@
 
 // Required (device choice fails without them): Vulkan 1.3; VK_KHR_swapchain, VK_KHR_push_descriptor,
 // VK_EXT_depth_clip_control; features timelineSemaphore, dynamicRendering,
-// synchronization2, shaderStorageImageWriteWithoutFormat, depthClipControl, shaderInt64, samplerAnisotropy,
-// independentBlend, geometryShader, textureCompressionBC.
+// synchronization2, shaderStorageImageWriteWithoutFormat, depthClipControl, samplerAnisotropy,
+// independentBlend, geometryShader, textureCompressionBC. shaderInt64 is not required: no shader here uses 64-bit integers.
 // Optional (flag set in VkCtx when enabled): the has_* members.
 typedef struct VkCtx {
     VkInstance instance;

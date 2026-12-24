@@ -12,6 +12,7 @@
 #include "platform/platform.h"
 #include "report.h"
 #include "vk_dlaa.h"
+#include "vk_slfg.h"
 
 static VkCtx g_vk;
 static int g_ready;
@@ -128,6 +129,7 @@ static void mesa_cache_beside_exe(void) {
 }
 
 static int create_instance(void) {
+    slfg_start();   // TOTK_FRAMEGEN: Streamline, as the Vulkan loader, before the first Vulkan call (vk_slfg.cpp); nothing when off
     mesa_cache_beside_exe();
     const char *ext[12];
     uint32_t n_ext = (uint32_t)gfx_window_vk_extensions(ext, 7);
@@ -398,7 +400,6 @@ static int create_device(void) {
     else if (!c->f13.synchronization2) miss = "synchronization2";
     else if (!h->shaderStorageImageWriteWithoutFormat) miss = "shaderStorageImageWriteWithoutFormat";
     else if (!c->clip.depthClipControl) miss = "depthClipControl";
-    else if (!h->shaderInt64) miss = "shaderInt64";
     else if (!h->samplerAnisotropy) miss = "samplerAnisotropy";
     else if (!h->independentBlend) miss = "independentBlend";
     else if (!h->geometryShader) miss = "geometryShader";
@@ -449,6 +450,7 @@ static int create_device(void) {
     vkGetPhysicalDeviceProperties2(g_vk.phys, &p2);
     g_vk.min_imported_host_alignment = (uint32_t)emh.minImportedHostPointerAlignment;
     vk_caps_init(&g_vk);
+    slfg_device_ready(g_vk.phys);   // TOTK_FRAMEGEN: whether DLSS-G is supported here (logged)
 
     VmaAllocatorCreateInfo ai = {.physicalDevice = g_vk.phys, .device = g_vk.device, .instance = g_vk.instance,
                                  .vulkanApiVersion = VK_API_VERSION_1_3,
@@ -474,6 +476,7 @@ static long g_errors_total;     // outlives the device so the probe can print it
 static void destroy_all(void) {
     gfx_window_release_vk();
     if (g_vk.device) vkDeviceWaitIdle(g_vk.device);
+    slfg_shutdown();   // Streamline before the device and instance go
     if (g_vk.device) vk_astc_release();
     if (g_vk.device) vk_deswz_release();
     if (g_vk.device) vk_crumbs_release();
