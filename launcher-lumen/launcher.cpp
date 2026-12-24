@@ -13,11 +13,12 @@
 //   --headless save|play  press Save or Play without a window; --result <file> gets one line per step
 //   --base/--update/--keys <file>, --dlc <file>, --ooz, --autosetup   the setup screen's files; --autosetup starts it, --headless setup runs it
 //   --demo running|unpack|failed|done   the setup screen in that state (screenshots)
+//   --demo update-idle|check|found|download|nokey|offline|back|damaged|done   the start screen's update panel in that state
 //   --pos <X>,<Y>         open the window at this screen position (tests keep it off the player's monitor)
 //   --script <file>       drive the screens off screen (no window; the player's mouse and focus are not touched); needs
 //                         --dir with a copy of the game folder. Lines: click X Y, text <chars>, wheel X Y <steps>, wait <frames>,
 //                         shot <file.png>. --size/--scale/--page as for --screenshot, --result <file> gets the log.
-//                         Explorer, file pickers, message boxes, setup, reports and starting the game are only logged.
+//                         Explorer, file pickers, message boxes, setup, updates, reports and starting the game are only logged.
 //   --smoke <N>           run the windowed path (Win32 + swap chain) for N frames without showing the window
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -50,6 +51,7 @@ extern "C" {
 #include "slots/slots.hpp"
 #include "slots/auto_res.hpp"
 #include "report.hpp"
+#include "update_result.hpp"
 
 #include <filesystem>
 
@@ -515,6 +517,33 @@ struct PrepareProc {
     HANDLE process = nullptr, job = nullptr;
 };
 
+// A job that ends the process, and what it starts, when the launcher closes or cancels it. Null when there is none: cancel
+// then ends the process itself. For a process that is still suspended.
+static HANDLE kill_job(HANDLE process) {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    if (!job) return nullptr;
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
+    lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    SetInformationJobObject(job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
+    if (AssignProcessToJobObject(job, process)) return job;
+    CloseHandle(job);
+    return nullptr;
+}
+
+static void close_job(PrepareProc *p) {
+    if (p->process) CloseHandle(p->process);
+    if (p->job) CloseHandle(p->job);
+    *p = PrepareProc();
+}
+
+static void end_job(PrepareProc *p) {
+    if (!p->process) return;
+    if (p->job) TerminateJobObject(p->job, 1);
+    else TerminateProcess(p->process, 1);
+    WaitForSingleObject(p->process, 5000);
+    close_job(p);
+}
+
 static bool prepare_start(const std::wstring &tail, PrepareProc *p, std::string *err, int *code) {
     const std::wstring &dir = g_root;
     *code = 5;
@@ -556,16 +585,7 @@ static bool prepare_start(const std::wstring &tail, PrepareProc *p, std::string 
         *code = 1;
         return false;
     }
-    p->job = CreateJobObjectW(nullptr, nullptr);
-    if (p->job) {
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION lim{};
-        lim.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        SetInformationJobObject(p->job, JobObjectExtendedLimitInformation, &lim, sizeof lim);
-        if (!AssignProcessToJobObject(p->job, pi.hProcess)) {   // without the job, cancel ends the process itself
-            CloseHandle(p->job);
-            p->job = nullptr;
-        }
-    }
+    p->job = kill_job(pi.hProcess);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
     p->process = pi.hProcess;
@@ -1985,18 +2005,9 @@ static void setup_start() {
     g_su_level = g_su_n = g_su_total = 0;
 }
 
-static void setup_close_handles() {
-    if (g_su_proc.process) CloseHandle(g_su_proc.process);
-    if (g_su_proc.job) CloseHandle(g_su_proc.job);
-    g_su_proc = PrepareProc();
-}
-
 static void setup_cancel() {
     if (g_su != SU_RUNNING) return;
-    if (g_su_proc.job) TerminateJobObject(g_su_proc.job, 1);
-    else TerminateProcess(g_su_proc.process, 1);
-    WaitForSingleObject(g_su_proc.process, 5000);
-    setup_close_handles();
+    end_job(&g_su_proc);
     g_su = SU_IDLE;
 }
 
@@ -2060,7 +2071,7 @@ static void setup_poll() {
     if (WaitForSingleObject(g_su_proc.process, 0) != WAIT_OBJECT_0) return;
     DWORD code = 1;
     GetExitCodeProcess(g_su_proc.process, &code);
-    setup_close_handles();
+    close_job(&g_su_proc);
     if (code == 0 && file_exists(g_root + L"\\build\\lumen-prepare\\.lumen-ready")) {
         g_su = SU_DONE;
         reload_game();
@@ -2272,6 +2283,295 @@ static void screen_settings(ImVec2 size, float s) {
     else message_line();
 }
 
+// ---------------------------------------------------------------------------------------------------- update
+
+// "Проверить обновления" (docs/updater.md): nothing is asked on the network before the player presses it. The check and
+// the download run updater\lumen_updater.py beside the open launcher, like the setup: no window, output to a file in
+// updates\, looked at once a frame. The replacing itself starts with the launcher's pid and the launcher quits; the
+// updater opens it again and what happened is read from updates\last-run.json.
+enum UpdateState { UP_IDLE, UP_CHECK, UP_FOUND, UP_DOWNLOAD, UP_READY, UP_ASK_BACK, UP_NOTE };
+static UpdateState g_up = UP_IDLE;
+static PrepareProc g_up_proc;
+static upd::State g_up_disk;     // update-state.json, read at the start and after each command
+static std::string g_up_latest, g_up_notes;   // the version the check found
+static long long g_up_size;
+static bool g_up_rebuild, g_up_repair;
+static float g_up_part;          // how much of the release is downloaded, 0..1
+static upd::News g_up_note;      // UP_NOTE: the text and what is offered under it
+static std::wstring g_up_log;    // the log behind a failure ("" none)
+static const wchar_t kReleasePage[] = L"https://github.com/Wohorchik/lumen-recast/releases";
+
+static std::wstring updates_dir() { return g_root + L"\\updates"; }
+
+static void up_note(const std::string &text, bool bad, bool page = false) {
+    g_up = UP_NOTE;
+    g_up_note = upd::News();
+    g_up_note.text = text;
+    g_up_note.bad = bad;
+    g_up_note.page = page;
+    g_up_log.clear();
+}
+
+static void update_read_state() {
+    std::wstring file = updates_dir() + L"\\update-state.json";
+    g_up_disk = upd::read_state(file_exists(file), read_text(file));
+    if (g_up_disk.done && !file_exists(updates_dir() + L"\\" + widen(g_up_disk.backup) + L"\\journal.json"))
+        g_up_disk.done = false;   // the copy was deleted by hand
+}
+
+// Whether an updater or a setup holds this folder (updater/folder_lock.py: the first byte of updates\install.lock).
+static bool folder_busy() {
+    HANDLE f = CreateFileW((updates_dir() + L"\\install.lock").c_str(), GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    OVERLAPPED at{};
+    bool free = LockFileEx(f, LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &at);
+    if (free) UnlockFileEx(f, 0, 1, 0, &at);
+    CloseHandle(f);
+    return !free;
+}
+
+// An update is replacing files right now: a launcher opened by hand meanwhile would only be in its way.
+static bool update_in_progress() {
+    if (!folder_busy()) return false;
+    update_read_state();
+    return g_up_disk.interrupted || dir_exists(updates_dir() + L"\\staging");
+}
+
+// Starts the updater. With p it runs inside a job, so that closing the launcher or "Отмена" ends it; without p it is
+// left to itself, because it has to outlive this launcher.
+static bool update_start(const wchar_t *args, const wchar_t *log_name, PrepareProc *p) {
+    const std::wstring py = g_root + L"\\python\\python.exe", script = g_root + L"\\updater\\lumen_updater.py";
+    if (!file_exists(py) || !file_exists(script)) {
+        up_note("В папке лаунчера не хватает файлов. Скачайте Lumen Recast заново.", true, true);
+        return false;
+    }
+    CreateDirectoryW(updates_dir().c_str(), nullptr);
+    SECURITY_ATTRIBUTES inherit = {sizeof inherit, nullptr, TRUE};
+    std::wstring log_path = updates_dir() + L"\\" + log_name;
+    HANDLE log = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (log == INVALID_HANDLE_VALUE) {
+        up_note("Нет прав на запись в папку Lumen Recast. Перенесите её в обычную папку, не в Program Files.", true);
+        return false;
+    }
+    // the folder with its last backslash: "D:" alone would mean the current folder of that drive
+    std::wstring cmd = quote_arg(py) + L" -X utf8 " + quote_arg(script) + L" --root " + quote_arg(g_root + L"\\") + L" " + args;
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = log;
+    PROCESS_INFORMATION pi{};
+    BOOL ok = CreateProcessW(py.c_str(), buf.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr,
+                             (g_root + L"\\").c_str(), &si, &pi);
+    CloseHandle(log);
+    if (!ok) {
+        up_note("Не удалось запустить программу обновления. Возможно, её блокирует антивирус.", true);
+        return false;
+    }
+    if (p) p->process = pi.hProcess, p->job = kill_job(pi.hProcess);
+    else CloseHandle(pi.hProcess);
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    return true;
+}
+
+static void update_check() {
+    if (blocked("update check", nullptr)) return;
+    if (!upd::has_key(read_text(g_root + L"\\updater\\update-pubkey.txt"))) return up_note(upd::kNoKey, false, true);
+    if (update_start(L"check", L"check.log", &g_up_proc)) g_up = UP_CHECK;
+}
+
+static void update_download() {
+    if (blocked("update download", nullptr)) return;
+    g_up_part = 0;
+    if (update_start(L"download", L"download.log", &g_up_proc)) g_up = UP_DOWNLOAD;
+}
+
+// apply or rollback: hands over to the updater and closes this launcher.
+static void update_hand_over(const wchar_t *what) {
+    if (blocked("update", what)) return;
+    if (folder_busy()) return up_note(upd::why("another update or the game setup is running").text, true);
+    std::wstring args = L"--wait-pid " + std::to_wstring(GetCurrentProcessId()) + L" --relaunch " + what;
+    if (update_start(args.c_str(), L"apply.log", nullptr)) PostQuitMessage(0);
+}
+
+static void update_cancel() {
+    end_job(&g_up_proc);
+    DeleteFileW((updates_dir() + L"\\download\\release.part").c_str());
+    g_up = UP_IDLE;
+    update_read_state();
+}
+
+// The news after a restart, once: the file is renamed when it is shown. Without news, what an update left unfinished.
+static void update_news(bool keep_file) {
+    update_read_state();
+    const std::wstring last = updates_dir() + L"\\last-run.json";
+    if (file_exists(last)) {
+        g_up_note = upd::read_news(read_text(last), g_up_disk);
+        g_up = UP_NOTE;
+        const std::wstring log = updates_dir() + L"\\apply.log";
+        if (g_up_note.bad && file_exists(log)) g_up_log = log;
+        if (!keep_file)
+            MoveFileExW(last.c_str(), (updates_dir() + L"\\last-run-shown.json").c_str(), MOVEFILE_REPLACE_EXISTING);
+    }
+}
+
+static void update_done(const std::wstring &log_path) {
+    DWORD code = 1;
+    GetExitCodeProcess(g_up_proc.process, &code);
+    close_job(&g_up_proc);
+    update_read_state();
+    upd::Fields f;
+    bool answer = upd::parse_output(read_text(log_path), &f);
+    const std::string error = upd::str(f, "error");
+    if (!answer || !error.empty() || (code != 0 && code != 10)) {
+        upd::Why w = upd::why(error);
+        up_note(w.text, true, w.page);
+        g_up_log = log_path;
+        return;
+    }
+    if (g_up == UP_DOWNLOAD) {
+        if (upd::str(f, "status") == "downloaded") g_up = UP_READY;
+        else up_note("У вас уже последняя версия.", false);
+        return;
+    }
+    if (!upd::flag(f, "update_available")) return up_note("У вас последняя версия.", false);
+    g_up_latest = upd::shown_version(upd::str(f, "latest"));
+    g_up_repair = g_up_latest == upd::shown_version(upd::str(f, "current"));
+    g_up_rebuild = upd::flag(f, "requires_rebuild");
+    g_up_size = upd::number(f, "size");
+    g_up_notes = upd::str(f, "notes");
+    if (g_up_notes.size() > 600) {   // cut at a space, so no letter is cut in half
+        g_up_notes.resize(g_up_notes.find_last_of(" \n", 600) == std::string::npos ? 0 : g_up_notes.find_last_of(" \n", 600));
+        g_up_notes += "…";
+    }
+    g_up = UP_FOUND;
+}
+
+static void update_poll() {
+    // The player may have gone to the settings or started the game during the download: the launcher closes only from the
+    // start screen, where nothing unsaved is on screen.
+    if (g_up == UP_READY && g_screen == S_START && !g_run.running && g_su != SU_RUNNING) {
+        g_up = UP_IDLE;
+        update_hand_over(L"apply");
+    }
+    if ((g_up != UP_CHECK && g_up != UP_DOWNLOAD) || !g_up_proc.process) return;
+    if (g_up == UP_DOWNLOAD && g_up_size > 0) {
+        HANDLE h = CreateFileW((updates_dir() + L"\\download\\release.part").c_str(), 0,
+                               FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        LARGE_INTEGER n{};
+        if (h != INVALID_HANDLE_VALUE) {
+            if (GetFileSizeEx(h, &n)) g_up_part = std::min(1.0f, (float)((double)n.QuadPart / (double)g_up_size));
+            CloseHandle(h);
+        }
+    }
+    if (WaitForSingleObject(g_up_proc.process, 0) == WAIT_OBJECT_0)
+        update_done(updates_dir() + (g_up == UP_CHECK ? L"\\check.log" : L"\\download.log"));
+}
+
+// The panel in the start screen's top left corner, the counterpart of the report plate on the right.
+static void update_controls(float s) {
+    const bool wide = g_up != UP_IDLE || g_up_disk.damaged || g_up_disk.interrupted;
+    ImGui::SetCursorPos(ImVec2(16 * s, 14 * s));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.03f, 0.05f, 0.11f, wide ? 0.90f : 0.67f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 8 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * s, 10 * s));
+    ImGui::BeginChild("update", ImVec2(wide ? 370 * s : 0, 0),
+                      ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_AutoResizeY |
+                          (wide ? 0 : ImGuiChildFlags_AutoResizeX));
+    ImGui::PushFont(f_small);
+    const float half = (346 * s - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+    auto line = [](const std::string &t, ImU32 c) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImColor(c).Value);
+        ImGui::TextWrapped("%s", t.c_str());
+        ImGui::PopStyleColor();
+    };
+    static const char *const kKept = "Сохранения, моды и настройки останутся.";
+    switch (g_up) {
+    case UP_IDLE:
+        if (g_up_disk.interrupted)
+            line("Прошлое обновление прервалось. Верните прошлую версию, затем обновитесь ещё раз.", C_WARN);
+        else if (g_up_disk.damaged)
+            line("Прошлое обновление прервалось, часть файлов лаунчера может быть повреждена. Проверьте обновления: "
+                 "файлы поставятся заново.", C_WARN);
+        if (!g_up_disk.interrupted && ImGui::SmallButton("Проверить обновления")) update_check();
+        if ((g_up_disk.done || g_up_disk.interrupted) && ImGui::SmallButton("Вернуть прошлую версию")) g_up = UP_ASK_BACK;
+        break;
+    case UP_CHECK:
+        line("Проверяю обновления…", C_INK);
+        if (ImGui::SmallButton("Отмена")) update_cancel();
+        break;
+    case UP_FOUND: {
+        char mb[32];
+        snprintf(mb, sizeof mb, " (%lld МБ)", (g_up_size + (1 << 20) - 1) >> 20);
+        line((g_up_repair ? "Файлы версии " + g_up_latest + " можно поставить заново" : "Есть новая версия " + g_up_latest) +
+                 (g_up_size > 0 ? mb : "") + ".", C_OK);
+        if (!g_up_notes.empty()) line(g_up_notes, C_INK);
+        line(std::string("Лаунчер скачает её, закроется на пару минут и откроется снова. ") + kKept, C_INK);
+        if (g_up_rebuild) line("После этого игру нужно будет установить заново.", C_WARN);
+        if (button("Обновить", true, half)) update_download();
+        ImGui::SameLine();
+        if (button("Позже", false, half)) g_up = UP_IDLE;
+        break;
+    }
+    case UP_DOWNLOAD:
+    case UP_READY: {
+        line("Скачиваю обновление: " + std::to_string((int)(g_up_part * 100)) + " %", C_INK);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float w = 346 * s, h = 8 * s;
+        ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(255, 255, 255, 30), h / 2);
+        if (g_up_part > 0.02f)
+            ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w * g_up_part, p.y + h), C_GOLD, h / 2);
+        ImGui::Dummy(ImVec2(w, h));
+        line("Потом лаунчер закроется и откроется снова сам.", C_DIM);
+        if (ImGui::SmallButton("Отмена")) update_cancel();
+        break;
+    }
+    case UP_ASK_BACK:
+        line(std::string(g_up_disk.from.empty() ? "Вернуть прошлую версию?"
+                                                : "Вернуть версию " + upd::shown_version(g_up_disk.from) + "?") +
+                 " Лаунчер закроется и откроется снова. " + kKept, C_INK);
+        if (button("Вернуть", true, half)) {
+            g_up = UP_IDLE;
+            update_hand_over(L"rollback");
+        }
+        ImGui::SameLine();
+        if (button("Отмена", false, half)) g_up = UP_IDLE;
+        break;
+    case UP_NOTE:
+        line(g_up_note.text, g_up_note.bad ? C_BAD : C_INK);
+        if (g_up_note.rebuild && ImGui::SmallButton("Установить заново")) g_up = UP_IDLE, g_screen = S_SETUP;
+        if (g_up_note.page && ImGui::SmallButton("Открыть страницу проекта")) open_path(kReleasePage);
+        if (!g_up_log.empty() && ImGui::SmallButton("Открыть журнал")) open_path(g_up_log.c_str());
+        if (ImGui::SmallButton("Понятно")) g_up = UP_IDLE;
+        break;
+    }
+    ImGui::PopFont();
+    ImGui::EndChild();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+}
+
+// --demo update-<state>: the panel in that state, for screenshots.
+static void update_demo(const std::wstring &state) {
+    g_up_disk = upd::State();
+    g_up_latest = "0.4.0", g_up_size = 154942826, g_up_rebuild = true, g_up_repair = false;
+    if (state == L"idle") g_up_disk.done = true;
+    if (state == L"check") g_up = UP_CHECK;
+    if (state == L"found") g_up = UP_FOUND;
+    if (state == L"download") g_up = UP_DOWNLOAD, g_up_part = 0.37f;
+    if (state == L"nokey") up_note(upd::kNoKey, false, true);
+    if (state == L"offline") up_note(upd::why("download failed").text, true), g_up_log = L"check.log";
+    if (state == L"back") g_up = UP_ASK_BACK, g_up_disk.from = "0.3.13";
+    if (state == L"damaged") g_up_disk.damaged = true;
+    if (state == L"done")
+        g_up = UP_NOTE, g_up_note = upd::read_news("{\"cmd\": \"apply\", \"status\": \"updated\", \"to\": \"0.4.0\", \"requires_rebuild\": true}", g_up_disk);
+}
+
 static void frame(ImVec2 size, float s) {
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(size);
@@ -2290,9 +2590,11 @@ static void frame(ImVec2 size, float s) {
         if (setup_ready()) setup_start();
     }
     setup_poll();
+    update_poll();
     if (g_screen == S_START) g_bg ? screen_start_art(size, s) : screen_start(size, s);
-    if (g_screen == S_START && !g_run.running) report_controls(size, s);
-    else if (g_screen == S_SETUP) screen_setup(size, s);
+    if (g_screen == S_START) {
+        if (!g_run.running) report_controls(size, s), update_controls(s);
+    } else if (g_screen == S_SETUP) screen_setup(size, s);
     else screen_settings(size, s);
     ImGui::End();
 }
@@ -2793,15 +3095,23 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (demo == L"unpack") g_su = SU_RUNNING, g_su_started = now_s() - 40, g_su_level = 0, g_su_pct = 55;
     if (demo == L"failed") g_su = SU_FAILED, g_su_error = "В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли (прошивка не старее той, что нужна обновлению 2.0.2).";
     if (demo == L"done") g_su = SU_DONE;
+    if (demo.compare(0, 7, L"update-") == 0) update_demo(demo.substr(7));
+    else if (!shot.empty() || !script.empty()) update_news(true);   // a test leaves the file for the player
     if (!shot.empty()) return screenshot(shot, sw, sh, page, section, shot_scale);
     if (!script.empty())   // only on a folder named on the command line, so that a test never edits the player's own
         return dir_given ? run_script(script, result, sw, sh, page, section, shot_scale) : 6;
+    if (update_in_progress()) {   // before the lock below: the updater's own launcher must find it free
+        message_box(nullptr, L"Сейчас ставится обновление. Лаунчер откроется сам, когда оно закончится.", L"Lumen Recast",
+                    MB_OK | MB_ICONINFORMATION);
+        return 0;
+    }
     void *instance = report::single_instance_lock();
     if (!instance) {
         message_box(nullptr, L"Lumen Recast уже запущен.", L"Lumen Recast", MB_OK | MB_ICONINFORMATION);
         return 0;
     }
     report::log_line(g_game.dir, "launcher started");
+    if (demo.empty()) update_news(smoke != 0);
     offer_stale_sessions(g_game.dir);
 
     typedef BOOL(WINAPI * SetCtx)(HANDLE);
