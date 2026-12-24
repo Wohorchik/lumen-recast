@@ -308,7 +308,7 @@ typedef struct Pipe {
     uint64_t hash;
     VkPipeInfo info;
     VkPipeBinding *bindings;
-    int building;                      // a background job owns info.pipeline (under P.lock)
+    int building;                      // a background job, or a compute build (vk_pipeline_compute), owns info.pipeline (under P.lock)
     struct Job *job;                   // that job while building
     const struct Layout *lay;          // graphics: the layout it was entered with
     VkPipeline fast;                   // GPL: the fast-linked pipeline (kept until shutdown: recorded draws use it)
@@ -2170,7 +2170,7 @@ static VkPipeline gpl_link(const VkPipeState *s, const GKey *k, const Layout *lc
 // shaders (gfx_shader_get results) live for the process, layouts too. Workers call vkCreateGraphicsPipelines
 // without P.lock: P.cache is created without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver
 // synchronises the builds among themselves. vk_pipeline_save still keeps them apart from vkGetPipelineCacheData (see
-// cache_use). Compute pipelines stay synchronous: a skipped
+// cache_use). Compute pipelines stay synchronous (vk_pipeline_compute): a skipped
 // dispatch can change what the game computes.
 //
 // Two queues: draws' misses (A.head) and the boot prebuild (A.low, see "pipeline keys" below). Workers take the low
@@ -3186,6 +3186,17 @@ static void journal_mark(int slot, const GfxWarmEnt *e) {
     plat_file_pwrite(SK.journal, rec, sizeof rec, (uint64_t)slot * JR_SLOT);
 }
 
+// TOTK_COMPUTE_UNLOCKED=1: a compute miss is entered as building and built with P.lock released, as the graphics builds
+// are, so workers publish and other threads look up meanwhile; a second request for the same shader waits on done_cv for
+// that one build. The dispatch still waits for its pipeline: a skipped one can change what the game computes. A failed
+// build is entered as VK_NULL_HANDLE and wakes the waiters too. At exit the process ends under a running build, as under
+// the workers' (the exit save takes cache_use, so it waits for the driver call first). 0 (default): built under P.lock.
+static int compute_unlocked(void) {
+    static int on = -1;                // under P.lock
+    if (on < 0) on = rt_knob("COMPUTE_UNLOCKED", "0") != 0;
+    return on;
+}
+
 VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
     if (info) *info = NULL;
     if (!cs || !ensure_init()) return VK_NULL_HANDLE;
@@ -3194,6 +3205,11 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
     uint64_t build_ns = 0, waited = p_lock();
     Pipe *p = pipe_find(&k, sizeof k, h);
     if (p) {
+        if (p->building) {
+            uint64_t p0 = perf_begin();
+            while (p->building) plat_cond_wait(&done_cv, &P.lock);
+            perf_end(PERF_PIPE, p0);
+        }
         P.stats.hits++;
     } else {
         const char *why = NULL;
@@ -3201,10 +3217,18 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
         Layout *l = compute_layout(cs, &B, &why);
         VkPipeline pipe = VK_NULL_HANDLE;
         if (!why) {
+            if (compute_unlocked() && (p = pipe_add(&k, sizeof k, h, VK_NULL_HANDLE, l, &B, VK_PIPELINE_BIND_POINT_COMPUTE, 0))) {
+                p->building = 1;
+                plat_mutex_unlock(&P.lock);
+            }
             uint64_t p0 = perf_begin();
             pipe = compute_create(cs, l);
             build_ns = kern_now_ns() - p0;
             perf_end(PERF_PIPE, p0);
+            if (p) {
+                uint64_t again = p_lock();
+                if (again > waited) waited = again;
+            }
             if (!pipe) why = "pipeline creation failed";
         }
         if (why) {
@@ -3214,7 +3238,12 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
             P.stats.compute++;
             LB.cs_draw++;
         }
-        p = pipe_add(&k, sizeof k, h, pipe, l, l ? &B : NULL, VK_PIPELINE_BIND_POINT_COMPUTE, 0);
+        if (p) {
+            p->info.pipeline = pipe, p->building = 0;
+            plat_cond_broadcast(&done_cv);
+        } else {
+            p = pipe_add(&k, sizeof k, h, pipe, l, l ? &B : NULL, VK_PIPELINE_BIND_POINT_COMPUTE, 0);
+        }
     }
     plat_mutex_unlock(&P.lock);
     perf_stall(STALL_PIPE_LOCK, waited, NULL, NULL);
@@ -3259,6 +3288,8 @@ static uint32_t vs_union_peek(const GfxShader *vs, GfxShaderIo fin[32]) {
     return missing;
 }
 
+// Does not enter the pipeline as building: this thread runs at idle priority, and a dispatch waiting for it could wait
+// longer than its own build takes. Both may then build the same one, and the second to finish is destroyed.
 static void lb_compute(const GfxShader *cs) {
     ComputeKey k = {cs, 1};
     uint64_t h = key_hash(&k, sizeof k);
