@@ -43,6 +43,7 @@ control-flow hashes of the generated C, nothing of the game's own bytes. Then th
 setup needs are there and that the folder's own python imports its modules (check_bundle_za).
 """
 import argparse
+import fnmatch
 import hashlib
 import http.client
 import json
@@ -137,9 +138,6 @@ TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_co
 ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py', 'za_dlc.py',   # za_dlc: the optional DLC step
                   # the button prompts and the move places, made from the player's RomFS (za_trpfs reads its packs)
                   'make_za_icons.py', 'make_za_places.py', 'za_trpfs.py']
-# not in the repository (GPL data, see THIRD_PARTY_NOTICES.md): copied when the tree has it, the ultrawide menu layout
-# (make_romfs_patches.py --aspect) needs it
-OPTIONAL_TOOLS_FILES = ['ultrawide_layout.py']
 # the first-start shader preparation (shader-prep/, copied next to lumen.exe by prepare_za.py): Z-A's own, not TotK's
 # ooz is not shipped: GPLv3, and the project is MIT. prepare_za.py fetches ooz/ooz.pyd on the player's PC (ooz_fetch.py).
 SHADER_PREP_FILES = ['prepare_shaders.py', 'ooz_fetch.py', 'za-shader-list.bin', 'pipeline-keys-starter.bin']
@@ -480,24 +478,65 @@ def build_deps(out):
     shutil.copy2(zstd / 'lib' / 'libzstd.a', d / 'lib')
 
 
+# Licence texts kept in this repository: (path, name in licenses/).
+REPO_LICENSES = [
+    ('LICENSE', 'LumenRecast-LICENSE.txt'),   # this project and totk-pc-recomp, its base
+    ('tools/vendor/ryujinx/LICENSE.txt', 'Ryujinx-LICENSE.txt'),
+    ('tools/vendor/ryujinx/src/Spv.Generator/LICENSE', 'Spv.Generator-LICENSE.txt'),
+    ('tools/xlate/LICENSE', 'totk_xlate-LICENSE.txt'),
+    # NativeAOT links the .NET runtime into totk_xlate.exe; both files are from the NuGet package
+    # microsoft.netcore.app.runtime.nativeaot.win-x64 10.0.15
+    ('tools/xlate/dotnet/LICENSE.TXT', 'dotnet-LICENSE.txt'),
+    ('tools/xlate/dotnet/THIRD-PARTY-NOTICES.TXT', 'dotnet-THIRD-PARTY-NOTICES.txt'),
+    ('tools/hactool/THIRD-PARTY-LICENSES.txt', 'hactool-THIRD-PARTY-LICENSES.txt'),   # mbed TLS, cJSON, LZ4, ConvertUTF
+    ('tools/hactool/Apache-2.0.txt', 'Apache-2.0.txt'),   # mbed TLS, OpenSSL, Vulkan-Headers
+    ('runtime/third_party/imgui/LICENSE.txt', 'DearImGui-LICENSE.txt'),
+    ('runtime/third_party/FidelityFX/LICENSE.txt', 'FidelityFX-SDK-LICENSE.txt'),
+    ('runtime/third_party/streamline/LICENSE.txt', 'NVIDIA-Streamline-LICENSE.txt'),   # headers only
+    ('runtime/shaders/ffx/LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt'),
+    ('runtime/ui/fonts/LICENSE-Roboto.txt', 'Roboto-LICENSE.txt'),
+]
+# Every program and library in bin/ and the texts it needs in licenses/. check_licenses stops on a file not listed here.
+BIN_LICENSES = {
+    'totk_xlate.exe': ['totk_xlate-LICENSE.txt', 'Ryujinx-LICENSE.txt', 'Spv.Generator-LICENSE.txt', 'dotnet-LICENSE.txt',
+                       'dotnet-THIRD-PARTY-NOTICES.txt'],
+    'hactool.exe': ['hactool-LICENSE.txt', 'hactool-THIRD-PARTY-LICENSES.txt', 'Apache-2.0.txt'],
+    'SDL3.dll': ['SDL3-LICENSE.txt'],
+    'libopus-0.dll': ['opus-COPYING.txt'],
+    'ninja.exe': ['ninja-COPYING.txt'],
+}
+# The same for the folders of runtime/third_party/.
+THIRD_PARTY_LICENSES = {
+    'imgui': ['DearImGui-LICENSE.txt'],
+    'FidelityFX': ['FidelityFX-SDK-LICENSE.txt'],
+    'streamline': ['NVIDIA-Streamline-LICENSE.txt'],
+}
+# Texts of what is compiled into libtotkrt.a and LumenRecast.exe or lies in runtime/deps, and the project's own.
+OTHER_LICENSES = ['LumenRecast-LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt', 'Roboto-LICENSE.txt', 'MacNativeGames-LICENSE.txt',
+                  'vulkan-headers-LICENSE.txt', 'vulkan-loader-LICENSE.txt', 'vulkan-memory-allocator-LICENSE.txt',
+                  'zstd-LICENSE.txt', 'libvpx-LICENSE.txt', 'libvpx-PATENTS.txt', 'llvm-mingw-LICENSE.txt']
+# Texts that stay in their component's own folder.
+IN_PLACE_LICENSES = ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'llvm/LICENSE.TXT', 'python/LICENSE.txt',
+                     'python/tcl/tk9.0/demos/license.terms',   # Tcl/Tk: the only copy the python.org component carries
+                     *(f'llvm/x86_64-w64-mingw32/share/mingw32/{n}' for n in (
+                         'COPYING', 'COPYING.MinGW-w64.txt', 'COPYING.MinGW-w64-runtime.txt', 'COPYING.winpthreads.txt')),
+                     'tools/vendor/macnativegames/LICENSE',
+                     'ru-patcher/data/cyr/LICENSE-Roboto-Condensed.txt',
+                     'ru-patcher/data/fonts-skel/LICENSE-Roboto-Condensed.txt']
+# Never in a release (THIRD_PARTY_NOTICES.md, "Not in this repository, and why"); lower case, fnmatch patterns.
+NOT_SHIPPED = ['ooz*.pyd', 'ooz*.dll', 'ooz*.so', 'nvngx*.dll', 'sl.*.dll', 'sl_nvperf.*', 'ultrawide_layout.py']
+
+
 def collect_licenses(out):
     lic = out / 'licenses'
     lic.mkdir(parents=True, exist_ok=True)
-    pairs = [
-        (ROOT / 'LICENSE', 'LumenRecast-LICENSE.txt'),   # this project and totk-pc-recomp, its base
-        (ROOT / 'tools' / 'vendor' / 'ryujinx' / 'LICENSE.txt', 'Ryujinx-LICENSE.txt'),
-        (ROOT / 'tools' / 'vendor' / 'ryujinx' / 'src' / 'Spv.Generator' / 'LICENSE', 'Spv.Generator-LICENSE.txt'),
-        (ROOT / 'tools' / 'xlate' / 'LICENSE', 'totk_xlate-LICENSE.txt'),
-        (ROOT / 'runtime' / 'third_party' / 'imgui' / 'LICENSE.txt', 'DearImGui-LICENSE.txt'),
-        (ROOT / 'runtime' / 'third_party' / 'FidelityFX' / 'LICENSE.txt', 'FidelityFX-SDK-LICENSE.txt'),
-        (ROOT / 'runtime' / 'ui' / 'fonts' / 'LICENSE-Roboto.txt', 'Roboto-LICENSE.txt'),
+    pairs = [(ROOT / path, name) for path, name in REPO_LICENSES] + [
         (unpack('opus') / 'ucrt64' / 'share' / 'licenses' / 'opus' / 'COPYING', 'opus-COPYING.txt'),
         (unpack('vulkan-headers') / 'ucrt64' / 'share' / 'licenses' / 'vulkan-headers' / 'LICENSE', 'vulkan-headers-LICENSE.txt'),
         (unpack('vulkan-loader') / 'ucrt64' / 'share' / 'licenses' / 'vulkan-loader' / 'LICENSE', 'vulkan-loader-LICENSE.txt'),
         (unpack('vma') / 'ucrt64' / 'share' / 'licenses' / 'VulkanMemoryAllocator' / 'LICENSE', 'vulkan-memory-allocator-LICENSE.txt'),
         (unpack('sdl3-dll') / 'LICENSE.txt', 'SDL3-LICENSE.txt'),
         (unpack('zstd') / 'ucrt64' / 'share' / 'licenses' / 'zstd' / 'LICENSE', 'zstd-LICENSE.txt'),
-        (ROOT / 'runtime' / 'shaders' / 'ffx' / 'LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt'),
         (MAIN_ROOT / 'toolchain' / 'hactool' / 'LICENSE', 'hactool-LICENSE.txt'),
         (MAIN_ROOT / 'refs' / 'MacNativeGames' / 'LICENSE', 'MacNativeGames-LICENSE.txt'),
     ]
@@ -508,8 +547,57 @@ def collect_licenses(out):
     with tarfile.open(fetch('libvpx-src')) as t:   # the MSYS2 package carries no licence text; the notice needs both
         for member, name in (('libvpx-1.17.0/LICENSE', 'libvpx-LICENSE.txt'), ('libvpx-1.17.0/PATENTS', 'libvpx-PATENTS.txt')):
             (lic / name).write_bytes(t.extractfile(member).read())
-    for name in ('LICENSE.TXT',):
-        shutil.copy2(out / 'llvm' / name, lic / 'llvm-mingw-LICENSE.txt')
+    shutil.copy2(out / 'llvm' / 'LICENSE.TXT', lic / 'llvm-mingw-LICENSE.txt')
+
+
+def license_problems(out):
+    """What keeps the folder from being released: a missing or blank licence text, a component without one, a file that
+    must not be shipped."""
+    problems = []
+
+    def need(rel, why):
+        p = out / rel
+        if not p.is_file():
+            problems.append(f'{rel}: missing ({why})')
+        elif not p.read_bytes().strip():
+            problems.append(f'{rel}: empty ({why})')
+
+    for rel in IN_PLACE_LICENSES:
+        need(rel, 'every release')
+    for name in OTHER_LICENSES:
+        need(f'licenses/{name}', 'every release')
+    for folder, table, what in (('bin', BIN_LICENSES, 'BIN_LICENSES'),
+                                ('runtime/third_party', THIRD_PARTY_LICENSES, 'THIRD_PARTY_LICENSES')):
+        for p in sorted((out / folder).glob('*')):
+            if p.name in table:
+                for name in table[p.name]:
+                    need(f'licenses/{name}', f'{folder}/{p.name}')
+            elif p.is_dir() or p.suffix.lower() in ('.exe', '.dll'):
+                problems.append(f'{folder}/{p.name}: no licence listed in {what}')
+    # a wheel names its licence files in METADATA, relative to <dist-info>/licenses
+    dists = sorted((out / 'python' / 'Lib' / 'site-packages').glob('*.dist-info'))
+    if not dists:
+        problems.append('python/Lib/site-packages: no installed packages found')
+    for dist in dists:
+        rel = dist.relative_to(out).as_posix()
+        meta = dist / 'METADATA'
+        head = meta.read_text(encoding='utf-8').split('\n\n')[0] if meta.is_file() else ''
+        names = [line.split(':', 1)[1].strip() for line in head.splitlines() if line.startswith('License-File:')]
+        if not names:
+            problems.append(f'{rel}: names no licence file')
+        for name in names:
+            need(f'{rel}/licenses/{name}', dist.name)
+    for p in sorted(out.rglob('*')):
+        if any(fnmatch.fnmatchcase(p.name.lower(), pattern) for pattern in NOT_SHIPPED):
+            problems.append(f'{p.relative_to(out).as_posix()}: must not be in a release')
+    return problems
+
+
+def check_licenses(out):
+    problems = license_problems(out)
+    if problems:
+        sys.exit('licence check: the release is not complete:\n  ' + '\n  '.join(problems))
+    print(f'licence check: {sum(1 for _ in (out / "licenses").iterdir())} texts in licenses/, no gap')
 
 
 # ---- runtime/, recomp/, tools/, data/ ---------------------------------------------------------------------------------
@@ -578,9 +666,6 @@ def build_sources(out, pgo):
     for f in TOOLS_FILES + ZA_TOOLS_FILES:
         (out / 'tools').mkdir(exist_ok=True)
         shutil.copy2(ROOT / 'tools' / f, out / 'tools' / f)
-    for f in OPTIONAL_TOOLS_FILES:
-        if (ROOT / 'tools' / f).is_file():
-            shutil.copy2(ROOT / 'tools' / f, out / 'tools' / f)
     for d in TOOLS_DIRS:
         copy_tree(ROOT / 'tools' / d, out / 'tools' / d, lambda r: '__pycache__' in r or r.endswith('.md'))
     # Z-A's game profile (games/za: ids, the 2.0.2 build id, the expected module hashes) for build_game and the lift
@@ -840,6 +925,7 @@ def main():
     build_sources(out, pgo)
     build_lumen(out, llvm)
     collect_licenses(out)
+    check_licenses(out)
     check_folder(out)
     check_bundle_za(out)
     sizes(out)
