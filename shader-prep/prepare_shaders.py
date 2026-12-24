@@ -241,7 +241,7 @@ def code_hash(stage, control, code, length, c1):
 COMMON_STATES = 8
 
 
-def common_states(recs):
+def common_states(recs, count):
     """The bind states the list's records use most, by stage: {stage: [160 bytes of texture types, image types and
     image formats, ...]}, most shaders first. Texture and image slots are the same across the game's materials, so a
     shader that is not on the list is very likely drawn with one of these; an unbound texture slot counts as 2D."""
@@ -251,7 +251,7 @@ def common_states(recs):
         a = r[4 + 32 + 32:]
         state = bytes(v or 4 for v in a[:32]) + a[32:96]
         users.setdefault(stage, {}).setdefault(state, set()).add(r[4:36])
-    return {stage: sorted(by, key=lambda k: -len(by[k]))[:COMMON_STATES] for stage, by in users.items()}
+    return {stage: sorted(by, key=lambda k: -len(by[k]))[:count] for stage, by in users.items()}
 
 
 def default_records(h, body, common):
@@ -353,6 +353,8 @@ def main():
     ap.add_argument('--ooz', default=None, help='ooz/ooz.pyd (fetched by tools/ooz_fetch.py) or an ooz.dll; default <game>/ooz/ooz.pyd')
     ap.add_argument('--all-defaults', action='store_true',
                     help='also prepare every shader of the game with the default and the list\'s common bind states')
+    ap.add_argument('--common', type=int, default=COMMON_STATES,
+                    help='with --all-defaults: how many common bind states per stage (default %(default)s)')
     ap.add_argument('--no-run', action='store_true', help='write the seed files only')
     ap.add_argument('--progress', default=None, help='file that always holds the latest state: "read i n", "translate", "done" or "error"')
     a = ap.parse_args()
@@ -432,7 +434,7 @@ def main():
     found = len(want & progs.keys())
     if a.all_defaults:
         # every shader of the game, listed ones too: the list's own records stay first
-        common = common_states(recs)
+        common = common_states(recs, a.common)
         have = set(r[:-1] for r in recs)
         extra = [r for h, body in progs.items() for r in default_records(h, body, common) if r[:-1] not in have]
         recs += extra
