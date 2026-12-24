@@ -468,19 +468,23 @@ class Updater:
             bdir = bdir.with_name(re.sub(r'(-\d{8}-\d{6}).*$', rf'\1-{n}', bdir.name))
         journal = {'from': cur, 'to': m['version'], 'entries': []}
         bdir.mkdir(parents=True)
-        for rel in todo + removed:
-            t = self.root / rel
-            existed = t.is_file()
-            if existed:
-                b = bdir / 'files' / rel
-                b.parent.mkdir(parents=True, exist_ok=True)
-                copy_synced(t, b)
-                shutil.copystat(t, b)
-            journal['entries'].append({'path': rel, 'existed': existed})
-        journal['had_manifest'] = bool(old)
-        if old:
-            copy_synced(self.installed_path, bdir / 'installed-manifest.json')
-        write_synced(bdir / 'journal.json', json.dumps(journal, indent=2).encode('utf-8'))
+        try:
+            for rel in todo + removed:
+                t = self.root / rel
+                existed = t.is_file()
+                if existed:
+                    b = bdir / 'files' / rel
+                    b.parent.mkdir(parents=True, exist_ok=True)
+                    copy_synced(t, b)
+                    shutil.copystat(t, b)
+                journal['entries'].append({'path': rel, 'existed': existed})
+            journal['had_manifest'] = bool(old)
+            if old:
+                copy_synced(self.installed_path, bdir / 'installed-manifest.json')
+            write_synced(bdir / 'journal.json', json.dumps(journal, indent=2).encode('utf-8'))
+        except Exception:
+            shutil.rmtree(bdir, ignore_errors=True)   # nothing is replaced yet: half a backup is of no use
+            raise
         self._write_state(status='applying', from_version=cur, to_version=m['version'], backup=bdir.name)
         try:
             for rel in todo:

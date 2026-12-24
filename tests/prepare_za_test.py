@@ -95,6 +95,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.prepare('--exefs', exefs, '--check-only')[0], prepare_za.OK)
         self.assertEqual(self.prepare('--exefs', exefs, '--check-only')[0], prepare_za.OK)   # the lock was given back
 
+    def test_any_file_error_is_explained(self):
+        exefs, real = fill(self.dir / 'exefs', EXEFS), prepare_za.put_exefs
+        for code, text in ((28, 'Не хватило места'), (13, 'Закройте игру')):
+            def broken(*a, **k):
+                raise OSError(code, 'x')
+            prepare_za.put_exefs, space = broken, prepare_za.SPACE_FULL
+            prepare_za.SPACE_FULL = 0
+            try:
+                got, err = self.prepare('--exefs', exefs)
+            finally:
+                prepare_za.put_exefs, prepare_za.SPACE_FULL = real, space
+            self.assertEqual(got, prepare_za.PC_PROBLEM)
+            self.assertIn(text, err)
+
     def test_dll_held_by_the_game_is_explained(self):
         exefs, romfs, gen = fill(self.dir / 'exefs', EXEFS), fill(self.dir / 'romfs', {}), fill(self.dir / 'gen', {})
 

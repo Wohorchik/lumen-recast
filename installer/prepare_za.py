@@ -40,6 +40,7 @@ the expected module hashes are written to a local file in --out from the player'
 Shader preparation itself runs at the game's first start (runtime/boot.c), with a progress window.
 """
 import argparse
+import errno
 import hashlib
 import json
 import os
@@ -302,11 +303,23 @@ def main(argv=None):
         print('prepare: another setup or update is running in this folder', file=sys.stderr)
         return fail(root, PC_PROBLEM, 'В этой папке уже идёт установка или обновление. Дождитесь её окончания и повторите.')
     except OSError:
-        return prepare(a, root)   # a folder that cannot be written: its own check says so
+        return guarded(a, root)   # a folder that cannot be written: its own check says so
     try:
-        return prepare(a, root)
+        return guarded(a, root)
     finally:
         lock.__exit__()
+
+
+def guarded(a, root):
+    """prepare() with an explanation for the player also when a step stops on a file error it has no text of its own for."""
+    try:
+        return prepare(a, root)
+    except OSError as e:
+        print(f'prepare: stopped: {no_secrets(e)}', file=sys.stderr)
+        if e.errno == errno.ENOSPC:
+            return fail(root, PC_PROBLEM, 'Не хватило места на диске. Освободите место и повторите установку.')
+        return fail(root, PC_PROBLEM, 'Не удалось прочитать или записать файл в папке Lumen Recast. Закройте игру и '
+                    'программы, которые могут держать файлы (антивирус, проводник), и повторите.')
 
 
 def prepare(a, root):

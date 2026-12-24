@@ -548,6 +548,23 @@ class Tests(unittest.TestCase):
         self.assertEqual(list(u.dir.glob('backup-*')), [])
         self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
 
+    def test_failed_backup_leaves_nothing(self):
+        u, copy = self.w.updater(), lu.copy_synced
+
+        def full(src, dst):
+            if dst.name == 'a.py':
+                raise OSError(errno.ENOSPC, 'disk full')
+            copy(src, dst)
+        lu.copy_synced = full
+        try:
+            with self.assertRaises(OSError):
+                u.apply()
+        finally:
+            lu.copy_synced = copy
+        self.assertEqual([p.name for p in u.dir.iterdir()], ['install.lock'])
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.assertEqual(u.apply()['status'], 'updated')
+
     def test_rebuild_and_cache_flags(self):
         u = self.w.updater()
         u.apply()

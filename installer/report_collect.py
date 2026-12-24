@@ -212,6 +212,7 @@ def collect_files(session: Path, root: Path, level: str, cfg_c: Path | None,
     if level == 'extended':
         for name in ('crash.dmp', 'hang.dmp'):
             p = session / name
+            check_no_symlink(p)
             if p.is_file():
                 files[name] = p.read_bytes()
     return files
