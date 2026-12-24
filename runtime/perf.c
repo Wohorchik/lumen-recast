@@ -99,14 +99,17 @@ void perf_replay(uint64_t t0) {
 }
 
 // ---- Submit phases (host.h PSUB_*): reset at perf_sub_begin, one line per submit at least TOTK_PERF_SUBMIT_SLOW_MS long.
+// Without TOTK_TRACE=perf the phases are still timed, and only a submit of SUB_STALL_NS or more gets a line.
+#define SUB_STALL_NS 200000000ull
+static uint64_t sub_cpu0;   // the thread's CPU time at perf_sub_begin
 static uint64_t sub_ns[PSUB_N], sub_n[PSUB_N], sub_start, sub_tid, sub_total_ns[PSUB_N], sub_total_n[PSUB_N], sub_count;
 static uint64_t sub_slow_cnt, sub_slow_ns;
 static const char *const sub_name[PSUB_N] = {"present_drain", "tex_new", "record", "split", "upload_flush", "prologue",
                                              "rec_drain", "rec_ring"};
-uint64_t perf_sub_t0(void) { return (rt_trace & RT_TRACE_PERF) && plat_thread_id() == sub_tid ? kern_now_ns() : 0; }
+uint64_t perf_sub_t0(void) { return plat_thread_id() == sub_tid ? kern_now_ns() : 0; }
 void perf_sub_begin(void) {
-    if (!(rt_trace & RT_TRACE_PERF)) return;
     sub_tid = plat_thread_id();
+    sub_cpu0 = plat_thread_cpu_ns(sub_tid);
     memset(sub_ns, 0, sizeof sub_ns);
     memset(sub_n, 0, sizeof sub_n);
     sub_start = kern_now_ns();
@@ -117,7 +120,23 @@ void perf_sub_add(int phase, uint64_t t0) {
     sub_n[phase]++;
 }
 void perf_sub_end(uint64_t fence) {
-    if (!(rt_trace & RT_TRACE_PERF) || plat_thread_id() != sub_tid) return;
+    if (plat_thread_id() != sub_tid) return;
+    if (!(rt_trace & RT_TRACE_PERF)) {
+        uint64_t total = kern_now_ns() - sub_start;
+        if (total < SUB_STALL_NS) return;
+        // CPU time far below the wall time: the thread was waiting (driver, lock, paging), not computing.
+        uint64_t cpu = plat_thread_cpu_ns(sub_tid) - sub_cpu0;
+        struct tm t;
+        plat_local_time(&t);
+        rt_log("vk: long submit at %02d:%02d:%02d local time, game frame %llu: %.1f ms (thread cpu %.1f); present_drain %.1f "
+               "tex_new %.1f record %.1f (rec_drain %.1f ring %.1f inside) split %.1f x%llu upload_flush %.1f prologue %.1f",
+               t.tm_hour, t.tm_min, t.tm_sec,
+               (unsigned long long)__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED), total / 1e6, cpu / 1e6,
+               sub_ns[PSUB_PRESENT_DRAIN] / 1e6, sub_ns[PSUB_TEX_NEW] / 1e6, sub_ns[PSUB_RECORD] / 1e6,
+               sub_ns[PSUB_REC_DRAIN] / 1e6, sub_ns[PSUB_REC_RING] / 1e6, sub_ns[PSUB_SPLIT] / 1e6,
+               (unsigned long long)sub_n[PSUB_SPLIT], sub_ns[PSUB_UPLOAD_FLUSH] / 1e6, sub_ns[PSUB_PROLOGUE] / 1e6);
+        return;
+    }
     static uint64_t thr;
     if (!thr) {
         const char *e = cfg_get("TOTK_PERF_SUBMIT_SLOW_MS");
