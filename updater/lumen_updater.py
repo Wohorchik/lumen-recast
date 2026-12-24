@@ -3,6 +3,7 @@
 
 Nothing here runs by itself: the launcher (or the player) starts it with a command.
     lumen_updater.py --root <release folder> check
+    lumen_updater.py --root <release folder> download
     lumen_updater.py --root <release folder> apply
     lumen_updater.py --root <release folder> rollback
     lumen_updater.py --root <release folder> status
@@ -255,6 +256,7 @@ class Updater:
         self.dir = self.root / UPDATES_DIR
         self.state_path = self.dir / 'update-state.json'
         self.installed_path = self.dir / 'installed-manifest.json'
+        self.download_dir = self.dir / 'download'
 
     # -- helpers
     def _pub(self):
@@ -369,6 +371,28 @@ class Updater:
         verify_signature(self._pub(), data, sig.decode('ascii', 'replace'))
         return data, parse_manifest(data, self.allow_any_archive)
 
+    def cleanup_backups(self):
+        """Delete the backups of earlier updates: rollback() only ever uses the one the state names, so the others just take
+        disk space (each holds every file its update replaced). The named one stays, and with any doubt about it all do.
+        Called under the lock, after an update is done."""
+        st = self.state()
+        if st.get('status') != 'done':
+            return 0
+        try:
+            keep, _ = self._backup(st)
+        except UpdateError:
+            return 0
+        deleted = 0
+        for p in list(self.dir.iterdir()):
+            if p.name.lower() == keep.name.lower() or not BACKUP_NAME.fullmatch(p.name):
+                continue
+            try:
+                shutil.rmtree(p)   # refuses a link or a junction instead of following it
+                deleted += 1
+            except OSError:
+                pass   # a file in it is open: the next update tries again
+        return deleted
+
     # -- commands
     def _wanted(self, m, cur):
         """Is m to be installed over version cur? After a damaged update also the same version: it puts the files right."""
@@ -384,7 +408,31 @@ class Updater:
         newer = self._wanted(m, cur)
         return {'current': cur, 'latest': m['version'], 'update_available': newer,
                 'requires_rebuild': bool(m.get('requires_rebuild')) if newer else False,
-                'notes': m.get('notes', '')}
+                'size': m['archive']['size'], 'notes': m.get('notes', '')}
+
+    def download(self):
+        """Fetch the release zip ahead of apply(), so the launcher can stay open, show the progress (the size of
+        updates/download/release.part) and report a failure; apply() then only has to unpack and replace."""
+        with self._lock():
+            self.recover()
+            self.cleanup_old()
+            _, m = self.fetch_manifest()
+            cur = self.current_version()
+            shutil.rmtree(self.download_dir, ignore_errors=True)
+            if not self._wanted(m, cur):
+                return {'status': 'up-to-date', 'version': cur}
+            todo, removed = self._changes(m, self.installed_manifest())
+            staged = sum(f['size'] for f in m['files'])
+            self._check_space(m, todo, removed, staged, m['archive']['size'])
+            self.download_dir.mkdir(parents=True)
+            part = self.download_dir / 'release.part'
+            try:
+                self._fetch_archive(m, part)
+                os.replace(part, self.download_dir / 'release.zip')
+            except BaseException:
+                shutil.rmtree(self.download_dir, ignore_errors=True)
+                raise
+        return {'status': 'downloaded', 'version': m['version']}
 
     def apply(self):
         with self._lock():
@@ -406,14 +454,22 @@ class Updater:
             result = self._install(m, data, old, stage, cur)
         finally:
             shutil.rmtree(stage, ignore_errors=True)
+            shutil.rmtree(self.download_dir, ignore_errors=True)
         return result
 
-    def _download_and_stage(self, m, stage):
+    def _fetch_archive(self, m, dest):
         arch = m['archive']
-        zpath = stage / 'release.zip'
-        digest = self.fetch(arch['url'], dest=zpath, limit=arch['size'] + 1)
-        if digest != arch['sha256'] or zpath.stat().st_size != arch['size']:
+        digest = self.fetch(arch['url'], dest=dest, limit=arch['size'] + 1)
+        if digest != arch['sha256'] or dest.stat().st_size != arch['size']:
             raise UpdateError('downloaded archive does not match the manifest')
+
+    def _download_and_stage(self, m, stage):
+        zpath = stage / 'release.zip'
+        ready = self.download_dir / 'release.zip'   # from download(); trusted no more than a fresh one
+        if ready.is_file() and ready.stat().st_size == m['archive']['size'] and sha256_file(ready) == m['archive']['sha256']:
+            os.replace(ready, zpath)
+        else:
+            self._fetch_archive(m, zpath)
         prefix = m.get('zip_prefix', '')
         want = {f['path']: f for f in m['files']}
         files = stage / 'files'
@@ -444,8 +500,8 @@ class Updater:
                     raise UpdateError(f'hash mismatch: {rel}')
         zpath.unlink()
 
-    def _install(self, m, manifest_bytes, old, stage, cur):
-        files = stage / 'files'
+    def _changes(self, m, old):
+        """(files to write, files to delete) to get from the installed release to m."""
         # Windows names do not differ by case: bin/a.dll of the old release is the file Bin/a.dll of the new one, and
         # deleting it would delete the file just installed
         new_paths = {f['path'].lower() for f in m['files']}
@@ -460,7 +516,12 @@ class Updater:
             if t.is_file() and sha256_file(t) == f['sha256']:
                 continue
             todo.append(f['path'])
-        self._check_space(files, todo, removed)
+        return todo, removed
+
+    def _install(self, m, manifest_bytes, old, stage, cur):
+        files = stage / 'files'
+        todo, removed = self._changes(m, old)
+        self._check_space(m, todo, removed)
         bdir = self.dir / f'backup-{re.sub(r"[^0-9A-Za-z.+_-]", "_", cur)}-{time.strftime("%Y%m%d-%H%M%S")}'
         for n in range(1, 100):   # two updates in one second
             if not bdir.exists():
@@ -502,22 +563,26 @@ class Updater:
                           runtime_abi=m.get('runtime_abi'), shader_cache_schema=m.get('shader_cache_schema'),
                           shader_cache_changed=bool(old and old.get('shader_cache_schema') != m.get('shader_cache_schema')),
                           error=None)
+        if version_key(m['version']) != version_key(cur):   # a repair of the same version backed up damaged files
+            self.cleanup_backups()
         return {'status': 'updated', 'from': cur, 'to': m['version'], 'changed': len(todo), 'removed': len(removed),
                 'requires_rebuild': bool(m.get('requires_rebuild')),
                 'shader_cache_changed': self.state()['shader_cache_changed'],
                 'in_use': len(self.state().get('pending_delete') or [])}
 
-    def _check_space(self, files, todo, removed):
+    def _check_space(self, m, todo, removed, staged=0, archive=0):
         """Refuse before anything changes when the disk cannot hold the backup, the new files and one temporary copy
-        (which putting the old files back needs too)."""
+        (which putting the old files back needs too). Before the download also the unpacked files (staged) and, while
+        they are unpacked, the archive."""
         def size(p):
             return p.stat().st_size if p.is_file() else 0
+        new_size = {f['path']: f['size'] for f in m['files']}
         backup = grow = biggest = 0
         for rel in todo:
-            new, old = size(files / rel), size(self.root / rel)
+            new, old = new_size[rel], size(self.root / rel)
             backup, grow, biggest = backup + old, grow + max(0, new - old), max(biggest, new, old)
         backup += sum(size(self.root / rel) for rel in removed)
-        if shutil.disk_usage(self.dir).free < backup + grow + biggest:
+        if shutil.disk_usage(self.dir).free < staged + max(archive, backup + grow + biggest):
             raise UpdateError(NO_SPACE)
 
     def _backup(self, st):
@@ -590,8 +655,8 @@ class Updater:
         found = self.recover()
         self.cleanup_old()
         st = self.state()
-        if found == 'rolling-back' and st.get('status') == 'rolled-back':   # recover() has just finished it
-            return {'status': 'rolled-back', 'version': st['version']}
+        if found in ('applying', 'rolling-back') and st.get('status') == 'rolled-back':   # recover() has just done it
+            return {'status': 'rolled-back', 'version': self.current_version()}
         if st.get('status') != 'done':
             raise UpdateError('nothing to roll back')
         bdir, j = self._backup(st)
@@ -656,7 +721,7 @@ def main(argv=None):
                     'the launcher passes its own pid and quits, so LumenRecast.exe is free')
     ap.add_argument('--relaunch', action='store_true',
                     help=f'apply/rollback: start {LAUNCHER} of the release folder again afterwards, also after a failure')
-    ap.add_argument('cmd', choices=['check', 'apply', 'rollback', 'status', 'cleanup'])
+    ap.add_argument('cmd', choices=['check', 'download', 'apply', 'rollback', 'status', 'cleanup'])
     a = ap.parse_args(argv)
     res, failed, launcher_gone = None, False, True
     try:
@@ -666,16 +731,18 @@ def main(argv=None):
             launcher_gone = wait_for_exit(a.wait_pid)
             if not launcher_gone:
                 raise UpdateError('the launcher is still running; close it and update again')
-        u = Updater(a.root, pubkey=load_pubkey(a.pubkey) if a.cmd in ('check', 'apply') else None,
+        u = Updater(a.root, pubkey=load_pubkey(a.pubkey) if a.cmd in ('check', 'download', 'apply') else None,
                     manifest_url=a.manifest_url)
         if a.cmd == 'status':
             res = dict(u.state(), version=u.current_version())
         else:
             res = getattr(u, a.cmd)()
     except UpdateBusy as e:
-        # the run that holds the folder writes last-run.json and starts the launcher
-        print(json.dumps({'error': str(e)}, ensure_ascii=False))
-        return 1
+        res, failed = {'error': str(e)}, True
+        if not (a.relaunch and launcher_gone):
+            # nothing to report to a launcher: last-run.json is left to the run that holds the folder
+            print(json.dumps(res, ensure_ascii=False))
+            return 1
     except UpdateError as e:
         res, failed = {'error': str(e)}, True
     except OSError as e:

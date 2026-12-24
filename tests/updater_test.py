@@ -5,6 +5,7 @@ import errno
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -364,6 +365,140 @@ class Tests(unittest.TestCase):
         self.assertEqual(code, 1)
         last = json.loads((self.w.root / 'updates' / 'last-run.json').read_text(encoding='utf-8'))
         self.assertIn('error', last)
+
+    # ---- the launcher's button ----
+
+    def run_main(self, *args):
+        """main() on the test's release folder, key and network: (exit code, the JSON it printed)."""
+        real, out, old = lu.http_fetch, io.StringIO(), sys.stdout
+        pub = self.w.tmp / 'pub.txt'
+        pub.write_text(base64.b64encode(self.w.pub).decode())
+        lu.http_fetch = lambda url, dest=None, limit=0: self.w.fetch(url, dest, limit)
+        sys.stdout = out
+        try:
+            code = lu.main(['--root', str(self.w.root), '--manifest-url', MURL, '--pubkey', str(pub), *args])
+        finally:
+            lu.http_fetch, sys.stdout = real, old
+        return code, json.loads(out.getvalue())
+
+    def test_commands_of_the_button(self):
+        code, r = self.run_main('check')
+        self.assertEqual((code, r['latest'], r['size']), (10, '0.2.0', len(self.w.net[URL])))
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        code, r = self.run_main('download')
+        self.assertEqual((code, r), (0, {'status': 'downloaded', 'version': '0.2.0'}))
+        self.assertFalse((self.w.root / 'updates' / 'last-run.json').exists())
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        archive = self.w.net.pop(URL)   # apply takes the downloaded file: nothing is fetched twice
+        code, r = self.run_main('apply')
+        self.assertEqual((code, r['status']), (0, 'updated'))
+        self.assertEqual(json.loads((self.w.root / 'updates' / 'last-run.json').read_text(encoding='utf-8'))['to'], '0.2.0')
+        self.assertFalse((self.w.root / 'updates' / 'download').exists())
+        self.w.net[URL] = archive
+        self.assertEqual(self.run_main('check')[0], 0)
+        self.assertEqual(self.run_main('download'), (0, {'status': 'up-to-date', 'version': '0.2.0'}))
+        self.data_intact()
+
+    def test_wrong_download_is_fetched_again(self):
+        u = self.w.updater()
+        u.download()
+        (u.download_dir / 'release.zip').write_bytes(b'x' * len(self.w.net[URL]))
+        self.assertEqual(u.apply()['status'], 'updated')
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'new-exe')
+
+    def test_failed_download_leaves_nothing(self):
+        self.w.net[URL] = self.w.net[URL][:-1] + b'!'
+        u = self.w.updater()
+        with self.assertRaises(lu.UpdateError):
+            u.download()
+        self.assertFalse(u.download_dir.exists())
+        real = lu.shutil.disk_usage
+        need = sum(f['size'] for f in json.loads(self.w.net[MURL])['files']) + len(self.w.net[URL])
+        lu.shutil.disk_usage = lambda p: type(real(p))(need, 1, need - 1)
+        u.fetch = lambda url, dest=None, limit=0: self.fail('downloaded') if dest else self.w.fetch(url)
+        try:
+            with self.assertRaisesRegex(lu.UpdateError, lu.NO_SPACE):
+                u.download()
+        finally:
+            lu.shutil.disk_usage = real
+
+    def test_only_the_backup_for_the_rollback_stays(self):
+        u = self.w.updater()
+        u.apply()
+        first = u.state()['backup']
+        for n in ('backup-mine', 'other'):   # the first one looks like a backup, the second one does not
+            (u.dir / n).mkdir()
+            (u.dir / n / 'f').write_text('x')
+        self.w.publish('0.3.0', {'LumenRecast.exe': 'v3', 'VERSION': '0.3.0'})
+        u.apply()
+        last = u.state()['backup']
+        self.assertNotEqual(first, last)
+        self.assertEqual([p.name for p in u.dir.glob('backup-*')], [last])
+        self.assertTrue((u.dir / 'other' / 'f').is_file())
+        u.rollback()
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'new-exe')
+        self.data_intact()
+
+    def test_backups_stay_when_in_doubt(self):
+        u = self.w.updater()
+        u.apply()
+        old = u.dir / 'backup-old'
+        old.mkdir()
+        for status in ('damaged', 'applying', 'rolling-back', 'rolled-back'):
+            u._write_state(status=status)
+            self.assertEqual(u.cleanup_backups(), 0, status)
+        u._write_state(status='done')
+        self.edit_journal(u, lambda j: j['entries'].append({'path': 'lost.txt', 'existed': True}))
+        self.assertEqual(u.cleanup_backups(), 0)   # the backup in use is not whole
+        u._write_state(status='damaged')
+        u.apply()   # a repair of the same version: its own backup holds the damaged files
+        self.assertTrue(old.is_dir())
+        self.assertEqual(len(list(u.dir.glob('backup-*'))), 3)
+
+    @unittest.skipIf(os.name == 'nt', 'links need rights on Windows')
+    def test_cleanup_does_not_follow_a_link(self):
+        u = self.w.updater()
+        (u.dir).mkdir()
+        (u.dir / 'backup-link').symlink_to(self.w.root / 'mods', target_is_directory=True)
+        u.apply()
+        self.data_intact()
+
+    def test_rollback_undoes_an_interrupted_update(self):
+        u = self.w.updater()
+        self.interrupt(u, 1)
+        with self.assertRaises(KeyboardInterrupt):
+            u.apply()
+        self.assertEqual(self.w.updater().rollback(), {'status': 'rolled-back', 'version': '0.1.0'})
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        with self.assertRaises(lu.UpdateError):
+            self.w.updater().rollback()
+
+    def test_busy_folder_still_opens_the_launcher(self):
+        """The launcher that started this run has quit: it must come back and say why nothing happened."""
+        real, seen = lu.relaunch, []
+        lu.relaunch = lambda root: seen.append(root)
+        gone = subprocess.Popen([sys.executable, '-c', ''])
+        gone.wait()
+        try:
+            with lu.FolderLock(self.w.root):
+                code, r = self.run_main('--wait-pid', str(gone.pid), '--relaunch', 'apply')
+        finally:
+            lu.relaunch = real
+        self.assertEqual((code, len(seen)), (1, 1))
+        last = json.loads((self.w.root / 'updates' / 'last-run.json').read_text(encoding='utf-8'))
+        self.assertEqual(last['error'], r['error'])
+
+    def test_launcher_knows_the_error_texts(self):
+        """launcher-lumen/update_result.hpp turns parts of the updater's messages into the player's words."""
+        hpp = (ROOT / 'launcher-lumen' / 'update_result.hpp').read_text(encoding='utf-8')
+        parts = re.findall(r'has\("([^"]+)"\)', hpp)
+        self.assertGreater(len(parts), 15)
+        src = (ROOT / 'updater' / 'lumen_updater.py').read_text(encoding='utf-8')
+        foreign = {'download failed: HTTP Error 404', 'download failed: HTTP Error',   # urllib's words after ours
+                   'Errno 13', 'WinError 5]', 'WinError 32]'}                          # the system's
+        for p in parts:
+            self.assertTrue(p in src or p in foreign, p)
+        self.assertIn('download failed: {', src)
 
     # ---- release side ----
 

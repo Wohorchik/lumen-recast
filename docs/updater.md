@@ -2,10 +2,11 @@
 
 `updater/lumen_updater.py` replaces the release files of an installed Lumen Recast with a newer GitHub release.
 It is a separate program (it runs from the bundled Python, so it can replace `LumenRecast.exe`), it does nothing
-by itself and it is off by default: it runs only when the player or the launcher starts it with a command.
+by itself: it runs only when the player presses the launcher's button or starts it with a command.
 
 ```
 python\python.exe updater\lumen_updater.py --root <release folder> check      exit 10: an update exists
+python\python.exe updater\lumen_updater.py --root <release folder> download   fetches the zip for a later apply
 python\python.exe updater\lumen_updater.py --root <release folder> apply
 python\python.exe updater\lumen_updater.py --root <release folder> rollback
 python\python.exe updater\lumen_updater.py --root <release folder> status
@@ -13,11 +14,29 @@ python\python.exe updater\lumen_updater.py --root <release folder> cleanup    de
 python\python.exe updater\lumen_updater.py --root <release folder> --wait-pid <pid> --relaunch apply
 ```
 
-Each command prints one JSON line; `apply` and `rollback` also write it to `updates/last-run.json`. The launcher
-button "Проверить обновления" (check, then ask, then apply with the launcher closed) is not built yet; today the
-commands are run by hand. The button is meant to start the updater with `--wait-pid <its own pid> --relaunch apply`
-and quit: the updater waits up to 60 s for the launcher to exit, updates, starts `LumenRecast.exe` again (also after a
-failure) and the launcher reads the outcome from `updates/last-run.json` and `update-state.json`.
+Each command prints one JSON line; `apply` and `rollback` also write it to `updates/last-run.json`. With `--wait-pid`
+the updater waits up to 60 s for that process (the launcher) to exit; if it does not, nothing changes. `--relaunch`
+starts `LumenRecast.exe` again afterwards, also after a failure.
+
+## The launcher's button
+
+The start screen's top left corner has "Проверить обновления" (`launcher.cpp`, "update"; the answers and the texts are
+read in `launcher-lumen/update_result.hpp`). Nothing is asked on the network before the player presses it.
+
+1. `check` runs without a window, its output in `updates/check.log`. Without a key in `update-pubkey.txt` nothing is
+   started: the panel says that the button is not enabled in this version yet and offers the project's releases page.
+2. A newer version is shown with its size and `notes`; the player chooses "Обновить" or "Позже".
+3. `download` fetches and checks the zip into `updates/download/` while the launcher stays open and shows the progress;
+   "Отмена" or closing the launcher ends it. A failure up to here is told at once and changes no release file.
+4. On the start screen (never over open settings, a running game or a setup) the launcher starts
+   `--wait-pid <its pid> --relaunch apply` and quits. `apply` takes the downloaded zip only if its size and SHA-256 match
+   the manifest, else it fetches it again.
+5. The launcher that opens afterwards tells the outcome from `last-run.json` and renames that file to
+   `last-run-shown.json`, so it is told once. After `requires_rebuild` it offers "Установить заново".
+
+"Вернуть прошлую версию" (`rollback`) is offered while `update-state.json` names a finished update and its backup is
+there, and after an interrupted update, which it undoes. After `damaged` the panel asks for a check, which puts the files
+right. A launcher opened by hand while files are being replaced says so and closes.
 
 ## What it does
 
@@ -31,9 +50,11 @@ failure) and the launcher reads the outcome from `updates/last-run.json` and `up
    the new one does not, writes `installed-manifest.json` and sets the state to `done`.
    Names are compared without case, as Windows does: `bin/SDL3.dll` that became `Bin/SDL3.dll` is one file, not a
    deleted and a new one. Before the first change it checks that the disk can hold the backup and the new files.
+   Then the backups of earlier updates are deleted: only the one the state names can be rolled back to. They all stay
+   when that one is not whole, and after a repair of the same version.
 5. Any failure, or a run that died half way (found at the next start), restores the backup. `rollback` does the
    same for the last finished update; its state is `rolling-back` until it ends, so a rollback that died half way is
-   finished by the next run too. Copies are flushed to the disk before they are renamed into place.
+   finished by the next run too (`rollback` also undoes an interrupted `apply`). Copies are flushed to the disk before they are renamed into place.
 
 The updater trusts its own files in `updates/` no more than a manifest: every path of the journal and of
 `installed-manifest.json` passes the manifest's checks before anything is touched, and the backup must be a
@@ -44,7 +65,7 @@ deleted by the next update.
 
 One run at a time: the updater and the setup (`installer/prepare_za.py`) hold a lock on the release folder
 (`updater/folder_lock.py`, `updates/install.lock`; the system drops it when the process ends). A second one stops at
-once, changes nothing and does not write `last-run.json`.
+once and changes nothing; it writes `last-run.json` only when it has a launcher to open again (`--relaunch`).
 
 ## Files in use
 
@@ -113,5 +134,5 @@ The first release that ships the public key cannot update itself from an older o
 
 ## Not done
 
-Launcher button (the updater side, `--wait-pid` and `--relaunch`, is ready); the automatic rebuild after an update
+The automatic rebuild after an update
 (`requires_rebuild` is reported only); delta updates.
