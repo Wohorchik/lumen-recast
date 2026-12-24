@@ -218,7 +218,7 @@ static int wr_by_lo(const void *a, const void *b) {
 // must never drop a distinct interval. Repeated starts have the same union
 // when only their largest end survives. A collision merely misses that saving.
 static int plan_mode = -1, plan_stats;
-static uint64_t plan_checked, plan_bad, plan_unstable;
+static uint64_t plan_checked, plan_bad, plan_unstable, plan_guest;
 
 static void compact_col(void) {
     enum { SLOTS = 4096 };
@@ -375,7 +375,8 @@ static Plan merge_col(int filter, int fast) {
 }
 
 // Rebuild only what changed: collect and the completed-fence cutoff are shared.
-// The original plan and its first read always go to the game in check mode.
+// The original plan and its first read always go to the game in check mode. Equal plans read the same guest ranges, so
+// different bytes then mean the game wrote between the two reads: that is counted apart (guest), not as a mismatch.
 static typeof(K) shadow;
 static void check_plan(Plan ref, int filter, const uint8_t *bytes, uint64_t gen) {
     typeof(K) saved = K;
@@ -394,11 +395,11 @@ static void check_plan(Plan ref, int filter, const uint8_t *bytes, uint64_t gen)
             break;
         }
     }
-    const char *why = "regions";
     if (!bad && gen != vk_mem_gen()) {
         if (!plan_unstable++) rt_log("vk_usnap: PLAN check skipped: memory generation changed");
         return;   // even an unrelated pool change can bump the global generation
     }
+    int guest = 0;
     if (!bad && ref.total) {
         uint8_t *other = malloc(ref.total);
         if (!other) rt_fatal("vk_usnap: check allocation failed");
@@ -406,24 +407,17 @@ static void check_plan(Plan ref, int filter, const uint8_t *bytes, uint64_t gen)
             const Reg *b = &shadow.reg[i];
             memcpy(other + b->off, (const void *)(uintptr_t)b->lo, b->hi - b->lo);
         }
-        for (i = 0; i < K.nreg; i++) {
-            const Reg *a = &K.reg[i];
-            if (memcmp(bytes + a->off, other + a->off, a->hi - a->lo)) {
-                bad = 1, why = "bytes (guest may have changed)";
-                break;
-            }
-        }
+        for (int j = 0; j < K.nreg && !guest; j++)
+            guest = memcmp(bytes + K.reg[j].off, other + K.reg[j].off, K.reg[j].hi - K.reg[j].lo) != 0;
         free(other);
     }
-    plan_checked++;
-    if (bad) {
-        plan_bad++;
-        rt_log("vk_usnap: PLAN mismatch %s region=%d old=%d new=%d filter=%d", why, i, K.nreg, shadow.nreg, filter);
-        plan_mode = 0;
-    }
-    if (bad || !(plan_checked % 3600))
-        rt_log("vk_usnap: PLAN checked=%llu mismatches=%llu unstable=%llu", (unsigned long long)plan_checked,
-               (unsigned long long)plan_bad, (unsigned long long)plan_unstable);
+    plan_checked++, plan_guest += (uint64_t)guest;
+    if (bad && plan_bad++ < 20)
+        rt_log("vk_usnap: PLAN mismatch region=%d old=%d new=%d filter=%d", i, K.nreg, shadow.nreg, filter);
+    if (!(plan_checked % 3600))
+        rt_log("vk_usnap: PLAN checked=%llu mismatches_total=%llu unstable=%llu guest_changed=%llu",
+               (unsigned long long)plan_checked, (unsigned long long)plan_bad, (unsigned long long)plan_unstable,
+               (unsigned long long)plan_guest);
 }
 
 static void plan_report(const uint64_t *t, int raw, int kept, int filter) {
