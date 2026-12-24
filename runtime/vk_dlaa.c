@@ -1084,6 +1084,21 @@ void vk_dlaa_draw(VkExec *ex) {
     if (cb5 && pass_colors(ex) >= 3 && z->image && scene_depth_format(z->format) && z->width >= DLAA_SCENE_MIN_W && b5->addr &&
         b5->size >= 64 && b5->size <= CAM_SLOT && (!D.jdepth || z->image == D.jdepth)) {
         const float *m = (const float *)(uintptr_t)b5->addr;
+        // With TOTK_REPLAY_ASYNC the game may already have written the next frame's camera here: take the submit-time
+        // copy the draw itself reads, live memory only where there is none.
+        if (vk_replay_async()) {
+            const float *sn = (const float *)vk_usnap_bytes(b5->addr, (uint64_t)b5->size);
+            if (campro) {   // how often the two differ
+                static uint64_t reads, none, differ;
+                reads++;
+                if (!sn) none++;
+                else if (memcmp(sn, m, 64)) differ++;
+                if (reads % 100000 == 0)
+                    rt_log("dlaa cam async: %llu draws, %llu without a copy, %llu with another matrix in guest memory",
+                           (unsigned long long)reads, (unsigned long long)none, (unsigned long long)differ);
+            }
+            if (sn) m = sn;
+        }
         int ok = 1;
         for (int i = 0; i < 16; i++) ok &= isfinite(m[i]) != 0;
         if (ok && !(m[12] == 0 && m[13] == 0 && m[14] == 0)) {
