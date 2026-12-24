@@ -425,7 +425,7 @@ int main() {
     {
         const fs::path old = root / "oldprofile";
         put(old / "save" / "abc" / "main", fake_main("current"));
-        for (const char *dir : {"save-backup/20260101-000000-000", "backups/save-20260101-000000/save/abc", "save-tx/work"})
+        for (const char *dir : {"save-backup/20260101-000000-000", "backups/save-20260101-000000/save/abc", "save-tx/work", "save-tx/work-2"})
             put(old / fs::u8path(dir) / "main", fake_main("stale"));
         fs::last_write_time(old / "save" / "abc" / "main", fs::file_time_type::clock::now() - std::chrono::hours(48));
         CHECK(st.import_save(id, old, "20260104-000001") && get(prof / "save" / name / "main") == fake_main("current"),
