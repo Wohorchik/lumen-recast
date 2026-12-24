@@ -48,6 +48,7 @@ typedef struct Tex {
     uint32_t checked;             // submit_epoch of the last check from a draw binding
     int uploaded, released;
     uint32_t n_up;                // uploads of this entry (vk_texture_debug)
+    uint32_t icon_gen;            // a button prompt image (ui_icons.c): the prompt style generation of its upload; 0 not one
     int last_ch;                  // last vk_mem_changed result of make_fresh: 1 written, 0 clean, -1 not tracked
     struct Tex *next_at;          // other entries at the same storage address
     uint8_t gpu_dirty;            // mirrored, and the GPU wrote the image after the last write-back to the storage
@@ -1297,7 +1298,7 @@ static void upload(Tex *e) {
     uint64_t p0 = perf_begin(), u0 = kern_now_ns();
     int why = UP_GPU;
     // Z-A button prompt images replaced by content (ui_icons.c): uploaded from the replacement's storage on the CPU path.
-    const uint8_t *icon = ui_icons_replace(d->format, d->width, d->height, t->mem, t->L.size);
+    const uint8_t *icon = ui_icons_replace(d->format, d->width, d->height, t->mem, t->L.size, &e->icon_gen);
     if (icon) {
         uint8_t *orig = e->t.mem;
         e->t.mem = (uint8_t *)icon;
@@ -1355,7 +1356,14 @@ static int storage_rewritten(const Tex *e, uint32_t since, uint32_t *now) {
     return 0;
 }
 
-// A mirrored texture is uploaded on first use and again when its storage pages carry a newer write generation.
+// A button prompt image uploaded under another prompt style than the one in effect (ui_icons.c: the setting or, with
+// prompts = auto, the pad changed): uploaded again from the game's own storage, which still holds the original image.
+static int icon_stale(const Tex *e) {
+    return e->icon_gen && e->icon_gen != ui_icons_generation();
+}
+
+// A mirrored texture is uploaded on first use and again when its storage pages carry a newer write generation, and a
+// button prompt image when the prompt style changed.
 static void make_fresh(Tex *e) {
     if (!e->pub.mirrored || e->pub.gpu_owned) return;
     uint64_t size = e->t.L.size;
@@ -1368,7 +1376,7 @@ static void make_fresh(Tex *e) {
     int ch = vk_mem_changed(e->pub.addr, size, e->wgen, &now);
     e->wgen = now;
     e->last_ch = ch;
-    if (ch) upload(e);   // 1 written, -1 not tracked: both upload again
+    if (ch || icon_stale(e)) upload(e);   // 1 written, -1 not tracked: both upload again
 }
 
 // make_fresh for draw bindings: the page check answers from this submission's write-watch snapshot (vk_memory.c
@@ -1382,7 +1390,7 @@ static void make_fresh_snap(Tex *e) {
     e->wgen = now;
     if (!e->uploaded) { upload(e); return; }
     e->last_ch = ch;
-    if (ch) upload(e);
+    if (ch || icon_stale(e)) upload(e);
 }
 
 // ---------------------------------------------------------------- aliases (TOTK_TEX_ALIAS)

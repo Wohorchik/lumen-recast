@@ -259,10 +259,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                              "RB, LT, RT, Menu, View and a d-pad cross, and A, B, X and Y as labelled on the button "
                              "the layout above presses (with Nintendo (A right) the right button is labelled B, so the "
                              "prompts for A show B). PC: the keys and mouse buttons of the keyboard's default layout "
-                             "(E, Shift, Space, left click...) and the mouse for the camera. The game reads its prompts "
-                             "at start, so they change after a restart. They are part of the game's files, so a button "
-                             "you remap in Controls keeps its old prompt on screen. Automatic: the prompts of the "
-                             "controller connected when the game starts (Xbox, PlayStation or Nintendo), PC without one.",
+                             "(E, Shift, Space, left click...) and the mouse for the camera. They are part of the game's "
+                             "files, so a button you remap in Controls keeps its old prompt on screen. Automatic: the "
+                             "prompts of the controller in use (PlayStation, Xbox, else the game's own), changed at once "
+                             "when another controller connects.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PROMPTS_XBOX] = "Xbox", [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
     [UI_MENU_PROMPTS_AUTO] = "Automatic",
     [UI_MENU_PROMPTS_MISSING] = "prompt files missing: run the setup again",
@@ -679,11 +679,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                              "LB, RB, LT, RT, Menu, View и крестовина, а A, B, X и Y подписаны так же, как кнопка, "
                              "которую нажимает раскладка выше (в Nintendo (A справа) правая кнопка подписана B, и "
                              "подсказки A показывают B). PC: клавиши и кнопки мыши стандартной раскладки клавиатуры "
-                             "(E, Shift, пробел, левый клик...) и мышь для камеры. Игра читает подсказки при запуске, "
-                             "так что они меняются после перезапуска. Подсказки записаны в файлах игры, поэтому у "
-                             "кнопки, переназначенной на вкладке управления, на экране остаётся прежняя подсказка. "
-                             "Автоматически: подсказки контроллера, подключённого при запуске игры (Xbox, PlayStation "
-                             "или Nintendo), без него PC.",
+                             "(E, Shift, пробел, левый клик...) и мышь для камеры. Подсказки записаны в файлах игры, "
+                             "поэтому у кнопки, переназначенной на вкладке управления, на экране остаётся прежняя "
+                             "подсказка. Автоматически: подсказки используемого контроллера (PlayStation, Xbox, иначе "
+                             "как в игре), меняются сразу при подключении другого.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PROMPTS_XBOX] = "Xbox", [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
     [UI_MENU_PROMPTS_AUTO] = "Автоматически",
     [UI_MENU_PROMPTS_MISSING] = "нет файлов подсказок: запустите установку снова",
@@ -1246,10 +1245,10 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                              "Xbox: LB, RB, LT, RT, Menu, Exibir e uma cruz direcional, e A, B, X e Y com a letra do "
                              "botão que o layout acima aperta (com Nintendo (A à direita) o botão da direita tem a "
                              "letra B, então os ícones de A mostram B). PC: as teclas e os botões do mouse do layout "
-                             "padrão do teclado (E, Shift, Espaço, clique esquerdo...) e o mouse para a câmera. O jogo "
-                             "lê os ícones ao iniciar, então eles mudam depois de reiniciar. Eles fazem parte dos "
+                             "padrão do teclado (E, Shift, Espaço, clique esquerdo...) e o mouse para a câmera. Eles fazem parte dos "
                              "arquivos do jogo, então um botão remapeado em Controles continua com o ícone antigo na "
-                             "tela.",
+                             "tela. Automático (Pokemon Legends Z-A): os ícones do controle em uso (PlayStation, Xbox, senão os do "
+                             "jogo), trocados na hora quando outro controle se conecta.",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",
@@ -1805,7 +1804,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PROMPTS_DESC] = "游戏的按键提示显示哪种手柄的按键。Nintendo：游戏原有的提示。Xbox：LB、RB、LT、RT、Menu、View 和十字键，以及上方布局所按下的按键上标注的 "
                              "A、B、X、Y（使用 Nintendo（A 在右）时右侧按键标为 B，因此 A 的提示显示 "
                              "B）。PC：键盘默认布局的按键和鼠标按键（E、Shift、空格、左键……），镜头用鼠标。"
-                             "游戏在启动时读取按键提示，因此重启后才会改变。提示属于游戏文件，在“操作”中重新映射的按键在屏幕上仍显示原来的提示。",
+                             "提示属于游戏文件，在“操作”中重新映射的按键在屏幕上仍显示原来的提示。自动（Pokemon Legends Z-A）：显示当前手柄的提示（PlayStation、Xbox，否则为游戏原有），连接其他手柄时立即切换。",
     [UI_MENU_PROMPTS_NINTENDO] = "Nintendo",
     [UI_MENU_PROMPTS_XBOX] = "Xbox",
     [UI_MENU_PROMPTS_PC] = "PC", [UI_MENU_PROMPTS_PS] = "PlayStation",

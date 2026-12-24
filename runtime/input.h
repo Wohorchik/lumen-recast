@@ -39,6 +39,11 @@ int input_pad_label(int pad);
 // PC with no gamepad or TOTK_INPUT=none. Starts the input (SDL's gamepad subsystem, the first scan) when nothing has yet,
 // so it answers before the game's first poll. Other values come back as they are. Any thread.
 int input_prompts_resolve(int prompts);
+// The open gamepad's profile (input_gamepad_sdl.h GpProfile: family, SDL type, labels, rumble and sensors) and its
+// generation, which changes whenever a pad is opened or closed: from the same snapshot as the buttons. 0 (and a zero
+// profile) without a gamepad; *generation is set either way. Any thread, never waits for SDL.
+struct GpProfile;
+int input_pad_profile(struct GpProfile *out, uint32_t *generation);
 // The menu's remapping rows (Controls tab). input_map_snapshot copies the tables in effect (after any changed TOTK_BIND_* line).
 // input_capture polls the keys, the mouse buttons and the gamepad for a press: reset 1 takes what is held now as the
 // start (a held key counts once released and pressed again) and returns NONE; then it returns KEY or PAD with *id the

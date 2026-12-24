@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "input_actions.h"
+#include "input_gamepad_sdl.h"
 #include "input_map.h"
 
 // ---- stubs of what input_map.c takes from the runtime: settings come from a small table the test fills
@@ -317,11 +318,36 @@ static void bind_lines(void) {
     input_map_reset();
 }
 
+// The prompt image table for the settings and the pad (input_prompts_style), auto following the pad's family.
+static int same(const char *a, const char *b) { return a == b || (a && b && !strcmp(a, b)); }
+static void prompt_styles(void) {
+    CHECK(input_prompts_pick("auto", NULL) == PROMPTS_AUTO);
+    CHECK(input_prompts_pick("AUTO", "xbox") == PROMPTS_AUTO);
+    CHECK(input_prompts_pick("bogus", NULL) == PROMPTS_NINTENDO);
+    CHECK(input_prompts_folder(PROMPTS_AUTO, "xbox") == NULL);   // no RomFS folder: images only
+    int N = PAD_LAYOUT_NINTENDO, X = PAD_LAYOUT_XBOX;
+    CHECK(same(input_prompts_style(PROMPTS_NINTENDO, X, GP_FAMILY_XBOX, 1), NULL));
+    CHECK(same(input_prompts_style(PROMPTS_PC, N, GP_FAMILY_PLAYSTATION, 0), "pc"));
+    CHECK(same(input_prompts_style(PROMPTS_PS, N, GP_FAMILY_NONE, 0), "ps"));
+    CHECK(same(input_prompts_style(PROMPTS_PS, X, GP_FAMILY_NONE, 0), "ps-label"));
+    CHECK(same(input_prompts_style(PROMPTS_XBOX, N, GP_FAMILY_NONE, 0), "xbox"));
+    CHECK(same(input_prompts_style(PROMPTS_XBOX, X, GP_FAMILY_NONE, 0), "xbox-label"));
+    CHECK(same(input_prompts_style(PROMPTS_AUTO, X, GP_FAMILY_XBOX, 1), "xbox-label"));
+    CHECK(same(input_prompts_style(PROMPTS_AUTO, N, GP_FAMILY_XBOX, 1), "xbox"));
+    CHECK(same(input_prompts_style(PROMPTS_AUTO, X, GP_FAMILY_PLAYSTATION, 0), "ps-label"));
+    CHECK(same(input_prompts_style(PROMPTS_AUTO, X, GP_FAMILY_STEAM, 1), "xbox-label"));
+    CHECK(same(input_prompts_style(PROMPTS_AUTO, X, GP_FAMILY_STEAM, 0), NULL));
+    CHECK(same(input_prompts_style(PROMPTS_AUTO, N, GP_FAMILY_NINTENDO, 0), NULL));
+    CHECK(same(input_prompts_style(PROMPTS_AUTO, X, GP_FAMILY_GENERIC, 1), NULL));
+    CHECK(same(input_prompts_style(PROMPTS_AUTO, X, GP_FAMILY_NONE, 0), NULL));
+}
+
 int main(void) {
     defaults_and_layouts();
     sources();
     copies_and_edits();
     bind_lines();
+    prompt_styles();
     if (fails) {
         fprintf(stderr, "input actions: %d of %d checks failed\n", fails, checks);
         return 1;

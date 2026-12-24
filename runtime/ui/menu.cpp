@@ -759,9 +759,11 @@ static void row_walk_key(void) {
 static const char *prompts_note(bool *restart) {
     *restart = false;
     const char *layout = cfg_value("TOTK_PAD_LAYOUT"), *used = romfs_prompts();
-    // Z-A: the keyboard and PlayStation prompts are images swapped at texture upload (ui_icons.c), not RomFS files; the
-    // table is read once at start.
+    // Z-A: the keyboard, PlayStation and Xbox prompts are images swapped at texture upload (ui_icons.c), not RomFS
+    // files; every table is read at start and the style follows the settings (and with auto the pad) without a restart.
     {
+        if (input_prompts_pick(cfg_get("TOTK_PROMPTS"), layout) == PROMPTS_AUTO)
+            return ui_icons_failed() && !ui_icons_active() ? menu_text(UI_MENU_PROMPTS_FAILED) : nullptr;
         const char *icon_style = ui_icons_style_for(cfg_get("TOTK_PROMPTS"), layout), *active = ui_icons_active();
         // Prompt images exist for this style: the port's own (Z-A); else the RomFS folders below (TotK) answer.
         // PlayStation has none of those, and Xbox only where the setup wrote its folder (TotK).
@@ -1540,7 +1542,7 @@ struct KbdPad { const char *confirm, *back, *ok, *l, *r; };
 static KbdPad kbd_pad(void) {
     int style = input_prompts_resolve(input_prompts_pick(cfg_value("TOTK_PROMPTS"), cfg_value("TOTK_PAD_LAYOUT")));
     int layout = input_pad_layout();
-    if (style == PROMPTS_PC) {   // the pad's own labels: the south / east button that the game's A / B are on
+    if (style == PROMPTS_PC || style == PROMPTS_AUTO) {   // the pad's own labels: the south / east button that the game's A / B are on
         int a = layout == PAD_LAYOUT_NINTENDO ? PAD_EAST : PAD_SOUTH;
         style = input_pad_label(a) == PAD_LABEL_CROSS ? PROMPTS_PS : layout == PAD_LAYOUT_NINTENDO ? PROMPTS_NINTENDO : PROMPTS_XBOX;
     }

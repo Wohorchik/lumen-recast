@@ -339,7 +339,7 @@ def other_os(name):
     (*_sdl.*) and platform/linux.c on Windows."""
     stem = name.rsplit('.', 1)[0]
     if WIN:
-        return stem.endswith('_sdl') or name == 'linux.c'
+        return (stem.endswith('_sdl') and stem != 'input_gamepad_sdl') or name == 'linux.c'   # the SDL gamepad is used on Windows too
     return stem.endswith('_win') or name in ('win32.c', 'lumen.rc')
 
 
