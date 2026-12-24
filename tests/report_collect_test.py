@@ -197,6 +197,25 @@ def test_utf16_log_scrub(base: Path):
     print('utf-16 log scrub ok')
 
 
+def test_user_name_that_is_a_placeholder_word(base: Path):
+    """The Windows user name "User" (or "Temp"): the scrubbed text holds <user>, <userprofile>, <temp>; the report is
+    still made, and a name left in the text is still found."""
+    root, session = make_install(base)
+    names = rc.user_names
+    for name in ('User', 'Temp', 'install'):
+        write(root / 'logs' / 'totk.log', f'start C:\\Users\\{name}\\Lumen\n')
+        write(session / 'system.txt', f'OS C:\\Users\\{name}\\x\n')
+        rc.user_names = lambda: [name]
+        try:
+            out = base / f'{name}.zip'
+            rc.build(session, root, 'standard', out, None, [], False)
+            assert f'\\{name}\\' not in zip_text(out)
+            assert rc.contains_user_text(f'<user> {name}', [])
+        finally:
+            rc.user_names = names
+    print('user name that is a placeholder word ok')
+
+
 def test_refusals(base: Path):
     assert not rc.safe_name('../x') and not rc.safe_name('/abs') and not rc.safe_name('a\\b')
     assert not rc.safe_name('C:x') and rc.safe_name('logs/totk.log')
@@ -218,6 +237,29 @@ def test_refusals(base: Path):
         else:
             raise AssertionError('symlink accepted')
     print('refusals ok')
+
+
+def test_linked_dump_refused(base: Path):
+    """crash.dmp or hang.dmp that is a link to some other file: its contents never reach the report."""
+    for name in ('crash.dmp', 'hang.dmp'):
+        root, session = make_install(base / name)
+        secret = base / f'{name}.secret'
+        write(secret, b'SECRET')
+        (session / name).unlink(missing_ok=True)
+        try:
+            (session / name).symlink_to(secret)
+        except OSError:
+            print('linked dump: skipped (no right to make a link)')
+            return
+        out = base / f'{name}.zip'
+        try:
+            rc.build(session, root, 'extended', out, None, [], False)
+        except rc.ReportError as e:
+            assert 'symlink' in str(e)
+        else:
+            raise AssertionError(f'linked {name} accepted')
+        assert not out.exists()
+    print('linked dump refused ok')
 
 
 def test_missing_status_and_list_only(base: Path):
@@ -263,7 +305,9 @@ if __name__ == '__main__':
         test_binary_encodings(base / 'i')
         test_utf16_log_scrub(base / 'd')
         test_trace_decoding(base / 'h')
+        test_user_name_that_is_a_placeholder_word(base / 'j')
         test_refusals(base / 'e')
+        test_linked_dump_refused(base / 'k')
         test_missing_status_and_list_only(base / 'f')
         test_prune(base / 'g')
         os.chdir(ROOT)   # Windows cannot remove the folder it is standing in

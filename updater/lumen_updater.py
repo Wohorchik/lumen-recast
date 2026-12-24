@@ -20,6 +20,7 @@ holds them. --wait-pid lets the launcher start the updater and quit: the update 
 """
 import argparse
 import base64
+import contextlib
 import errno
 import hashlib
 import json
@@ -34,6 +35,9 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))   # the bundled (embeddable) Python does not add a script's own folder
+from folder_lock import FolderBusy, FolderLock  # noqa: E402
+
 RELEASES = 'https://github.com/Wohorchik/lumen-recast/releases/'
 DEFAULT_MANIFEST_URL = RELEASES + 'latest/download/update-manifest.json'
 ARCHIVE_PREFIX = RELEASES + 'download/'
@@ -49,9 +53,18 @@ PROTECTED_TOP = {'build', 'profile', 'mods', 'logs', 'romfs', 'exefs', 'slots', 
 PROTECTED_NAMES = {'lumen.ini', 'totk.ini', 'config.local.toml', 'nvngx_dlss.dll'}
 PROTECTED_SUFFIX = ('.sav',)
 
+# Names Windows does not store as written: devices (with any extension), a dot or a space at the end, these characters.
+WIN_DEVICE = re.compile(r'(con|prn|aux|nul|conin\$|conout\$|(com|lpt)[0-9\u00b9\u00b2\u00b3])\s*(\..*)?', re.IGNORECASE)
+WIN_BAD_CHARS = re.compile(r'[\x00-\x1f<>:"|?*\\]')
+BACKUP_NAME = re.compile(r'backup-[0-9A-Za-z.+_-]+')
+
 
 class UpdateError(Exception):
     pass
+
+
+class UpdateBusy(UpdateError):
+    """Another updater or the setup works in this folder: this run changed nothing."""
 
 
 NO_SPACE = 'not enough free disk space for the update; free some space and update again'
@@ -75,11 +88,13 @@ def is_updater_temp(name):
 
 
 def check_rel(rel):
-    if not isinstance(rel, str) or not rel or '\\' in rel or '\0' in rel or ':' in rel:
-        raise UpdateError(f'bad path in manifest: {rel!r}')
+    if not isinstance(rel, str) or not rel or WIN_BAD_CHARS.search(rel):
+        raise UpdateError(f'bad path: {rel!r}')
     p = PurePosixPath(rel)
     if p.is_absolute() or any(x in ('', '.', '..') for x in p.parts) or str(p) != rel:
-        raise UpdateError(f'bad path in manifest: {rel!r}')
+        raise UpdateError(f'bad path: {rel!r}')
+    if any(x[-1] in '. ' or WIN_DEVICE.fullmatch(x) for x in p.parts):
+        raise UpdateError(f'not a usable Windows file name: {rel!r}')
     if is_updater_temp(p.name):
         raise UpdateError(f'manifest names an updater temporary file: {rel}')
     if is_protected(rel):
@@ -99,6 +114,22 @@ def version_key(v):
     if not m:
         raise UpdateError(f'bad version: {v!r}')
     return tuple(int(x) for x in m.group(1).split('.'))
+
+
+def copy_synced(src, dst):
+    """Copy src to dst and have the data on the disk before returning: a rename that follows must not survive a power
+    cut that the file's contents did not."""
+    with open(src, 'rb') as i, open(dst, 'wb') as o:
+        shutil.copyfileobj(i, o, 1 << 20)
+        o.flush()
+        os.fsync(o.fileno())
+
+
+def write_synced(path, data):
+    with open(path, 'wb') as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
 
 
 def sha256_file(path):
@@ -229,11 +260,28 @@ class Updater:
     def _pub(self):
         return self.pub if self.pub is not None else load_pubkey()
 
-    def state(self):
+    @contextlib.contextmanager
+    def _lock(self):
         try:
-            return json.loads(self.state_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+            with FolderLock(self.root):
+                yield
+        except FolderBusy:
+            raise UpdateBusy('another update or the game setup is running in this folder; wait until it ends') from None
+
+    def state(self):
+        """update-state.json; {} before the first update. An unreadable one (a disk error) reads as status "damaged": what
+        the last run left is then unknown, so apply() installs the release again even at the same version."""
+        try:
+            st = json.loads(self.state_path.read_text(encoding='utf-8'))
+        except FileNotFoundError:
             return {}
+        except ValueError:
+            st = None
+        if not isinstance(st, dict):
+            return {'status': 'damaged'}
+        if not isinstance(st.get('pending_delete', []), list):
+            del st['pending_delete']
+        return st
 
     def _write_state(self, **kw):
         self.dir.mkdir(parents=True, exist_ok=True)
@@ -241,13 +289,15 @@ class Updater:
         st.update(kw)
         st['time'] = time.strftime('%Y-%m-%dT%H:%M:%S')
         tmp = self.state_path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(st, indent=2), encoding='utf-8')
+        write_synced(tmp, json.dumps(st, indent=2).encode('utf-8'))
         os.replace(tmp, self.state_path)
 
     def installed_manifest(self):
+        """The manifest of the installed release, or None. It says which files an update deletes, so it passes the same
+        checks as a downloaded one; a damaged one counts as none (nothing is deleted, the version comes from VERSION)."""
         try:
-            return json.loads(self.installed_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
+            return parse_manifest(self.installed_path.read_bytes(), allow_any_archive=True)
+        except (FileNotFoundError, UpdateError):
             return None
 
     def current_version(self):
@@ -279,7 +329,7 @@ class Updater:
         """Copy src to t: through t.lumen-new and a rename; a t in use is renamed aside first."""
         t.parent.mkdir(parents=True, exist_ok=True)
         tmp = t.with_name(t.name + NEW_SUFFIX)
-        shutil.copyfile(src, tmp)
+        copy_synced(src, tmp)
         try:
             os.replace(tmp, t)
         except PermissionError:
@@ -320,27 +370,37 @@ class Updater:
         return data, parse_manifest(data, self.allow_any_archive)
 
     # -- commands
+    def _wanted(self, m, cur):
+        """Is m to be installed over version cur? After a damaged update also the same version: it puts the files right."""
+        new, old = version_key(m['version']), version_key(cur)
+        return new > old or (new == old and self.state().get('status') == 'damaged')
+
     def check(self):
-        self.recover()
-        self.cleanup_old()
+        with self._lock():
+            self.recover()
+            self.cleanup_old()
         _, m = self.fetch_manifest()
         cur = self.current_version()
-        newer = version_key(m['version']) > version_key(cur)
+        newer = self._wanted(m, cur)
         return {'current': cur, 'latest': m['version'], 'update_available': newer,
                 'requires_rebuild': bool(m.get('requires_rebuild')) if newer else False,
                 'notes': m.get('notes', '')}
 
     def apply(self):
+        with self._lock():
+            return self._apply()
+
+    def _apply(self):
         self.recover()
         self.cleanup_old()
         data, m = self.fetch_manifest()
         cur = self.current_version()
-        if version_key(m['version']) <= version_key(cur):
+        if not self._wanted(m, cur):
             return {'status': 'up-to-date', 'version': cur}
         old = self.installed_manifest()
         stage = self.dir / 'staging'
         shutil.rmtree(stage, ignore_errors=True)
-        stage.mkdir(parents=True)
+        stage.mkdir(parents=True, exist_ok=True)
         try:
             self._download_and_stage(m, stage)
             result = self._install(m, data, old, stage, cur)
@@ -386,10 +446,13 @@ class Updater:
 
     def _install(self, m, manifest_bytes, old, stage, cur):
         files = stage / 'files'
-        new_paths = {f['path'] for f in m['files']}
+        # Windows names do not differ by case: bin/a.dll of the old release is the file Bin/a.dll of the new one, and
+        # deleting it would delete the file just installed
+        new_paths = {f['path'].lower() for f in m['files']}
         removed = []
         if old:
-            removed = [f['path'] for f in old['files'] if f['path'] not in new_paths and not is_protected(f['path'])]
+            removed = [f['path'] for f in old['files']
+                       if f['path'].lower() not in new_paths and not is_protected(f['path'])]
         # only files whose content changes are touched
         todo = []
         for f in m['files']:
@@ -397,21 +460,31 @@ class Updater:
             if t.is_file() and sha256_file(t) == f['sha256']:
                 continue
             todo.append(f['path'])
-        bdir = self.dir / f'backup-{cur}-{time.strftime("%Y%m%d-%H%M%S")}'
+        self._check_space(files, todo, removed)
+        bdir = self.dir / f'backup-{re.sub(r"[^0-9A-Za-z.+_-]", "_", cur)}-{time.strftime("%Y%m%d-%H%M%S")}'
+        for n in range(1, 100):   # two updates in one second
+            if not bdir.exists():
+                break
+            bdir = bdir.with_name(re.sub(r'(-\d{8}-\d{6}).*$', rf'\1-{n}', bdir.name))
         journal = {'from': cur, 'to': m['version'], 'entries': []}
         bdir.mkdir(parents=True)
-        for rel in todo + removed:
-            t = self.root / rel
-            existed = t.is_file()
-            if existed:
-                b = bdir / 'files' / rel
-                b.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(t, b)
-            journal['entries'].append({'path': rel, 'existed': existed})
-        journal['had_manifest'] = bool(old)
-        if old:
-            shutil.copy2(self.installed_path, bdir / 'installed-manifest.json')
-        (bdir / 'journal.json').write_text(json.dumps(journal, indent=2), encoding='utf-8')
+        try:
+            for rel in todo + removed:
+                t = self.root / rel
+                existed = t.is_file()
+                if existed:
+                    b = bdir / 'files' / rel
+                    b.parent.mkdir(parents=True, exist_ok=True)
+                    copy_synced(t, b)
+                    shutil.copystat(t, b)
+                journal['entries'].append({'path': rel, 'existed': existed})
+            journal['had_manifest'] = bool(old)
+            if old:
+                copy_synced(self.installed_path, bdir / 'installed-manifest.json')
+            write_synced(bdir / 'journal.json', json.dumps(journal, indent=2).encode('utf-8'))
+        except Exception:
+            shutil.rmtree(bdir, ignore_errors=True)   # nothing is replaced yet: half a backup is of no use
+            raise
         self._write_state(status='applying', from_version=cur, to_version=m['version'], backup=bdir.name)
         try:
             for rel in todo:
@@ -419,9 +492,9 @@ class Updater:
             for rel in removed:
                 self._remove(self.root / rel)
             self.dir.mkdir(exist_ok=True)
-            self.installed_path.write_bytes(manifest_bytes)
+            write_synced(self.installed_path, manifest_bytes)
         except Exception as e:
-            self._restore(bdir)
+            self._restore(bdir, journal)
             self._write_state(status='rolled-back', error=str(e))
             raise UpdateError(f'update failed, previous version restored: {error_text(e)}')
         self._write_state(status='done', version=m['version'], backup=bdir.name,
@@ -434,8 +507,46 @@ class Updater:
                 'shader_cache_changed': self.state()['shader_cache_changed'],
                 'in_use': len(self.state().get('pending_delete') or [])}
 
-    def _restore(self, bdir):
-        j = json.loads((bdir / 'journal.json').read_text(encoding='utf-8'))
+    def _check_space(self, files, todo, removed):
+        """Refuse before anything changes when the disk cannot hold the backup, the new files and one temporary copy
+        (which putting the old files back needs too)."""
+        def size(p):
+            return p.stat().st_size if p.is_file() else 0
+        backup = grow = biggest = 0
+        for rel in todo:
+            new, old = size(files / rel), size(self.root / rel)
+            backup, grow, biggest = backup + old, grow + max(0, new - old), max(biggest, new, old)
+        backup += sum(size(self.root / rel) for rel in removed)
+        if shutil.disk_usage(self.dir).free < backup + grow + biggest:
+            raise UpdateError(NO_SPACE)
+
+    def _backup(self, st):
+        """(folder, journal) of the backup the state names. The journal decides which files are replaced and deleted, so
+        every path in it is checked, and every backed up file must be there, before anything is touched."""
+        name = st.get('backup')
+        if not isinstance(name, str) or not BACKUP_NAME.fullmatch(name):
+            raise UpdateError('the state file names no backup')
+        bdir = self.dir / name
+        try:
+            j = json.loads((bdir / 'journal.json').read_text(encoding='utf-8'))
+        except (FileNotFoundError, NotADirectoryError):
+            raise UpdateError('the backup of the last update is gone') from None
+        except ValueError:
+            j = None
+        if not isinstance(j, dict) or not isinstance(j.get('entries'), list) or not isinstance(j.get('from'), str):
+            raise UpdateError('the journal of the last update is damaged')
+        for e in j['entries']:
+            if not isinstance(e, dict) or not isinstance(e.get('existed'), bool):
+                raise UpdateError('the journal of the last update is damaged')
+            try:
+                check_rel(e.get('path'))
+            except UpdateError as err:
+                raise UpdateError(f'the journal of the last update is damaged: {err}') from None
+            if e['existed'] and not (bdir / 'files' / e['path']).is_file():
+                raise UpdateError(f'the backup of the last update lacks {e["path"]}')
+        return bdir, j
+
+    def _restore(self, bdir, j):
         for e in j['entries']:
             t = self.root / e['path']
             t.with_name(t.name + NEW_SUFFIX).unlink(missing_ok=True)
@@ -449,32 +560,49 @@ class Updater:
         # the installed manifest goes back to the one of the old version when the backup holds it
         prev = bdir / 'installed-manifest.json'
         if prev.is_file():
-            shutil.copy2(prev, self.installed_path)
+            copy_synced(prev, self.installed_path)
         elif not j.get('had_manifest'):
             self.installed_path.unlink(missing_ok=True)
 
     def recover(self):
-        """A run that died while applying leaves status "applying": put the old files back."""
+        """A run that died half way leaves status "applying" or "rolling-back": put (the rest of) the old files back.
+        Without a usable backup the status becomes "damaged" (see state()). Returns the status it found."""
         st = self.state()
-        if st.get('status') == 'applying' and st.get('backup'):
-            bdir = self.dir / st['backup']
-            if (bdir / 'journal.json').is_file():
-                self._restore(bdir)
-            self._write_state(status='rolled-back', error='an earlier update was interrupted')
+        found = st.get('status')
+        if found in ('applying', 'rolling-back'):
+            try:
+                bdir, j = self._backup(st)
+            except UpdateError as e:
+                self._write_state(status='damaged', error=f'an earlier update was interrupted and cannot be undone: {e}')
+                return found
+            self._restore(bdir, j)
+            if found == 'applying':
+                self._write_state(status='rolled-back', error='an earlier update was interrupted')
+            else:
+                self._write_state(status='rolled-back', version=j['from'], error=None)
+        return found
 
     def rollback(self):
-        self.recover()
+        with self._lock():
+            return self._rollback()
+
+    def _rollback(self):
+        found = self.recover()
         self.cleanup_old()
         st = self.state()
-        if st.get('status') != 'done' or not st.get('backup'):
+        if found == 'rolling-back' and st.get('status') == 'rolled-back':   # recover() has just finished it
+            return {'status': 'rolled-back', 'version': st['version']}
+        if st.get('status') != 'done':
             raise UpdateError('nothing to roll back')
-        bdir = self.dir / st['backup']
-        if not (bdir / 'journal.json').is_file():
-            raise UpdateError('the backup of the last update is gone')
-        self._restore(bdir)
-        j = json.loads((bdir / 'journal.json').read_text(encoding='utf-8'))
+        bdir, j = self._backup(st)
+        self._write_state(status='rolling-back')
+        self._restore(bdir, j)
         self._write_state(status='rolled-back', version=j['from'], error=None)
         return {'status': 'rolled-back', 'version': j['from']}
+
+    def cleanup(self):
+        with self._lock():
+            return {'deleted': self.cleanup_old(), 'in_use': len(self.state().get('pending_delete') or [])}
 
 
 # ---- running after the launcher ----------------------------------------------------------------------------------
@@ -542,10 +670,12 @@ def main(argv=None):
                     manifest_url=a.manifest_url)
         if a.cmd == 'status':
             res = dict(u.state(), version=u.current_version())
-        elif a.cmd == 'cleanup':
-            res = {'deleted': u.cleanup_old(), 'in_use': len(u.state().get('pending_delete') or [])}
         else:
             res = getattr(u, a.cmd)()
+    except UpdateBusy as e:
+        # the run that holds the folder writes last-run.json and starts the launcher
+        print(json.dumps({'error': str(e)}, ensure_ascii=False))
+        return 1
     except UpdateError as e:
         res, failed = {'error': str(e)}, True
     except OSError as e:
