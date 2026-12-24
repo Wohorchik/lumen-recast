@@ -13,7 +13,8 @@ What ships:
 What it does, on your own game files only:
 1. Reads arc/data.trpfs straight from romfs/romfs.bin (no index.json needed) and decompresses its packs with
    ooz.dll.
-2. Finds the shader containers (BNSH) and picks the shaders whose code hash is on the list.
+2. Finds the shader containers (BNSH) there and in the game's main module (exefs/main, the engine's own shaders) and
+   picks the shaders whose code hash is on the list.
 3. Writes seed-programs.bin and seed-answers.bin next to lumen.exe.
 4. Runs `lumen.exe --prepare-shaders`. It translates every listed variant into shader-cache/, writes
    shader-prepared.bin, and builds each stage library or compute pipeline once into the graphics driver's cache. Every
@@ -236,32 +237,35 @@ def code_hash(stage, control, code, length, c1):
                           struct.pack('<I', len(c1)) + c1).digest()
 
 
-# Texture types (runtime/gfx.h GFX_TEX_*, 0x20: depth compare) of the slots that the game's lit materials bind the same
-# way: 2D array 16, cubes 22 and 23, depth array 24, depth 2D 28; images 1 and 2 are 2D arrays. Seen in 596 of 604
-# fragment records of one play. Slot 10 is a 2D texture in most of them and a cube in the others.
-SCENE_TEX = {16: 5, 22: 9, 23: 9, 24: 5 | 0x20, 28: 4 | 0x20}
+# --all-defaults: how many of the list's common bind states every shader is also prepared for.
+COMMON_STATES = 8
 
 
-def default_records(h, body):
-    """Seed-answers records, priority 2, for a shader that is not on the list: the default bind state (every texture a
-    2D one, float vertex inputs and colour outputs, runtime/nvn_api_obj.c prog_ahead) and, for a fragment shader, the
-    lit-material state as well. Answers outside a shader's use mask are dropped by the runtime, so a shader without
-    those slots is translated once. body is the program's seed-programs.bin entry."""
+def common_states(recs):
+    """The bind states the list's records use most, by stage: {stage: [160 bytes of texture types, image types and
+    image formats, ...]}, most shaders first. Texture and image slots are the same across the game's materials, so a
+    shader that is not on the list is very likely drawn with one of these; an unbound texture slot counts as 2D."""
+    users = {}
+    for r in recs:
+        stage = struct.unpack_from('<I', r)[0]
+        a = r[4 + 32 + 32:]
+        state = bytes(v or 4 for v in a[:32]) + a[32:96]
+        users.setdefault(stage, {}).setdefault(state, set()).add(r[4:36])
+    return {stage: sorted(by, key=lambda k: -len(by[k]))[:COMMON_STATES] for stage, by in users.items()}
+
+
+def default_records(h, body, common):
+    """Seed-answers records, priority 2, for one shader beyond the list: the default bind state (every texture a 2D
+    one, float vertex inputs and colour outputs, runtime/nvn_api_obj.c prog_ahead) and the stage's common states.
+    Answers outside a shader's use mask are dropped by the runtime, so states that differ only there are translated
+    once. body is the program's seed-programs.bin entry."""
     stage = struct.unpack_from('<I', body)[0]
     local = [0, 0, 0]   # zero for graphics stages; compute: the control section's local size, 0 read as 1
     if stage == 5:
         local = [v or 1 for v in struct.unpack_from('<III', body, 12 + 32 + 0x748)]
-    states = [({}, False)]
-    if stage == STAGE['ps']:
-        states += [(SCENE_TEX, True), ({**SCENE_TEX, 10: 9}, True)]
     out = []
-    for tex, images in states:
-        t, img = bytearray([4]) * 32, bytearray(32)
-        for slot, kind in tex.items():
-            t[slot] = kind
-        if images:
-            img[1] = img[2] = 5
-        answers = bytes(t + img) + bytes(32 + 32 + 8) + struct.pack('<HHHIB', *local, 0, 0)
+    for state in [bytes([4]) * 32 + bytes(64)] + common.get(stage, []):
+        answers = state + bytes(32 + 8) + struct.pack('<HHHIB', *local, 0, 0)
         rec = struct.pack('<I', stage) + h + bytes(32) + answers + bytes([2])
         assert len(rec) == ANS_REC
         out.append(rec)
@@ -290,14 +294,65 @@ def progress(state):
             pass
 
 
+# ---------- the game's main module (NSO0): the engine's own shaders are linked into it, not stored in the RomFS
+def lz4_block(src, size):
+    out = bytearray()
+    i, n = 0, len(src)
+    while i < n:
+        token = src[i]
+        i += 1
+        lit = token >> 4
+        if lit == 15:
+            b = 255
+            while b == 255:
+                b = src[i]
+                i += 1
+                lit += b
+        out += src[i:i + lit]
+        i += lit
+        if i >= n:
+            break
+        off = src[i] | src[i + 1] << 8
+        i += 2
+        match = token & 15
+        if match == 15:
+            b = 255
+            while b == 255:
+                b = src[i]
+                i += 1
+                match += b
+        match += 4
+        start = len(out) - off
+        if not off or start < 0:
+            raise ValueError('bad LZ4 offset')
+        out += out[start:start + match] if off >= match else (out[start:] * (match // off + 1))[:match]
+    if len(out) != size:
+        raise ValueError('bad LZ4 length')
+    return bytes(out)
+
+
+def nso_data(path):
+    """The decompressed rodata and data segments of an NSO."""
+    with open(path, 'rb') as f:
+        raw = f.read()
+    if raw[:4] != b'NSO0':
+        raise ValueError('not an NSO')
+    flags = struct.unpack_from('<I', raw, 0xC)[0]
+    for i in (1, 2):
+        off, _, size = struct.unpack_from('<III', raw, 0x10 + i * 0x10)
+        data = raw[off:off + struct.unpack_from('<I', raw, 0x60 + i * 4)[0]]
+        yield lz4_block(data, size) if flags & (1 << i) else data
+
+
 def main():
     ap = argparse.ArgumentParser(description='First-run shader preparation (Pokemon Legends: Z-A PC port)')
     ap.add_argument('--game', default=os.path.dirname(HERE), help='folder with lumen.exe')
     ap.add_argument('--romfs', default=os.environ.get('TOTK_ROMFS'), help='folder with romfs.bin')
+    ap.add_argument('--exefs', default=os.environ.get('TOTK_EXEFS'), help='folder with the main module (default <game>/exefs)')
     ap.add_argument('--list', default=None, help='shader list (default <game>/data/za-shader-list.bin)')
     ap.add_argument('--ooz', default=None, help='ooz/ooz.pyd (fetched by tools/ooz_fetch.py) or an ooz.dll; default <game>/ooz/ooz.pyd')
     ap.add_argument('--all-defaults', action='store_true',
-                    help='also prepare every shader that is not on the list, with the default bind state')
+                    help='also prepare every shader of the game with the default and the list\'s common bind states')
     ap.add_argument('--no-run', action='store_true', help='write the seed files only')
     ap.add_argument('--progress', default=None, help='file that always holds the latest state: "read i n", "translate", "done" or "error"')
     a = ap.parse_args()
@@ -305,6 +360,7 @@ def main():
     PROGRESS_FILE = a.progress
     game = os.path.abspath(a.game)
     romfs = os.path.abspath(a.romfs or os.path.join(game, 'romfs'))
+    exefs = os.path.abspath(a.exefs or os.path.join(game, 'exefs'))
     romfs_bin = romfs if romfs.lower().endswith('.bin') else os.path.join(romfs, 'romfs.bin')
     lst = a.list or os.path.join(game, 'data', 'za-shader-list.bin')
     if a.ooz is None:
@@ -319,6 +375,27 @@ def main():
     ooz = OozPyd(a.ooz) if a.ooz.lower().endswith('.pyd') else Ooz(a.ooz)
     fs = Trpfs(romfs_bin)
     progs, bad = {}, 0
+
+    def take(d):
+        """Keeps the wanted shaders of every BNSH container in d; returns the count of unreadable ones."""
+        errors = 0
+        pos = d.find(b'BNSH\0\0\0\0')
+        while pos >= 0:
+            size = 8
+            try:
+                size = max(struct.unpack_from('<I', d, pos + 28)[0], 8)
+                for st, control, code in bnsh_shaders(d[pos:pos + size]):
+                    stage = STAGE[st]
+                    c1_off, length = struct.unpack_from('<II', control, 0x700)
+                    c1 = code[c1_off:length]
+                    h = code_hash(stage, control, code, length, c1)
+                    if (h in want or a.all_defaults) and h not in progs:
+                        progs[h] = struct.pack('<III', stage, length, len(c1)) + h + control + code[:length] + c1
+            except Exception:
+                errors += 1
+            pos = d.find(b'BNSH\0\0\0\0', pos + size)
+        return errors
+
     print('Reading the shaders from your game files (%d packs)...' % len(fs.names), flush=True)
     for i in range(len(fs.names)):
         if i % 200 == 0:   # progress lines for the splash window (run.bat and lumen.exe read them)
@@ -341,28 +418,25 @@ def main():
                 d = bytes(p)
             else:
                 continue
-            pos = d.find(b'BNSH\0\0\0\0')
-            while pos >= 0:
-                size = 8
-                try:
-                    size = max(struct.unpack_from('<I', d, pos + 28)[0], 8)
-                    for st, control, code in bnsh_shaders(d[pos:pos + size]):
-                        stage = STAGE[st]
-                        c1_off, length = struct.unpack_from('<II', control, 0x700)
-                        c1 = code[c1_off:length]
-                        h = code_hash(stage, control, code, length, c1)
-                        if (h in want or a.all_defaults) and h not in progs:
-                            progs[h] = struct.pack('<III', stage, length, len(c1)) + h + control + code[:length] + c1
-                except Exception:
-                    bad += 1
-                pos = d.find(b'BNSH\0\0\0\0', pos + size)
+            bad += take(d)
+    main_nso = os.path.join(exefs, 'main')
+    if os.path.isfile(main_nso):
+        try:
+            for d in nso_data(main_nso):
+                bad += take(d)
+        except Exception as e:
+            print('The shaders inside %s could not be read (%s)' % (main_nso, e), flush=True)
+    else:
+        print('No %s: the shaders built into the game executable are not prepared' % main_nso, flush=True)
     t1 = time.monotonic()
     found = len(want & progs.keys())
     if a.all_defaults:
-        # every other shader of the game, translated for the default bind state: the list's records stay first
-        extra = [r for h, body in progs.items() if h not in want for r in default_records(h, body)]
+        # every shader of the game, listed ones too: the list's own records stay first
+        common = common_states(recs)
+        have = set(r[:-1] for r in recs)
+        extra = [r for h, body in progs.items() for r in default_records(h, body, common) if r[:-1] not in have]
         recs += extra
-        print('%d more variants for the shaders not on the list (--all-defaults)' % len(extra), flush=True)
+        print('%d more variants from the default and common bind states (--all-defaults)' % len(extra), flush=True)
     seeds = (os.path.join(game, 'seed-programs.bin'), os.path.join(game, 'seed-answers.bin'))
     with open(seeds[0], 'wb') as f:
         f.write(b'TOTKSPRG' + struct.pack('<II', 1, 0))
