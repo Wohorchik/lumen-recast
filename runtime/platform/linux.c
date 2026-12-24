@@ -1644,6 +1644,19 @@ void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {
     if (f) fclose(f);
 }
 
+void plat_process_usage(uint64_t *cpu_ns, uint64_t *read_bytes) {
+    struct timespec ts;
+    *cpu_ns = *read_bytes = 0;
+    if (!clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts)) *cpu_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    FILE *f = fopen("/proc/self/io", "r");
+    if (!f) return;
+    char line[128];
+    unsigned long long n;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "rchar: %llu", &n) == 1) *read_bytes = n;
+    fclose(f);
+}
+
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes) {
     *resident = *private_bytes = 0;
     FILE *f = fopen("/proc/self/status", "r");

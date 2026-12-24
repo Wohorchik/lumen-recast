@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "cfg.h"
 #include "flight.h"
@@ -148,7 +149,7 @@ void perf_count(int kind) {
 #define FT_BINS 1024              // 0.25 ms bins up to 256 ms; slower frames land in the last bin
 #define FT_WORST 5
 #define FT_PERIOD_NS 60000000000ull
-typedef struct { uint64_t frame, ns, wait[PERF_N], replay; } FtWorst;
+typedef struct { uint64_t frame, ns, wait[PERF_N], replay, cpu, read; time_t at; } FtWorst;
 static struct {
     uint64_t t0, frames, sum, over25, over50, over100;
     uint32_t hist[FT_BINS];
@@ -156,6 +157,9 @@ static struct {
     int nworst;
 } ft;
 static uint64_t summary_t0;   // start of the current period (0: not started)
+// Process totals at the previous present: a long frame with little render-thread wait is told apart by the CPU the whole
+// process spent in it (the game's threads busy or waiting) and by what it read (loading a new area).
+static uint64_t last_cpu, last_read;
 
 static void ft_report(uint64_t now, const char *tag) {
     if (ft.frames && ft.sum) {
@@ -169,10 +173,14 @@ static void ft_report(uint64_t now, const char *tag) {
                (unsigned long long)ft.over25, (unsigned long long)ft.over50, (unsigned long long)ft.over100);
         for (int i = 0; i < ft.nworst; i++) {
             const FtWorst *w = &ft.worst[i];
-            rt_log("frametime:   worst frame %llu: %.1f ms; shader translation %.1f, pipeline build %.1f, texture upload %.1f (astc %.1f), replay %.1f, fence/present wait %.1f, pacing %.1f",
+            char at[16] = "?";
+            const struct tm *tm = localtime(&w->at);
+            if (tm) strftime(at, sizeof at, "%H:%M:%S", tm);
+            rt_log("frametime:   worst frame %llu: %.1f ms; shader translation %.1f, pipeline build %.1f, texture upload %.1f (astc %.1f), replay %.1f, fence/present wait %.1f, pacing %.1f; at %s, process cpu %.0f ms, read %.1f MiB",
                    (unsigned long long)w->frame, w->ns / 1e6, w->wait[PERF_XLATE] / 1e6, w->wait[PERF_PIPE] / 1e6,
                    w->wait[PERF_TEX] / 1e6, w->wait[PERF_ASTC] / 1e6, w->replay / 1e6,
-                   (w->wait[PERF_FENCE] + w->wait[PERF_DRAIN]) / 1e6, w->wait[PERF_PACE] / 1e6);
+                   (w->wait[PERF_FENCE] + w->wait[PERF_DRAIN]) / 1e6, w->wait[PERF_PACE] / 1e6, at, w->cpu / 1e6,
+                   w->read / 1048576.0);
         }
     }
     memset(&ft, 0, sizeof ft);
@@ -192,6 +200,10 @@ void perf_summary_flush(void) {   // at exit (prof_write)
 // Returns the replay time since the previous present.
 static uint64_t ft_frame(uint64_t frame, uint64_t now, uint64_t d) {
     int64_t rep = plat_xchg64(&frame_replay_ns, 0);
+    uint64_t cpu, read;
+    plat_process_usage(&cpu, &read);
+    uint64_t cpu_d = cpu - last_cpu, read_d = read - last_read;
+    last_cpu = cpu, last_read = read;
     if (!summary_t0) {   // the first present starts the period; there is no interval yet
         summary_t0 = now;
         ft.t0 = now;
@@ -211,6 +223,8 @@ static uint64_t ft_frame(uint64_t frame, uint64_t now, uint64_t d) {
         ft.worst[i].ns = d;
         memcpy(ft.worst[i].wait, frame_ns, sizeof frame_ns);
         ft.worst[i].replay = (uint64_t)rep;
+        ft.worst[i].cpu = cpu_d, ft.worst[i].read = read_d;
+        ft.worst[i].at = time(NULL);
     }
     if (now - summary_t0 >= FT_PERIOD_NS) {
         ft_report(now, "60 s");

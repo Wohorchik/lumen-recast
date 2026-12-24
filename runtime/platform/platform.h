@@ -443,6 +443,8 @@ void plat_commit_info(double *proc_mb, double *used_mb, double *limit_mb);
 // This process's memory in bytes: resident (the working set) and private (Windows: committed private bytes; Linux: the
 // resident anonymous pages). 0 when unknown.
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes);
+// Running totals of this process: CPU time of all its threads and the bytes its reads returned. 0 when unknown.
+void plat_process_usage(uint64_t *cpu_ns, uint64_t *read_bytes);
 // Private commit and working set of this process and every process started under it (the shader translators): the cost
 // of one copy of the game. Returns the number of processes counted (at most cap are written to out).
 typedef struct {

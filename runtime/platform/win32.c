@@ -1972,6 +1972,16 @@ void plat_commit_info(double *proc_mb, double *used_mb, double *limit_mb) {
         *proc_mb = (double)(pmc.PrivateUsage >> 20);
 }
 
+void plat_process_usage(uint64_t *cpu_ns, uint64_t *read_bytes) {
+    FILETIME created, exited, kernel, user;
+    IO_COUNTERS io;
+    *cpu_ns = *read_bytes = 0;
+    if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+        *cpu_ns = (((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) +
+                   ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime)) * 100;
+    if (GetProcessIoCounters(GetCurrentProcess(), &io)) *read_bytes = io.ReadTransferCount;
+}
+
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes) {
     PROCESS_MEMORY_COUNTERS_EX pm = {.cb = sizeof pm};
     *resident = *private_bytes = 0;
