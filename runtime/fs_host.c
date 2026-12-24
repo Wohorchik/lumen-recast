@@ -190,6 +190,7 @@ static int remove_tree_retry(const char *path) {
 //
 //   <profile>/save/<uid>/          committed save: what the next start loads when no finished commit waits
 //   <profile>/save-tx/work/        working copy, the save mount's root; deleted at the last Unmount and at start
+//                                  (work-<n> while an older one cannot be deleted)
 //   <profile>/save-tx/new/         Commit's staging copy of the working copy
 //   <profile>/save-tx/ready-<n>/   a finished commit not swapped in yet: the newest save
 //   <profile>/save-tx/old/         the committed save a Commit replaced, on its way to save-backup
@@ -475,6 +476,41 @@ static void ready_scan(void) {
     listing_free(l.e, l.n);
 }
 
+// "work" or "work-<n>".
+static int work_name(const char *name) { return !strncmp(name, "work", 4) && (!name[4] || name[4] == '-'); }
+
+// Deletes every old working copy and points work_root at a folder that does not exist: save-tx/work, or work-<n> when
+// Windows refuses to delete an older one (a file another program holds open, a folder an elevated run made). What is
+// left behind holds only changes no Commit took; it is never read and is tried again next time. Returns whether there
+// was an old copy. Called only when no working copy is in use or kept for a failed commit. The fallback folder is
+// adapted from totk-pc-recomp 8adbbbf, itself from mkw-recomp runtime/sdk/fs/fs_host.c (both MIT).
+#define WORK_FOLDERS 100
+static int work_clear(void) {
+    int had = 0;
+    Listing l;
+    list_dir(tx_root, &l);
+    for (int i = 0; i < l.n; i++)
+        if (work_name(l.e[i].name)) {
+            char *p = join(tx_root, l.e[i].name);
+            had = 1;
+            *remove_failed = 0;
+            // only "work" is waited for (the previous run may still be exiting); 2 s for each leftover would add up
+            if (!l.e[i].name[4] ? remove_tree_retry(p) : remove_tree(p))
+                rt_log("fs: cannot delete the old save working copy %s: %s (OS error %d); it stays", p, remove_failed,
+                       remove_error);
+            free(p);
+        }
+    listing_free(l.e, l.n);
+    snprintf(work_root, sizeof work_root, "%s/work", tx_root);
+    for (int n = 2; exists(work_root); n++) {
+        if (n > WORK_FOLDERS)
+            rt_fatal("fs: no free folder for the save working copy: delete the work folders in %s", tx_root);
+        snprintf(work_root, sizeof work_root, "%s/work-%d", tx_root, n);
+    }
+    if (strcmp(work_root + strlen(tx_root), "/work")) rt_log("fs: the save working copy is %s this time", work_root);
+    return had;
+}
+
 // Startup: finish or roll back an interrupted Commit and drop uncommitted changes (the rule above).
 static void save_recover(void) {
     const char *did = "nothing to recover";
@@ -499,12 +535,8 @@ static void save_recover(void) {
     if (*ready_root)
         did = swap_in() ? "a finished commit still waits in save-tx; the game loads it from there"
                         : "completed a finished commit";
-    if (exists(work_root)) {
-        if (remove_tree_retry(work_root))
-            rt_fatal("fs: cannot delete the old save working copy: %s (OS error %d)", remove_failed, remove_error);
-        if (!strcmp(did, "nothing to recover"))
-            did = "deleted the last run's working copy (changes after its last Commit)";
-    }
+    if (work_clear() && !strcmp(did, "nothing to recover"))
+        did = "dropped the last run's working copy (changes after its last Commit)";
     rt_log("host save recovery: %s", did);
 }
 
@@ -512,8 +544,10 @@ static void save_recover(void) {
 static void work_create(void) {
     int n = 0, linked = 0;
     uint64_t bytes = 0;
-    if (remove_tree(work_root) || copy_tree(newest_save(), work_root, NULL, 0, &n, &linked, &bytes))
-        rt_fatal("fs: cannot make the save working copy");
+    work_clear();   // the last Unmount's copy may still be there (work_discard)
+    if (copy_tree(newest_save(), work_root, NULL, 0, &n, &linked, &bytes))
+        rt_fatal("fs: cannot make the save working copy in %s; the save itself is unchanged. The game must be able to "
+                 "write there without administrator rights", work_root);
     rt_log("host save working copy: %d files, %.1f MiB", n, bytes / 1048576.0);
 }
 
@@ -1671,6 +1705,21 @@ static void probe_save_tx(const uint64_t *uid) {
     CHECK(!exists(ro_dir), "the next start deleted a working copy with read-only folders");
     free(ro_dir);
     free(ro_file);
+    // a working copy the next start cannot delete (a file held without delete sharing; Windows refuses, Linux deletes it
+    // anyway): the game still starts, on a fresh copy of the committed save in another folder
+    char *busy_path = join(work_root, "busy.sav");
+    CHECK(plat_file_write(busy_path, "x", 1), "a leftover in the working copy");
+    PlatFile *busy = plat_file_open(busy_path);
+    probe_restart(uid);
+    CHECK(tx_read(a) == tx_read_committed("tx_a.sav") && tx_read("save:/busy.sav") == -1,
+          "a working copy that cannot be deleted reached the next run");
+    CHECK(!exists(busy_path) || !strcmp(work_root + strlen(tx_root), "/work-2"), "no other folder for the working copy");
+    if (busy) plat_file_close(busy);
+    probe_restart(uid);
+    char *second = join(tx_root, "work-2");
+    CHECK(!strcmp(work_root + strlen(tx_root), "/work") && !exists(second), "the leftover working copy stayed");
+    free(second);
+    free(busy_path);
     printf("save tx: uncommitted writes visible to the game and dropped by a restart and by Unmount, commits kept; a "
            "crash at each of %d commit steps recovers to the old save %d times, the new one %d times, mixed %d "
            "times; %d backups\n", steps, olds, news, mixed, backups);
