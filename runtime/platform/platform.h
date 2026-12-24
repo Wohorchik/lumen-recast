@@ -355,6 +355,11 @@ int plat_fs_rename(const char *from, const char *to, int durable);
 int plat_fs_link(const char *existing, const char *path); // a hard link
 int plat_fs_links(const char *path);                      // the file's hard link count, 0 when unknown
 void plat_fs_sync_dir(const char *path);                  // a directory's entries to the disk, as far as the FS allows
+// Takes the game profile dir for this process until it ends (profile_lock.h), waiting at most wait_ms for another one to
+// let go. PROFILE_LOCK_*.
+int plat_profile_lock(const char *dir, uint32_t wait_ms);
+// A message the player has to close, before the game window exists. Nothing on Linux: the log line has to do.
+void plat_message(const char *title, const char *text);
 // Why dir could not be renamed, for the log: into out "no permission to rename it" when this process may not delete
 // it, else the programs holding a file under it ("explorer.exe 1234, ..."), else an empty string. Windows refuses to
 // rename a directory with any file open under it; elsewhere out is always empty.

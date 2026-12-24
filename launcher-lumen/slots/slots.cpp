@@ -11,6 +11,7 @@
 #include <cstring>
 #include <ctime>
 
+#include "profile_hold.hpp"
 #include "save_fs.hpp"
 #include "save_importer.hpp"
 #include "save_tx.hpp"
@@ -64,6 +65,8 @@ std::string local_from_utc(const std::string &stamp) {
     return u == (std::time_t)-1 ? stamp : format_stamp(local_tm(u));
 }
 
+const char *kBusy = "этот профиль сейчас занят другой копией игры или лаунчера, закройте её и повторите";
+
 const char *kHeader = "# TotK launcher slots v1";
 
 }  // namespace
@@ -95,7 +98,13 @@ std::string SlotStore::profile_dir(const std::string &id) const {
     return s ? s->folder.u8string() : std::string();
 }
 
-bool SlotStore::guard(const std::string &id, const char *what) {
+bool SlotStore::take(const fs::path &profile, ProfileHold *hold) {
+    busy_ = !hold->take(profile);
+    if (busy_) error_ = kBusy;
+    return !busy_;
+}
+
+bool SlotStore::guard(const std::string &id, ProfileHold *hold) {
     if (!find(id)) {
         error_ = "такого слота нет";
         return false;
@@ -104,7 +113,7 @@ bool SlotStore::guard(const std::string &id, const char *what) {
         error_ = "игра сейчас запущена, закройте её и повторите";
         return false;
     }
-    return true;
+    return take(find(id)->folder, hold);
 }
 
 std::string SlotStore::new_id() const {
@@ -198,6 +207,12 @@ std::string SlotStore::recover() {
         if (is_running_ && is_running_(s.id)) continue;
         std::string note, err;
         const fs::path rescue = rescue_dir(s.id);
+        if (!import_unfinished(s.id)) continue;
+        ProfileHold hold;
+        if (!hold.take(s.folder)) {
+            all += s.name + ": " + kBusy + ". ";
+            continue;
+        }
         if (!save_tx_recover(s.folder, rescue, &note, &err)) all += s.name + ": " + err + " ";
         else if (!note.empty()) all += s.name + ": " + note + " ";
     }
@@ -206,6 +221,12 @@ std::string SlotStore::recover() {
 
 bool SlotStore::recover_folder(const fs::path &folder, std::string *note) {
     std::string err;
+    std::error_code ec;
+    ProfileHold hold;
+    if (fs::exists(folder / "save-import.journal", ec) && !hold.take(folder)) {
+        *note = kBusy;
+        return false;
+    }
     if (save_tx_recover(folder, rescue_dir("unlisted"), note, &err)) return true;
     *note = err;
     return false;
@@ -266,6 +287,8 @@ bool SlotStore::adopt_existing(const fs::path &profile_dir, const std::string &n
         error_ = "папка профиля не найдена: " + profile_dir.u8string();
         return false;
     }
+    ProfileHold hold;
+    if (!take(profile_dir, &hold)) return false;
     // Backup first. The original folder is never moved or edited.
     const fs::path backup = root_ / "backup" / (stamp + "-migrate");
     fs::create_directories(backup.parent_path(), ec);
@@ -323,7 +346,8 @@ bool SlotStore::rename(const std::string &id, const std::string &name) {
 
 bool SlotStore::remove(const std::string &id, const std::string &typed_name, const std::string &stamp) {
     error_.clear();
-    if (!guard(id, "remove")) return false;
+    ProfileHold hold;
+    if (!guard(id, &hold)) return false;
     const Slot *s = find(id);
     if (typed_name != s->name) {
         error_ = "чтобы удалить слот, впишите в поле «Название» его точное название";
@@ -333,6 +357,7 @@ bool SlotStore::remove(const std::string &id, const std::string &typed_name, con
     if (!s->adopted) {
         const fs::path dest = root_ / "_deleted" / (stamp + "-" + id);
         fs::create_directories(dest.parent_path(), ec);
+        hold.drop();   // Windows renames no folder with an open file in it; a game starting now has one open and wins
         fs::rename(s->folder, dest, ec);   // same volume: one step, nothing copied
         if (ec) {
             error_ = "не удалось переместить папку в _deleted: " + ec.message();
@@ -354,7 +379,8 @@ bool SlotStore::duplicate(const std::string &id, const std::string &name) {
         error_ = "недопустимое название слота";
         return false;
     }
-    if (!guard(id, "duplicate")) return false;
+    ProfileHold hold;
+    if (!guard(id, &hold)) return false;
     const Slot *src = find(id);
     const std::string new_slot = new_id();
     const fs::path dest = root_ / "slots" / new_slot;
@@ -396,7 +422,8 @@ bool SlotStore::pending_commit(const fs::path &profile) const {
 
 bool SlotStore::export_save(const std::string &id, const fs::path &dest_parent, const std::string &stamp) {
     error_.clear();
-    if (!guard(id, "export")) return false;
+    ProfileHold hold;
+    if (!guard(id, &hold)) return false;
     const fs::path profile = find(id)->folder;
     std::string note, rerr;
     if (!save_tx_recover(profile, rescue_dir(id), &note, &rerr)) {
@@ -472,7 +499,8 @@ bool create_account_uid(const fs::path &profile, std::string *err) {
 
 bool SlotStore::export_zip_impl(const std::string &id, const fs::path &dest_parent, const std::string &stamp) {
     error_.clear();
-    if (!guard(id, "export")) return false;
+    ProfileHold hold;
+    if (!guard(id, &hold)) return false;
     const fs::path profile = find(id)->folder;
     std::string note, rerr;
     if (!save_tx_recover(profile, rescue_dir(id), &note, &rerr)) {
@@ -538,7 +566,8 @@ bool SlotStore::import_save_impl(const std::string &id, const fs::path &src, con
     error_.clear();
     warning_.clear();
     source_kind_.clear();
-    if (!guard(id, "import")) return false;
+    ProfileHold hold;
+    if (!guard(id, &hold)) return false;
     const fs::path profile = find(id)->folder;
     const std::string token = stamp + "-" + random_token();
     const fs::path backup = root_ / "backup" / (stamp + "-import-" + token.substr(stamp.size() + 1)) / id;
@@ -620,9 +649,15 @@ std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
         if (!newest.empty()) add(newest, label.substr(5, 15), "перед обновлением");
     }
     ec.clear();
-    // The game's own copies: <profile>/save-backup/<stamp>/
-    for (fs::directory_iterator it(s->folder / "save-backup", ec), end; !ec && it != end; it.increment(ec))
-        add(it->path(), local_from_utc(it->path().filename().u8string().substr(0, 15)), "копия игры");
+    // The game's own copies: <profile>/save-backup/<stamp>/, and unfinished-<stamp>/, a first save that was cut off
+    // (fs_host.c new_set_aside; an import checks it like any other source).
+    for (fs::directory_iterator it(s->folder / "save-backup", ec), end; !ec && it != end; it.increment(ec)) {
+        std::string label = it->path().filename().u8string();
+        const std::string cut = "unfinished-";
+        const bool unfinished = label.rfind(cut, 0) == 0;
+        if (unfinished) label.erase(0, cut.size());
+        add(it->path(), local_from_utc(label.substr(0, 15)), unfinished ? "недописанная" : "копия игры");
+    }
     std::sort(out.begin(), out.end(), [](const SaveCopy &a, const SaveCopy &b) { return a.stamp > b.stamp; });
     return out;
 }

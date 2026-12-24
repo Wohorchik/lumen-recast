@@ -39,6 +39,10 @@ jobs:
         run: |
           clang -O2 -Wall -I runtime tests/input_actions_check.c runtime/input_actions.c runtime/input_map.c -lm -o /tmp/input_actions_check
           /tmp/input_actions_check
+      - name: Profile lock (runtime/profile_lock.h) between processes
+        run: |
+          cc -O2 -Wall -I runtime tests/profile_lock_check.c -o /tmp/profile_lock_check
+          cd /tmp && ./profile_lock_check
 
   gpu-portability:
     name: GPU portability checks (no GPU)
@@ -158,6 +162,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_backup.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & ($clang -replace '\+\+\.exe$', '.exe') -O2 -Wall -static -I ../runtime ../tests/profile_lock_check.c -o "$env:RUNNER_TEMP/profile_lock_check.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Push-Location $env:RUNNER_TEMP
+          & "$env:RUNNER_TEMP/profile_lock_check.exe"
+          $lock = $LASTEXITCODE
+          Pop-Location
+          if ($lock -ne 0) { exit $lock }
           & $clang -std=c++17 -static tests/test_cmdline.cpp -lshell32 -o "$env:RUNNER_TEMP/test_cmdline.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_cmdline.exe"

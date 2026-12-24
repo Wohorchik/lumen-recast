@@ -2,6 +2,7 @@
 // Build and run from launcher-lumen/:
 //   x86_64-w64-mingw32-clang++ -std=c++17 -static tests/test_slots.cpp slots/slots.cpp slots/save_importer.cpp slots/za_check.cpp slots/save_fs.cpp slots/save_tx.cpp slots/zip.cpp -o test_slots.exe
 #include "../slots/slots.hpp"
+#include "../slots/profile_hold.hpp"
 #include "../slots/save_importer.hpp"
 #include "../slots/zip.hpp"
 #include "../slots/save_tx.hpp"
@@ -255,6 +256,31 @@ int main() {
     running = true;
     CHECK(!st.import_save(id, src1, "20260101-000004"), "refused while the game runs");
     running = false;
+
+    // 3a. a game the launcher does not know of has the profile (runtime/profile_lock.h)
+    {
+        ProfileHold game(prof);
+        CHECK(!game.busy(), "a free profile is taken");
+        CHECK(!st.import_save(id, src1, "20260101-000004") && st.busy(), "import refused while the profile is in use");
+        CHECK(!st.export_zip(id, root / "busy", "20260101-000004") && !st.export_save(id, root / "busy", "20260101-000004") &&
+                  !st.duplicate(id, "copy") && !st.remove(id, "A", "20260101-000004"), "export, copy and delete refused");
+        CHECK(st.slots().size() == 1 && get(prof / "save" / name / "main") == good, "the slot in use is unchanged");
+        put(prof / "save-import.journal", "x");
+        CHECK(st.recover().find("занят") != std::string::npos && fs::exists(prof / "save-import.journal"),
+              "an interrupted import waits while the profile is in use");
+        fs::remove(prof / "save-import.journal");
+        SlotStore other(root / "saves-adopt", [](const std::string &) { return false; });
+        CHECK(!other.adopt_existing(prof, "X", "20260101-000004") && other.busy() && other.slots().empty(),
+              "a profile in use is not adopted yet");
+        game.drop();
+        CHECK(other.adopt_existing(prof, "X", "20260101-000004"), "adopted once the game is gone");
+        CHECK(st.create("Temp") && st.duplicate(id, "Copy"), "a copy of a slot whose lock file exists");
+        const std::string t1 = st.slots()[1].id, t2 = st.slots()[2].id;
+        CHECK(get(st.slots()[2].folder / "save" / name / "main") == good, "the copy holds the save");
+        CHECK(st.remove(t1, "Temp", "20260101-000004") && st.remove(t2, "Copy", "20260101-000004"), "delete free slots");
+        ProfileHold after(prof);
+        CHECK(!after.busy(), "the launcher lets go of the profile after each action");
+    }
 
     // 4. Ryujinx / yuzu / Checkpoint / JKSV style trees
     const std::string g2 = fake_main("second save");

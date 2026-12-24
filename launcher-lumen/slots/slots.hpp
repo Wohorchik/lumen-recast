@@ -14,6 +14,8 @@
 #include <string>
 #include <vector>
 
+class ProfileHold;
+
 struct Slot {
     std::string id;      // "slot-1", "slot-2", ... never shown to the player
     std::string name;    // shown to the player, may be changed
@@ -44,7 +46,8 @@ public:
     const Slot *find(const std::string &id) const;
 
     // Register an existing profile folder as the first slot. Nothing in the folder is moved or changed.
-    // Copies the folder to <root>/backup/<stamp>-migrate first. Fails if the list already has slots.
+    // Copies the folder to <root>/backup/<stamp>-migrate first. Fails if the list already has slots, or while a game uses
+    // the folder (busy()).
     bool adopt_existing(const std::filesystem::path &profile_dir, const std::string &name, const std::string &stamp);
 
     // New empty slot in <root>/slots/<id>. Its first game start creates a new account.uid and a new save.
@@ -99,11 +102,15 @@ public:
     std::string profile_dir(const std::string &id) const;
 
     const std::string &last_error() const { return error_; }
+    bool busy() const { return busy_; }   // the last refusal was a profile in use: worth another try later
 
 private:
     bool export_zip_impl(const std::string &id, const std::filesystem::path &dest_parent, const std::string &stamp);
     bool import_save_impl(const std::string &id, const std::filesystem::path &src, const std::string &stamp);
-    bool guard(const std::string &id, const char *what);   // false when the slot is running or unknown
+    // False when the slot is running, in use by a game this launcher does not know of, or unknown. Else the caller has
+    // the profile until hold goes away.
+    bool guard(const std::string &id, ProfileHold *hold);
+    bool take(const std::filesystem::path &profile, ProfileHold *hold);
     bool list_broken();
     bool pending_commit(const std::filesystem::path &profile) const;
     std::string new_id() const;
@@ -111,6 +118,7 @@ private:
     std::filesystem::path root_;
     IsRunning is_running_;
     std::vector<Slot> slots_;
+    bool busy_ = false;
     bool broken_ = false;   // slots.txt exists but could not be read
     std::string error_, warning_, source_kind_, recovery_;
 };
