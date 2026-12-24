@@ -381,3 +381,45 @@ void perf_present(uint64_t frame) {
     memset(wait_ns, 0, sizeof wait_ns);
     win_start = now;
 }
+
+// ---- pauses on the way of a frame (host.h STALL_*). Always on: a free lock costs a try-lock, a pause under the limit one
+// comparison.
+#define STALL_LINES 30                 // lines per STALL_SPAN_NS, all kinds together; the next one says how many were left out
+#define STALL_SPAN_NS 10000000000ull
+
+void perf_stall(int kind, uint64_t ns, const uint8_t *key, const char *holder) {
+    static const char *const what[STALL_N] = {"compute pipeline build", "wait for the pipeline lock",
+                                              "wait for the page generation lock", "shader translation"};
+    static int64_t limit = -1;
+    static PlatMutex lock = PLAT_MUTEX_INIT;
+    static uint64_t span0, left_out;
+    static int lines;
+    if (ns < 1000000) return;          // the smallest limit
+    int64_t lim = __atomic_load_n(&limit, __ATOMIC_RELAXED);
+    if (lim < 0) {
+        const char *e = cfg_get("TOTK_STALL_LOG_MS");
+        int ms = e && *e ? atoi(e) : 20;
+        lim = ms > 0 ? ms * 1000000ll : 0;
+        __atomic_store_n(&limit, lim, __ATOMIC_RELAXED);
+    }
+    if (!lim || ns < (uint64_t)lim) return;
+    uint64_t now = kern_now_ns(), skipped = 0;
+    plat_mutex_lock(&lock);
+    if (!span0 || now - span0 >= STALL_SPAN_NS) span0 = now, lines = 0;
+    int show = lines++ < STALL_LINES;
+    if (show) skipped = left_out, left_out = 0;
+    else left_out++;
+    plat_mutex_unlock(&lock);
+    if (!show) return;
+    char id[32] = "", more[48] = "";
+    if (key) snprintf(id, sizeof id, ", shader %02x%02x%02x%02x%02x%02x%02x%02x", key[0], key[1], key[2], key[3], key[4],
+                      key[5], key[6], key[7]);
+    if (skipped) snprintf(more, sizeof more, " (%llu lines left out before)", (unsigned long long)skipped);
+    uint32_t tid = plat_thread_id();
+    struct tm t;
+    plat_local_time(&t);
+    rt_log("stall: %s %.1f ms at %02d:%02d:%02d, game frame %llu, thread %u%s%s%s%s%s", what[kind], ns / 1e6, t.tm_hour,
+           t.tm_min, t.tm_sec, (unsigned long long)__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED), tid,
+           tid == prof_replay_tid ? " (replay)" : tid == prof_render_tid ? " (render)" : tid == prof_main_tid ? " (main)" : "",
+           id, holder ? ", held by " : "", holder ? holder : "", more);
+}

@@ -1488,6 +1488,15 @@ static uint32_t vs_outs(const GfxShader *vs, const GfxShader *fs, GfxShaderIo io
     return mask;
 }
 
+// Takes P.lock for a draw or dispatch; the ns it waited (0, and no clock read, when it was free), for perf_stall once the
+// lock is released.
+static uint64_t p_lock(void) {
+    if (plat_mutex_trylock(&P.lock)) return 0;
+    uint64_t t0 = kern_now_ns();
+    plat_mutex_lock(&P.lock);
+    return kern_now_ns() - t0;
+}
+
 // ---- pipeline cache table
 
 static Pipe *pipe_find(const void *key, size_t size, uint64_t h) {
@@ -2734,7 +2743,7 @@ static VkPipeline graphics(const VkPipeState *s, const VkPipeInfo **info, int as
     GKey k;
     gkey_fill(s, &k);
     uint64_t h = key_hash(&k, sizeof k);
-    plat_mutex_lock(&P.lock);
+    uint64_t waited = p_lock();
     Pipe *p = pipe_find(&k, sizeof k, h);
     int queued;
     if (p) {
@@ -2798,6 +2807,7 @@ static VkPipeline graphics(const VkPipeState *s, const VkPipeInfo **info, int as
     if (wait) P.stats.pending_skips++;
     VkPipeline pipe = p ? p->info.pipeline : VK_NULL_HANDLE;
     plat_mutex_unlock(&P.lock);
+    perf_stall(STALL_PIPE_LOCK, waited, NULL, NULL);
     if (wait) {
         perf_count(PERF_CNT_PIPE_SKIP);
         if (pending) *pending = 1;
@@ -3177,7 +3187,7 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
     if (!cs || !ensure_init()) return VK_NULL_HANDLE;
     struct { const GfxShader *cs; uint32_t compute; } k = {cs, 1};
     uint64_t h = key_hash(&k, sizeof k);
-    plat_mutex_lock(&P.lock);
+    uint64_t build_ns = 0, waited = p_lock();
     Pipe *p = pipe_find(&k, sizeof k, h);
     if (p) {
         P.stats.hits++;
@@ -3189,6 +3199,7 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
         if (!why) {
             uint64_t p0 = perf_begin();
             pipe = compute_create(cs, l);
+            build_ns = kern_now_ns() - p0;
             perf_end(PERF_PIPE, p0);
             if (!pipe) why = "pipeline creation failed";
         }
@@ -3202,6 +3213,8 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
         p = pipe_add(&k, sizeof k, h, pipe, l, l ? &B : NULL, VK_PIPELINE_BIND_POINT_COMPUTE, 0);
     }
     plat_mutex_unlock(&P.lock);
+    perf_stall(STALL_PIPE_LOCK, waited, NULL, NULL);
+    perf_stall(STALL_COMPUTE, build_ns, gfx_shader_key(cs), NULL);
     if (!p) return VK_NULL_HANDLE;
     if (info) *info = &p->info;
     return p->info.pipeline;
