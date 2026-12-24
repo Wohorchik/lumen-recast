@@ -315,6 +315,12 @@ static void fg_fail(const char *what, sl::Result r) {
     if (F.errors++ < 8) rt_log("framegen: %s failed (%d, %s)", what, (int)r, result_name(r));
 }
 
+// TOTK_FRAMEGEN_KEEP=1: DLSS-G keeps its resources while it is off, so turning it back on does not load it again.
+static void keep_resources(sl::DLSSGOptions &o) {
+    const char *e = cfg_get("TOTK_FRAMEGEN_KEEP");
+    if (e && *e == '1') o.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
+}
+
 static void markers_no_inputs(sl::ViewportHandle vp) {
     uint32_t idx = ++F.index;
     sl::Result r = S.frame_token(F.token, &idx);
@@ -326,6 +332,7 @@ static void markers_no_inputs(sl::ViewportHandle vp) {
     if (F.on) {
         sl::DLSSGOptions o{};
         o.mode = sl::DLSSGMode::eOff;
+        keep_resources(o);
         r = slDLSSGSetOptions(vp, o);
         if (r != sl::Result::eOk) fg_fail("slDLSSGSetOptions (off)", r);
         F.on = 0, F.options_set = 0;
@@ -348,6 +355,7 @@ extern "C" void slfg_frame(VkCommandBuffer cb, const SlfgFrame *f) {
         if (r != sl::Result::eOk) fg_fail("slReflexSetOptions", r);
         sl::DLSSGOptions o{};
         o.mode = sl::DLSSGMode::eOn;
+        keep_resources(o);
         o.numFramesToGenerate = (uint32_t)(F.mult - 1);
         o.mvecDepthWidth = f->rw, o.mvecDepthHeight = f->rh, o.colorWidth = f->ow, o.colorHeight = f->oh;
         r = slDLSSGSetOptions(vp, o);
