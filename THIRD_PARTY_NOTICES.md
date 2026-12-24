@@ -84,8 +84,8 @@ These tools run on the developer's or player's machine during the build. They ar
 
 | Component | Source | License | Where in the release |
 |---|---|---|---|
-| CPython 3.14.9 embeddable package, with `tkinter` and Tcl/Tk 9.0.4 taken from the python.org 3.14.9 installer's component MSI (unpacked, never run); includes `vcruntime140*.dll` (Microsoft, redistributable with Python), OpenSSL, libffi, SQLite, zlib, libtommath | https://www.python.org/downloads/release/python-3149/ | PSF-2.0 (Tcl/Tk: Tcl/Tk licence, BSD-style) | `python/` |
-| numpy 2.5.4 (with its bundled OpenBLAS), lz4 4.4.5, cryptography 50.0.2 (with its bundled OpenSSL), fontTools 4.68.0, cffi 2.1.1, pycparser 3.11, Pillow 13.0.0 | PyPI binary wheels, pins in `tools/requirements-installer.txt` | BSD-3-Clause; lz4 BSD-3-Clause; cryptography Apache-2.0 OR BSD-3-Clause; Pillow HPND; fontTools MIT; cffi MIT; pycparser BSD-3-Clause | `python/Lib/site-packages/` |
+| CPython 3.14.9 embeddable package, with `tkinter` and Tcl/Tk 9.0.4 taken from the python.org 3.14.9 installer's component MSI (unpacked, never run); includes `vcruntime140*.dll` (Microsoft, redistributable with Python), OpenSSL (Apache-2.0, text in `licenses/Apache-2.0.txt`), libffi, SQLite, zlib, libtommath | https://www.python.org/downloads/release/python-3149/ | PSF-2.0 (`python/LICENSE.txt`); Tcl/Tk: Tcl/Tk licence, BSD-style (`python/tcl/tk9.0/demos/license.terms`) | `python/` |
+| numpy 2.5.4 (with its bundled OpenBLAS), lz4 4.4.5, cryptography 50.0.2 (with its bundled OpenSSL), fontTools 4.68.0, cffi 2.1.1, pycparser 3.11, Pillow 13.0.0 | PyPI binary wheels, pins in `tools/requirements-installer.txt` | numpy BSD-3-Clause (its bundled parts: its own licence folder); lz4 BSD-3-Clause; cryptography Apache-2.0 OR BSD-3-Clause; Pillow MIT-CMU; fontTools MIT; cffi MIT-0; pycparser BSD-3-Clause. Texts in each package's `*.dist-info/licenses/` | `python/Lib/site-packages/` |
 | llvm-mingw 20261020 (LLVM/Clang/LLD 23, mingw-w64, libc++, libunwind, compiler-rt), x86_64 subset | https://github.com/mstorsjo/llvm-mingw/releases/tag/20261020 | Apache-2.0 with LLVM exception; mingw-w64 ZPL-2.1/BSD/public domain; libc++ and libunwind Apache-2.0 with LLVM exception and MIT/UIUC; winpthreads MIT | `llvm/` |
 | SDL 3.4.18 upstream Windows release (`SDL3.dll`) and mingw development package (headers, `libSDL3.dll.a`) | https://github.com/libsdl-org/SDL/releases/tag/release-3.4.18 | zlib | `bin/SDL3.dll`, `runtime/deps/` |
 | libopus 1.6.1 (MSYS2 `mingw-w64-ucrt-x86_64-opus` 1.6.1-2; `libopus-0.dll` imports only KERNEL32 and the UCRT api-ms-win-crt DLLs), headers and import library | https://repo.msys2.org/mingw/ucrt64/ | BSD-3-Clause | `bin/libopus-0.dll`, `runtime/deps/` |
@@ -94,9 +94,66 @@ These tools run on the developer's or player's machine during the build. They ar
 | Vulkan-Headers and Vulkan-Loader 1.4.363.0 (MSYS2 packages; headers and `libvulkan-1.dll.a` only, no loader DLL) | https://github.com/KhronosGroup | Apache-2.0 OR MIT | `runtime/deps/` |
 | Vulkan Memory Allocator 3.4.0 (MSYS2 package), header | https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator | MIT | `runtime/deps/` |
 | Ninja 1.13.2 (`ninja-win.zip`) | https://github.com/ninja-build/ninja/releases/tag/v1.13.2 | Apache-2.0 | `bin/ninja.exe` |
-| hactool (SciresM @ `1d64a83450e025622f3468c28fc4164dad2c5ef6` plus `tools/hactool/portable.patch`, from MacNativeGames' `build_hactool()`: `MNG_TITLE_KEYS` and relaxed BKTR layout checks; our `tools/hactool/unicode.patch`: an embedded manifest that makes UTF-8 the process code page; our `tools/hactool/mbedtls-asm-clobbers.patch`: the clobbers the bundled mbedtls's x86-64 multiply asm lacks), built by `tools/build_hactool.py` with MSYS2 UCRT64 gcc; imports only KERNEL32 and the UCRT | https://github.com/SciresM/hactool | ISC | `bin/hactool.exe` |
+| hactool (SciresM @ `1d64a83450e025622f3468c28fc4164dad2c5ef6` plus `tools/hactool/portable.patch`, from MacNativeGames' `build_hactool()`: `MNG_TITLE_KEYS` and relaxed BKTR layout checks; our `tools/hactool/unicode.patch`: an embedded manifest that makes UTF-8 the process code page; our `tools/hactool/mbedtls-asm-clobbers.patch`: the clobbers the bundled mbedtls's x86-64 multiply asm lacks), built by `tools/build_hactool.py` with MSYS2 UCRT64 gcc; imports only KERNEL32 and the UCRT | https://github.com/SciresM/hactool | ISC; compiled in from its tree: mbed TLS 2.6.1 (Apache-2.0, Copyright (C) 2006-2017, ARM Limited; `bn_mul.h` changed by our patch), cJSON (MIT, Copyright (c) 2009-2017 Dave Gamble and cJSON contributors), LZ4 (BSD-2-Clause, Copyright (C) 2011-2017, Yann Collet), ConvertUTF (Copyright 2001-2004 Unicode, Inc.) | `bin/hactool.exe` |
 | `totk_xlate.exe` (Ryujinx shader translator, NativeAOT build of `tools/xlate/`, see the Ryujinx row above) | built by `tools/build_xlate.py` | MIT | `bin/totk_xlate.exe` |
+| .NET 10 runtime and base class library, linked into `totk_xlate.exe` by NativeAOT, with the third-party code it contains | https://github.com/dotnet/runtime, Copyright (c) .NET Foundation and Contributors; texts from the NuGet package `microsoft.netcore.app.runtime.nativeaot.win-x64` 10.0.15, kept in `tools/xlate/dotnet/` | MIT; its third-party parts under the terms in `licenses/dotnet-THIRD-PARTY-NOTICES.txt` | `bin/totk_xlate.exe` |
 | MacNativeGames shader variant list | https://github.com/ly05010419/MacNativeGames @ `b75be8cfa704df3701e86130c8ced268e79d6b11` (`games/totk/assets/shader_list.tsv`), Copyright (c) 2026 MacNativeGames contributors | MIT | `data/shader_list.tsv` |
+
+## Licence texts in the installer release
+
+`tools/make_release.py` stops when one of these is missing or empty, or when a program, library or Python package has no licence text (`license_problems`).
+
+| File in `licenses/` | Covers |
+|---|---|
+| `LumenRecast-LICENSE.txt` | this project and totk-pc-recomp (the same text as `LICENSE` in the root) |
+| `Ryujinx-LICENSE.txt` | Ryujinx shader translator (`totk_xlate.exe`) |
+| `Spv.Generator-LICENSE.txt` | Spv.Generator (`totk_xlate.exe`) |
+| `totk_xlate-LICENSE.txt` | the `totk_xlate` tool; d2r-mobile |
+| `dotnet-LICENSE.txt` | .NET runtime (`totk_xlate.exe`) |
+| `dotnet-THIRD-PARTY-NOTICES.txt` | third-party code in the .NET runtime |
+| `hactool-LICENSE.txt` | hactool |
+| `hactool-THIRD-PARTY-LICENSES.txt` | mbed TLS, cJSON, LZ4 and ConvertUTF (`hactool.exe`) |
+| `Apache-2.0.txt` | mbed TLS, OpenSSL, Vulkan-Headers |
+| `DearImGui-LICENSE.txt` | Dear ImGui |
+| `FidelityFX-SDK-LICENSE.txt` | AMD FidelityFX SDK |
+| `FidelityFX-FSR-LICENSE.txt` | AMD FidelityFX Super Resolution 1.0 |
+| `NVIDIA-Streamline-LICENSE.txt` | NVIDIA Streamline headers |
+| `Roboto-LICENSE.txt` | Roboto Medium |
+| `MacNativeGames-LICENSE.txt` | MacNativeGames |
+| `SDL3-LICENSE.txt` | SDL |
+| `opus-COPYING.txt` | libopus |
+| `libvpx-LICENSE.txt` | libvpx |
+| `libvpx-PATENTS.txt` | libvpx, the WebM patent grant |
+| `zstd-LICENSE.txt` | Zstandard |
+| `vulkan-headers-LICENSE.txt` | Vulkan-Headers |
+| `vulkan-loader-LICENSE.txt` | Vulkan-Loader |
+| `vulkan-memory-allocator-LICENSE.txt` | Vulkan Memory Allocator |
+| `ninja-COPYING.txt` | Ninja |
+| `llvm-mingw-LICENSE.txt` | LLVM, libc++, libunwind, compiler-rt |
+
+Kept in the component's own folder: Python (`python/LICENSE.txt`), Tcl/Tk (`python/tcl/tk9.0/demos/license.terms`), the Python packages (`*.dist-info/licenses/`), mingw-w64 and winpthreads (`llvm/x86_64-w64-mingw32/share/mingw32/COPYING*`), Roboto Condensed (`ru-patcher/data/`).
+
+### MIT licence text
+
+The components marked MIT in the tables of this file are used under this text, each with the copyright line given in its row:
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy
+> of this software and associated documentation files (the "Software"), to deal
+> in the Software without restriction, including without limitation the rights
+> to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+> copies of the Software, and to permit persons to whom the Software is
+> furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all
+> copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+> IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+> FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+> AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+> LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+> OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 ## Lumen Recast additions (this repository)
 
@@ -119,10 +176,10 @@ Not in this repository, and why:
 
 | Item | Reason |
 |---|---|
-| `ooz` (powzix/ooz, Oodle-compatible decompressor, GPLv3) and the `ooz.dll` built from it | GPLv3 would make the whole project GPLv3. Left out until the licence decision is made. |
-| `nvngx_dlss.dll` (NVIDIA DLSS) | Redistribution terms belong to NVIDIA. Not shipped. |
-| `sl.*.dll`, `nvngx_dlssg.dll` (NVIDIA Streamline and DLSS Frame Generation) | Redistribution terms belong to NVIDIA. Not shipped; the player puts their own copies next to the exe. |
-| `TOTK-Ultrawide` layout data (`tools/ultrawide_layout.py`) | Source is GPL, version not recorded. Left out until checked. `tools/make_romfs_patches.py --aspect` and `tools/make_release.py` still name it. |
+| `ooz` (powzix/ooz, Oodle-compatible decompressor, GPLv3) and the `ooz.dll` built from it | GPLv3, while this project is MIT, so no release carries it. With the player's consent the setup downloads the unmodified pyooz 0.0.8 (GPLv3 or later) from PyPI into its own `ooz/` folder and writes a file with links to the licence text and the sources beside it (`shader-prep/ooz_fetch.py`). |
+| `nvngx_dlss.dll` (NVIDIA DLSS) | NVIDIA's own licence (the NVIDIA RTX SDKs License sets conditions on distribution), not MIT. Not shipped and not downloaded by the setup; the player puts their own copy next to the exe. |
+| `sl.*.dll`, `nvngx_dlssg.dll` (NVIDIA Streamline and DLSS Frame Generation) | Not shipped; the player puts their own copies next to the exe. Only the MIT headers in `runtime/third_party/streamline/` are used; `sl_nvperf.h`, which NVIDIA excludes from the MIT licence, is not among them. |
+| `TOTK-Ultrawide` layout data (`tools/ultrawide_layout.py`) | Source is GPL, version not recorded. Left out until checked. `tools/make_romfs_patches.py --aspect` still names it; `tools/make_release.py` refuses a release that holds it. |
 | Mystery Gift card files, button icon tables | Derived from game data. Built on the user's machine only. |
 | Third-party Russian translation pack (translated menu pictures, 138 files) | Licence unknown. Not included; `ru-patcher/data/pack145.json` lists only names and hashes, so a player who has the pack can use it with `--pack`. |
 | `.githooks/`, `CONTRIBUTING.md` | Not part of this copy (`.github/` with the CI workflow is). Some tests and `tools/check_content.py` refer to them. |

@@ -83,6 +83,7 @@ jobs:
       - name: Synthetic tests
         run: |
           python tests/exefs_patches_test.py
+          python tests/release_licenses_test.py
           python tests/game_profile_test.py
           python tests/trpfd_unlist_check.py
           python tests/extract_game_romfs_test.py

@@ -75,12 +75,13 @@ runtime/              libtotkrt.a, libtotkrt-v2.a and the headers the generated 
 bin/                  totk_xlate.exe (+ totk_xlate.id), hactool.exe, SDL3.dll, libopus-0.dll, ninja.exe
 data/                 shader_list.tsv (for Z-A only a comment line: the list of the base project's game is not used);
                       pgo-<ver>.profdata + .json when an execution profile exists (building.md, "Profile-guided build")
-THIRD_PARTY_NOTICES.md
+licenses/             the licence texts of the bundled components (listed in THIRD_PARTY_NOTICES.md)
+LICENSE, THIRD_PARTY_NOTICES.md
 lumen.ini.example, VERSION  the default ini; the release string (the repository's VERSION plus the commit)
 ```
 
 - SDL3 comes from the upstream release, not MSYS2: MSYS2's DLL imports the LGPL libiconv.
-- Every bundled third-party piece gets a row in `THIRD_PARTY_NOTICES.md`.
+- Every bundled third-party piece gets a row in `THIRD_PARTY_NOTICES.md` and its licence text in the release; `make_release.py` stops on a gap (`license_problems`; `tests/release_licenses_test.py` tests it).
 - The release contains no code, data, text or assets of the game; `make_release.py` runs `tools/check_content.py` over the folder before it finishes. The execution profiles name lifted functions by address (`f_<address>`) and hold branch counts and control-flow hashes of the generated C. For Z-A the builder also checks that the files `prepare_za.py` needs are in the folder and that the bundled Python imports its modules (`check_bundle_za`).
 
 ## Switch system fonts
