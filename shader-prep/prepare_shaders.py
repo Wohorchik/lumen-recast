@@ -236,6 +236,19 @@ def code_hash(stage, control, code, length, c1):
                           struct.pack('<I', len(c1)) + c1).digest()
 
 
+def default_record(h, body):
+    """A seed-answers record for the default bind state: every texture a 2D one, float vertex inputs and colour
+    outputs (runtime/nvn_api_obj.c prog_ahead), priority 2. body is the program's seed-programs.bin entry."""
+    stage = struct.unpack_from('<I', body)[0]
+    local = [0, 0, 0]   # zero for graphics stages; compute: the control section's local size, 0 read as 1
+    if stage == 5:
+        local = [v or 1 for v in struct.unpack_from('<III', body, 12 + 32 + 0x748)]
+    answers = bytes([4]) * 32 + bytes(32 + 32 + 32 + 8) + struct.pack('<HHHIB', *local, 0, 0)
+    rec = struct.pack('<I', stage) + h + bytes(32) + answers + bytes([2])
+    assert len(rec) == ANS_REC
+    return rec
+
+
 def read_list(path):
     b = open(path, 'rb').read()
     if b[:8] != b'TOTKSANS' or struct.unpack_from('<II', b, 8) != (1, ANS_REC):
@@ -264,6 +277,8 @@ def main():
     ap.add_argument('--romfs', default=os.environ.get('TOTK_ROMFS'), help='folder with romfs.bin')
     ap.add_argument('--list', default=None, help='shader list (default <game>/data/za-shader-list.bin)')
     ap.add_argument('--ooz', default=None, help='ooz/ooz.pyd (fetched by tools/ooz_fetch.py) or an ooz.dll; default <game>/ooz/ooz.pyd')
+    ap.add_argument('--all-defaults', action='store_true',
+                    help='also prepare every shader that is not on the list, with the default bind state')
     ap.add_argument('--no-run', action='store_true', help='write the seed files only')
     ap.add_argument('--progress', default=None, help='file that always holds the latest state: "read i n", "translate", "done" or "error"')
     a = ap.parse_args()
@@ -317,12 +332,18 @@ def main():
                         c1_off, length = struct.unpack_from('<II', control, 0x700)
                         c1 = code[c1_off:length]
                         h = code_hash(stage, control, code, length, c1)
-                        if h in want and h not in progs:
+                        if (h in want or a.all_defaults) and h not in progs:
                             progs[h] = struct.pack('<III', stage, length, len(c1)) + h + control + code[:length] + c1
                 except Exception:
                     bad += 1
                 pos = d.find(b'BNSH\0\0\0\0', pos + size)
     t1 = time.monotonic()
+    found = len(want & progs.keys())
+    if a.all_defaults:
+        # every other shader of the game, translated for the default bind state: the list's records stay first
+        extra = [default_record(h, body) for h, body in progs.items() if h not in want]
+        recs += extra
+        print('%d more shaders with the default bind state (--all-defaults)' % len(extra), flush=True)
     seeds = (os.path.join(game, 'seed-programs.bin'), os.path.join(game, 'seed-answers.bin'))
     with open(seeds[0], 'wb') as f:
         f.write(b'TOTKSPRG' + struct.pack('<II', 1, 0))
@@ -333,7 +354,7 @@ def main():
         for r in recs:
             f.write(r)
     print('%d of %d listed shaders found in your game files (%d unreadable entries) in %.0f s; %d variants' %
-          (len(progs), len(want), bad, t1 - t0, len(recs)), flush=True)
+          (found, len(want), bad, t1 - t0, len(recs)), flush=True)
     if a.no_run:
         return 0
     progress('translate')
