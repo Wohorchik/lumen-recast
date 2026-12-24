@@ -1499,6 +1499,10 @@ static uint64_t p_lock(void) {
 
 // ---- pipeline cache table
 
+// Key of a compute pipeline. No padding: the table hashes and compares every byte.
+typedef struct { const GfxShader *cs; uint64_t compute; } ComputeKey;
+_Static_assert(sizeof(ComputeKey) == sizeof(const GfxShader *) + sizeof(uint64_t), "padding in ComputeKey");
+
 static Pipe *pipe_find(const void *key, size_t size, uint64_t h) {
     for (Pipe *p = pipes[h % PIPE_BUCKETS]; p; p = p->next)
         if (p->hash == h && p->key_size == size && !memcmp(p->key, key, size)) return p;
@@ -3185,7 +3189,7 @@ static void journal_mark(int slot, const GfxWarmEnt *e) {
 VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
     if (info) *info = NULL;
     if (!cs || !ensure_init()) return VK_NULL_HANDLE;
-    struct { const GfxShader *cs; uint32_t compute; } k = {cs, 1};
+    ComputeKey k = {cs, 1};
     uint64_t h = key_hash(&k, sizeof k);
     uint64_t build_ns = 0, waited = p_lock();
     Pipe *p = pipe_find(&k, sizeof k, h);
@@ -3256,7 +3260,7 @@ static uint32_t vs_union_peek(const GfxShader *vs, GfxShaderIo fin[32]) {
 }
 
 static void lb_compute(const GfxShader *cs) {
-    struct { const GfxShader *cs; uint32_t compute; } k = {cs, 1};
+    ComputeKey k = {cs, 1};
     uint64_t h = key_hash(&k, sizeof k);
     Bindings B = {0};
     const char *why = NULL;
