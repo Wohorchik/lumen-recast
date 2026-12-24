@@ -56,6 +56,7 @@ typedef struct PoolRec {
     uint8_t bufbound;                  // ever bound as a vertex, index, uniform, storage or indirect buffer
     uint8_t untracked;                 // the last dirty scan found no write watch over it
     // VRAM mirror (POOL_IMPORT, "VRAM mirror" below). mstate and mbuf change on the replay thread only.
+    uint64_t import_write;             // MS_NONE: fence of the last submission whose GPU writes went into buf
     uint8_t mstate;                    // MS_NONE until the first buffer use, then MS_ON or MS_REFUSED
     VkBuffer mbuf;                     // MS_ON: device-local copy of [import_lo, import_hi), same offsets as buf
     VmaAllocation malloc_;
@@ -1493,9 +1494,25 @@ static void mirror_sync(PoolRec *r) {
     mrep.sync_t += qpc() - t0;
 }
 
+// The fence value of the submission being recorded.
+static uint64_t recording_fence(void) {
+    uint64_t f = vk_exec_recording_fence();
+    return f ? f : vk_sync_issued() + 1;
+}
+
+// A pool's first buffer use after a GPU write of the same submission: the mirror's first copy runs before the part that
+// uses it, so it can miss a write that part records itself. Only logged, to learn whether the game does this.
+static void note_early_write(const PoolRec *r) {
+    static int logged;   // replay thread
+    if (r->mstate != MS_ON || !r->import_write || r->import_write != recording_fence() || logged >= 16) return;
+    logged++;
+    rt_log("mem: a %.1f MiB pool got its mirror after a GPU write of the same submission: the mirror may be stale",
+           (r->import_hi - r->import_lo) / 1048576.0);
+}
+
 void vk_mem_use(VkMemSpan *sp) {
     PoolRec *r = sp->pool;
-    if (r->mstate == MS_NONE) mirror_create(r);
+    if (r->mstate == MS_NONE) mirror_create(r), note_early_write(r);
     if (r->mstate != MS_ON) return;
     if (r->acc_sub != msub) mirror_sync(r);
     sp->buffer = r->mbuf;
@@ -1760,6 +1777,8 @@ static void gpu_writes(const PoolRec *r, uint64_t off, uint64_t size) {
 static void gpu_wrote(const VkMemSpan *sp, uint64_t size, int shader) {
     PoolRec *r = sp->pool;
     if (r && size) gpu_writes(r, sp->offset, size);
+    if (r && size && vk_mirror_on && r->kind == POOL_IMPORT && r->mstate == MS_NONE && sp->buffer == r->buf)
+        r->import_write = recording_fence();
     if (!r || r->mstate != MS_ON || sp->buffer != r->mbuf || !size) return;
     // A binding to the end of its pool (no size) can span hundreds of MiB: those stay copies.
     if (shader && !(sp->offset & 3) && !(size & 3) && size <= MERGE_MAX && merging() && snap_add(r, sp->offset, size))
