@@ -1,4 +1,5 @@
-# CI uses no game data: only the repository's own files, synthetic test fixtures and the pinned llvm-mingw compiler.
+# CI uses no game data: only the repository's own files, synthetic test fixtures and the pinned
+# downloads of tools/make_release.py (llvm-mingw, library headers).
 # Nothing here reads, downloads or builds anything from the game (no recomp/gen.py, no generated/, no romfs, no keys).
 name: CI
 
@@ -47,8 +48,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Install spirv-tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends spirv-tools
+      - name: Install spirv-tools, Vulkan and VMA headers
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends spirv-tools libvulkan-dev libvulkan-memory-allocator-dev
       - name: Subgroup plan and warp lane model
         run: |
           CC=gcc python tests/sg_plan_check.py
@@ -61,6 +62,9 @@ jobs:
         run: |
           python tests/spirv_scan_test.py
           python tests/spirv_scan.py --headers --val --target-env vulkan1.3
+          python tests/spirv_layers_test.py
+      - name: Shader record files
+        run: python tests/shader_records_test.py --vma /usr/include
 
   python-312:
     name: Python 3.12 tests
@@ -88,6 +92,21 @@ jobs:
           python tests/make_za_icons_test.py
           python tests/za_icons_styles_test.py
           python tests/make_za_places_test.py
+      - name: CPU helpers of the generated code and runtime parts that need no game
+        timeout-minutes: 10
+        env:
+          CC: clang
+        run: |
+          python tests/flags_check.py
+          python tests/fpform_check.py 10000
+          python tests/fcmp_cond_check.py
+          python tests/tbl_check.py
+          python tests/excl_mt.py
+          python tests/spin_waits_test.py
+          python tests/za_timing_check.py
+          python tests/unknown_check.py --cc clang
+          python tests/trpfd_merge_check.py --clang clang
+          python tests/verify_za_fps_sites_test.py
 
   python-314:
     name: Python 3.14 tests
@@ -210,3 +229,29 @@ jobs:
             build/ci-launcher/launcher-bg.png
           if-no-files-found: error
           retention-days: 3
+
+  runtime-windows:
+    name: Windows runtime build and self-checks (no game code)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Cache the pinned downloads (make_release.py checks their sha256 on every use)
+        uses: actions/cache@v4
+        with:
+          path: toolchain/release-dl
+          key: runtime-deps-${{ hashFiles('tools/make_release.py') }}
+          restore-keys: runtime-deps-
+      - name: Compile and link all of runtime/ with the release compiler and flags, run its self-checks
+        run: python tools/ci/build_runtime.py build/ci-runtime
+      - name: Mouse input and depth copy tests with the release compiler
+        shell: pwsh
+        run: |
+          $cc = (Resolve-Path "build/ci-runtime/llvm/bin/clang.exe").Path
+          python tests/mouse_input_check.py --cc $cc --deps build/ci-runtime/runtime/deps/include
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/vk_depth_copy_check.py --cc $cc --deps build/ci-runtime/runtime/deps/include
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

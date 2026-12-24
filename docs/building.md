@@ -240,10 +240,15 @@ Runtime probes are developer checks that the player's `lumen.exe` does not carry
 adds them (`tests/probes/` and the `LUMEN_PROBES` parts of the runtime), each as a mode of that `lumen.exe`:
 `--probe-cfg`, `--probe-mods`, `--probe-playtime`, `--probe-discord`, `--probe-save`, `--probe-kernel`,
 `--probe-gfx-abi`, `--probe-nvn`, `--probe-nvn-tex`, `--probe-astc` (needs a GPU), `--probe-dpi` and `--probe-window`
-(opens a window). None needs game files, except `--probe-libc`: it loads the ExeFS and compares the host versions of
-memcpy, memset, memmove, memcmp, strlen, strcmp and strncmp (`runtime/ov_libc.c`, setting `host_libc`) with the
-sdk's lifted ones on random inputs, then times both; it ends with `probe-libc: passed` when every result, register and
-byte matches.
+(opens a window). `--probe-kernel` and `--probe-save` start the game's modules and need its files, and so does
+`--probe-libc`: it loads the ExeFS and compares the host versions of memcpy, memset, memmove, memcmp, strlen, strcmp
+and strncmp (`runtime/ov_libc.c`, setting `host_libc`) with the sdk's lifted ones on random inputs, then times both;
+it ends with `probe-libc: passed` when every result, register and byte matches.
+
+CI builds the runtime without a game: `python tools\ci\build_runtime.py` (Python 3.14, Windows) downloads the pinned
+compiler and headers, compiles all of `runtime\` with the release's flags against a made-up two-module layout, links a
+`lumen.exe` that holds no game code and runs `--selftest` and the probes that need neither the game nor a GPU. It shows
+compile and link errors before a merge; it does not show that the game runs.
 
 Shaders: `.venv-py314\Scripts\python tools\shader_census.py --version <ver> --translate` extracts every Maxwell shader
 to `build\<ver>\shaders\` and runs it through the translator and `spirv-val`; failure groups go to `failures.txt`.
