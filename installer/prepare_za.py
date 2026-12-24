@@ -10,7 +10,7 @@ Steps, each stopping with its own exit code:
   3  lifting or build_game.py failed (see its output)
   4  extracting the ExeFS or RomFS from the player's files failed
   5  this PC or folder cannot hold the setup: no AVX2 (checked by LumenRecast.exe), a folder that cannot be written,
-     too little free space
+     too little free space; or another setup or update is running in the release folder (updater/folder_lock.py)
 
 Every failure also writes a short Russian explanation to logs/prepare-error.txt of --root, which the launcher shows.
 It is fixed text: never an exception's text, which could quote the player's files or keys.
@@ -41,6 +41,8 @@ Shader preparation itself runs at the game's first start (runtime/boot.c), with 
 """
 import argparse
 import hashlib
+import json
+import os
 import re
 import shutil
 import subprocess
@@ -49,7 +51,9 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+sys.path.insert(0, str(HERE.parent / 'updater'))
 import za_check  # noqa: E402
+from folder_lock import FolderBusy, FolderLock  # noqa: E402
 
 OK, MISSING, NOT_2_0_2, BUILD_FAILED, EXTRACT_FAILED, PC_PROBLEM = 0, 1, 2, 3, 4, 5
 # free space asked for before starting: with the RomFS still to extract (unpacked NSPs, RomFS, lifted code, build), and
@@ -136,6 +140,28 @@ def extract_hint(e):
                 '(прошивка не старее той, что нужна обновлению 2.0.2).')
     return ('Не удалось распаковать файлы игры. Проверьте, что выбраны сама игра, обновление 2.0.2 и свой '
             'prod.keys, и что файлы скачаны с консоли целиком.')
+
+
+def put_exefs(exefs, game_exefs, expected, move):
+    """The checked ExeFS as game_exefs, unless the same files are there. Compared by hash with expected (the file
+    za_check.write_local_expected wrote): a folder left by a stopped copy can hold main and lack or cut the rest."""
+    hashes = json.loads(Path(expected).read_text(encoding='utf-8'))['exefs_sha256']
+
+    def same(name, want):
+        p = game_exefs / name
+        return p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == want
+    if all(same(name, want) for name, want in hashes.items()):
+        return
+    part = game_exefs.with_name(game_exefs.name + '.partial')
+    if part.exists():
+        shutil.rmtree(part)
+    if move:
+        shutil.move(str(exefs), str(part))
+    else:
+        shutil.copytree(exefs, part)
+    if game_exefs.exists():
+        shutil.rmtree(game_exefs)
+    os.replace(part, game_exefs)
 
 
 def lifter_stamp(root):
@@ -269,6 +295,21 @@ def main(argv=None):
     a = ap.parse_args(argv)
 
     root = a.root.resolve()
+    lock = FolderLock(root)
+    try:
+        lock.__enter__()
+    except FolderBusy:
+        print('prepare: another setup or update is running in this folder', file=sys.stderr)
+        return fail(root, PC_PROBLEM, 'В этой папке уже идёт установка или обновление. Дождитесь её окончания и повторите.')
+    except OSError:
+        return prepare(a, root)   # a folder that cannot be written: its own check says so
+    try:
+        return prepare(a, root)
+    finally:
+        lock.__exit__()
+
+
+def prepare(a, root):
     out = (a.out or root / 'build' / 'lumen-prepare').resolve()
     work = (a.work or out / 'prepare-work').resolve()
     hactool = a.hactool or root / 'bin' / 'hactool.exe'
@@ -336,14 +377,7 @@ def main(argv=None):
 
     # ---- the game folder: exefs/ and romfs/ beside lumen.exe, where the runtime looks by default
     game_exefs = out / 'exefs'
-    if exefs_is_ours:
-        if not (game_exefs / 'main').is_file():
-            if game_exefs.exists():
-                shutil.rmtree(game_exefs)
-            shutil.move(str(exefs), str(game_exefs))
-    else:
-        if not (game_exefs / 'main').is_file():
-            shutil.copytree(exefs, game_exefs, dirs_exist_ok=True)
+    put_exefs(exefs, game_exefs, expected, move=exefs_is_ours)
     romfs = a.romfs
     if romfs is None:
         romfs = out / 'romfs'
@@ -394,8 +428,13 @@ def main(argv=None):
                 return fail(root, BUILD_FAILED, 'Не удалось подготовить код игры.')
             stamp_file.write_text(stamp, encoding='ascii')
 
-    copy_bin_payload(root, out)
-    copy_shader_payload(root, out)
+    try:
+        copy_bin_payload(root, out)
+        copy_shader_payload(root, out)
+    except OSError as e:   # the running game holds its DLLs
+        print(f'prepare: copying the runtime files failed: {e}', file=sys.stderr)
+        return fail(root, BUILD_FAILED, 'Не удалось записать файлы порта в папку игры. Закройте игру, если она '
+                    'запущена, проверьте свободное место и повторите.')
     fetch_ooz(root, out, a.ooz_consent)
 
     # ---- build lumen.exe into the game folder

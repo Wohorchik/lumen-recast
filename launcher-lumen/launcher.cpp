@@ -40,6 +40,7 @@
 #include "backends/imgui_impl_dx11.h"
 #include "backends/imgui_impl_win32.h"
 #include "backup.hpp"
+#include "cmdline.hpp"
 #include "ini.h"
 #include "input_bindings.hpp"
 #include "pad_capture.hpp"
@@ -2692,7 +2693,7 @@ static int run_headless(const std::wstring &what, const std::wstring &result) {
 // with the arguments after --prepare and returns its exit code (see prepare_start), showing why it stopped.
 static int run_prepare(int argc, wchar_t **argv) {
     std::wstring tail;
-    for (int i = 2; i < argc; i++) tail += L" \"" + std::wstring(argv[i]) + L"\"";
+    for (int i = 2; i < argc; i++) tail += L" " + quote_arg(argv[i]);
     // The Oodle decompressor for the shader warm-up is fetched from PyPI on the player's PC, with their yes (GPLv3;
     // the release does not carry it). Asked once: when ooz\ooz.pyd is already there, nothing is asked.
     if (!file_exists(g_root + L"\\build\\lumen-prepare\\ooz\\ooz.pyd")) {

@@ -29,8 +29,22 @@ failure) and the launcher reads the outcome from `updates/last-run.json` and `up
 4. Backs up each file it will replace or delete into `updates/backup-<version>-<time>/`, writes `update-state.json`
    (`applying`), replaces the files one by one (temp file + rename), deletes files the previous manifest listed and
    the new one does not, writes `installed-manifest.json` and sets the state to `done`.
+   Names are compared without case, as Windows does: `bin/SDL3.dll` that became `Bin/SDL3.dll` is one file, not a
+   deleted and a new one. Before the first change it checks that the disk can hold the backup and the new files.
 5. Any failure, or a run that died half way (found at the next start), restores the backup. `rollback` does the
-   same for the last finished update.
+   same for the last finished update; its state is `rolling-back` until it ends, so a rollback that died half way is
+   finished by the next run too. Copies are flushed to the disk before they are renamed into place.
+
+The updater trusts its own files in `updates/` no more than a manifest: every path of the journal and of
+`installed-manifest.json` passes the manifest's checks before anything is touched, and the backup must be a
+`backup-...` folder of `updates/`. When an interrupted update cannot be undone (the backup is gone or damaged) or
+`update-state.json` is unreadable, the state is `damaged` and `check` offers the latest release even at the same
+version: `apply` then puts every wrong file right. A damaged `installed-manifest.json` only means that nothing is
+deleted by the next update.
+
+One run at a time: the updater and the setup (`installer/prepare_za.py`) hold a lock on the release folder
+(`updater/folder_lock.py`, `updates/install.lock`; the system drops it when the process ends). A second one stops at
+once, changes nothing and does not write `last-run.json`.
 
 ## Files in use
 
@@ -42,7 +56,8 @@ file under the real name and lists the old one under `pending_delete` in `update
 it keeps running from the renamed file; the next run of the updater (any command but `status`) deletes what is no
 longer held. A rollback works the same way, so it can also put back the files of the python it runs from. A file that
 cannot even be renamed (opened without delete sharing) still fails the update, which is then rolled back. Manifests
-may not name `.lumen-new` or `.lumen-old` files.
+may not name `.lumen-new` or `.lumen-old` files, nor names Windows does not keep as written (`CON`, `nul.txt`, a dot
+or a space at the end).
 
 ## Never touched
 

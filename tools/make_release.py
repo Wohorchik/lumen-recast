@@ -700,7 +700,7 @@ def check_folder(out):
 ZA_BUNDLE = [
     'LumenRecast.exe', 'python/python.exe', 'VERSION', 'LICENSE', 'THIRD_PARTY_NOTICES.md',
     'licenses/Ryujinx-LICENSE.txt', 'licenses/DearImGui-LICENSE.txt', 'licenses/ninja-COPYING.txt',
-    'installer/prepare_za.py', 'installer/za_check.py',
+    'installer/prepare_za.py', 'installer/za_check.py', 'updater/lumen_updater.py', 'updater/folder_lock.py',
     'tools/build_game.py', 'tools/game_profile.py', 'tools/za_recon.py', 'tools/extract_game_romfs.py', 'tools/extract.py',
     'tools/za_dlc.py', 'tools/make_za_icons.py', 'tools/make_za_places.py', 'tools/za_trpfs.py', 'tools/button_icons.py',
     'tools/ncz.py', 'tools/romfs_index.py', 'tools/vendor/macnativegames/extract_exefs.py',

@@ -273,8 +273,12 @@ def quality_check(files: dict[str, bytes], extra: list[str]) -> list[str]:
     return problems
 
 
+PLACEHOLDER_RE = re.compile(r'<(?:userprofile|localappdata|appdata|temp|tmp|install|user|unc|token)>')
+
+
 def contains_user_text(text: str, extra: list[str]) -> bool:
-    lowered = text.lower()
+    # scrub_text's own words are no hit: with the Windows user name "User" every scrubbed path holds "<user>"
+    lowered = PLACEHOLDER_RE.sub('', text).lower()
     return any(n.lower() in lowered for n in user_names() + extra)
 
 

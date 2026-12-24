@@ -85,6 +85,7 @@ jobs:
           python tests/pack_shader_cache_test.py
           python tests/report_collect_test.py
           python tests/updater_test.py
+          python tests/prepare_za_test.py
           python tests/make_za_icons_test.py
           python tests/za_icons_styles_test.py
           python tests/make_za_places_test.py
@@ -136,6 +137,10 @@ jobs:
           & "$env:RUNNER_TEMP/test_ini.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_backup.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $clang -std=c++17 -static tests/test_cmdline.cpp -lshell32 -o "$env:RUNNER_TEMP/test_cmdline.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/test_cmdline.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $clang -std=c++17 -static tests/test_slots.cpp slots/slots.cpp slots/save_importer.cpp slots/za_check.cpp slots/save_fs.cpp slots/save_tx.cpp slots/zip.cpp -o "$env:RUNNER_TEMP/test_slots.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -199,6 +204,13 @@ jobs:
           if ($out -notmatch "BaseThreadInitThunk") { Write-Host "FAIL: hang dump - the stack walk does not reach the thread start"; exit 1 }
       - name: Report collector tests on Windows (ANSI code page)
         run: python tests/report_collect_test.py
+      - name: Updater and setup tests on Windows (files in use, names without case, the folder lock)
+        run: |
+          python -m pip install cryptography==50.0.2
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/updater_test.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/prepare_za_test.py
       - name: Gamepad on SDL virtual controllers (runtime/input_gamepad_sdl.c, pinned SDL3)
         run: python tools/ci/input_sdl_check.py build/ci-launcher
       - name: Upload launcher

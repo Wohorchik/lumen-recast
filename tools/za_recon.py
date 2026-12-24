@@ -113,12 +113,16 @@ def extract_exefs(container, keys, work, tag, update):
     if (out / 'main').is_file() and (out / 'main.npdm').is_file():
         say(f'{tag}: ExeFS already extracted in {out}')
         return out
-    if out.exists():
-        raise SystemExit(f'{out} exists but is incomplete; delete it and run again')
+    # written beside its place and renamed once complete: a run stopped half way must not leave a folder that looks like
+    # an extraction, nor one that stops every later run
+    part = out.with_name('exefs.partial')
+    for leftover in (out, part):
+        if leftover.exists():
+            shutil.rmtree(leftover)
     import extract_exefs as vendor
     say(f'{tag}: extracting ExeFS from {Path(container).name}')
     argv, original = sys.argv, vendor.program_nca
-    sys.argv = ['extract_exefs.py', str(container), '--keys', str(keys), '--output', str(out)] + (
+    sys.argv = ['extract_exefs.py', str(container), '--keys', str(keys), '--output', str(part)] + (
         ['--update'] if update else [])
     vendor.program_nca = any_title_program_nca
     try:
@@ -126,6 +130,7 @@ def extract_exefs(container, keys, work, tag, update):
             vendor.main()
     finally:
         sys.argv, vendor.program_nca = argv, original
+    part.rename(out)
     say(f'{tag}: ExeFS in {out}')
     return out
 

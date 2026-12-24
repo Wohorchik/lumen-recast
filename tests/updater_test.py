@@ -396,6 +396,158 @@ class Tests(unittest.TestCase):
         self.assertEqual(u2.state()['status'], 'rolled-back')
         self.assertEqual(st['status'], 'done')
 
+    def test_case_change_keeps_the_new_file(self):
+        """bin/SDL3.dll of the old release and Bin/SDL3.dll of the new one are one file on Windows."""
+        u = self.w.updater()
+        self.w.publish('0.2.0', {'VERSION': '0.2.0', 'bin/SDL3.dll': 'one', 'bin/same.dll': 'same', 'bin/gone.dll': 'x'})
+        u.apply()
+        self.w.publish('0.3.0', {'VERSION': '0.3.0', 'Bin/SDL3.dll': 'two', 'Bin/same.dll': 'same'})
+        r = u.apply()
+        self.assertEqual(r['removed'], 1)   # bin/gone.dll only
+        self.assertEqual((self.w.root / 'Bin/SDL3.dll').read_text(), 'two')
+        self.assertEqual((self.w.root / 'Bin/same.dll').read_text(), 'same')
+        self.assertFalse((self.w.root / 'bin/gone.dll').exists())
+        u.rollback()
+        self.assertEqual((self.w.root / 'bin/SDL3.dll').read_text(), 'one')
+        self.assertEqual((self.w.root / 'bin/same.dll').read_text(), 'same')
+
+    def interrupt(self, u, after):
+        """The process dies (nothing is caught) at the file number `after` that u puts in place."""
+        put, calls = u._put, []
+
+        def dying(src, t):
+            calls.append(t)
+            if len(calls) > after:
+                raise KeyboardInterrupt
+            put(src, t)
+        u._put = dying
+
+    def test_interrupted_rollback_is_finished(self):
+        for again in ('check', 'rollback'):
+            with self.subTest(again), tempfile.TemporaryDirectory() as t:
+                w = World(t)
+                for n in ('a', 'b', 'c'):
+                    (w.root / n).write_text('old')
+                (w.root / 'VERSION').write_text('0.1.0')
+                w.publish('0.2.0', {'a': 'new', 'b': 'new', 'c': 'new', 'VERSION': '0.2.0'})
+                u = w.updater()
+                u.apply()
+                self.interrupt(u, 1)
+                with self.assertRaises(KeyboardInterrupt):
+                    u.rollback()
+                self.assertEqual(u.state()['status'], 'rolling-back')
+                r = getattr(w.updater(), again)()
+                self.assertEqual(r.get('version', r.get('current')), '0.1.0')
+                self.assertEqual([(w.root / n).read_text() for n in 'abc'], ['old'] * 3)
+                self.assertEqual(w.updater().state()['status'], 'rolled-back')
+
+    def test_interrupted_apply_is_undone(self):
+        u = self.w.updater()
+        self.interrupt(u, 1)
+        with self.assertRaises(KeyboardInterrupt):
+            u.apply()
+        self.assertEqual(u.state()['status'], 'applying')
+        self.assertTrue(self.w.updater().check()['update_available'])
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.assertEqual((self.w.root / 'tools/a.py').read_text(), 'old-a')
+        self.data_intact()
+
+    def edit_journal(self, u, change):
+        p = u.dir / u.state()['backup'] / 'journal.json'
+        j = json.loads(p.read_text())
+        change(j)
+        p.write_text(json.dumps(j))
+
+    def test_journal_paths_are_checked(self):
+        outside = self.w.tmp / 'outside.txt'
+        outside.write_text('mine')
+        for bad in ('../outside.txt', 'lumen.ini', 'profile/save/slot0.sav', str(outside), 5, None):
+            u = self.w.updater()
+            u.dir.mkdir(exist_ok=True)
+            if u.state().get('status') != 'done':
+                u.apply()
+            self.edit_journal(u, lambda j: j['entries'].append({'path': bad, 'existed': False}))
+            with self.assertRaises(lu.UpdateError, msg=bad):
+                u.rollback()
+            self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'new-exe')   # nothing half done
+            self.assertEqual(outside.read_text(), 'mine')
+            self.data_intact()
+            self.edit_journal(u, lambda j: j['entries'].pop())
+
+    def test_backup_folder_stays_inside_updates(self):
+        u = self.w.updater()
+        u.apply()
+        for bad in ('../profile', 'backup-/../../x', '', 7, 'staging'):
+            u._write_state(backup=bad)
+            with self.assertRaises(lu.UpdateError, msg=bad):
+                u.rollback()
+
+    def test_damaged_state_installs_again(self):
+        """An interrupted update whose backup is lost, or an unreadable state file: the same version is offered again."""
+        u = self.w.updater()
+        u.apply()
+        for how in ('state', 'journal'):
+            (self.w.root / 'tools/a.py').write_text('half')
+            if how == 'state':
+                u.state_path.write_text('{"status": "appl')
+            else:
+                u._write_state(status='applying')
+                (u.dir / u.state()['backup'] / 'journal.json').write_text('')
+            self.assertTrue(u.check()['update_available'], how)
+            self.assertEqual(u.apply()['status'], 'updated')
+            self.assertEqual((self.w.root / 'tools/a.py').read_text(), 'new-a')
+            self.assertFalse(u.check()['update_available'])
+        self.data_intact()
+
+    def test_damaged_installed_manifest_deletes_nothing(self):
+        u = self.w.updater()
+        u.apply()
+        self.w.publish('0.3.0', {'LumenRecast.exe': 'v3', 'VERSION': '0.3.0'})
+        for text in ('', '[1]', '{"version": "0.2.0", "files": [{"path": "../x"}]}'):
+            u.installed_path.write_text(text)
+            self.assertEqual(u.check()['current'], '0.2.0')   # from VERSION
+        self.assertEqual(u.apply()['removed'], 0)
+        self.assertTrue((self.w.root / 'tools/a.py').is_file())
+
+    def test_second_run_is_refused(self):
+        u = self.w.updater()
+        plain, seen = u.fetch, []
+
+        def fetch(url, dest=None, limit=0):
+            if dest is not None:
+                for cmd in ('check', 'apply', 'rollback', 'cleanup'):
+                    with self.assertRaises(lu.UpdateBusy):
+                        getattr(self.w.updater(), cmd)()
+                code = subprocess.run([sys.executable, str(ROOT / 'updater' / 'lumen_updater.py'), '--root',
+                                       str(self.w.root), 'rollback'], stdout=subprocess.DEVNULL).returncode
+                seen.append(code)
+            return plain(url, dest, limit)
+        u.fetch = fetch
+        self.assertEqual(u.apply()['status'], 'updated')
+        self.assertEqual(seen, [1])
+        self.assertFalse((u.dir / 'last-run.json').exists())   # left to the run that holds the folder
+        self.assertEqual(u.rollback()['status'], 'rolled-back')   # the lock is free again
+
+    def test_windows_names_refused(self):
+        for bad in ('CON', 'x/nul.txt', 'a/Com1', 'LPT9.log', 'lumen.ini.', 'profile./a', 'mods /a', 'a?b', 'a\tb', 'a|b'):
+            with self.assertRaises(lu.UpdateError, msg=bad):
+                lu.check_rel(bad)
+        for good in ('console.py', 'com/a', 'com10.txt', 'llvm/include/c++/v1/__config', '.gitignore', 'a b/c.d.e'):
+            lu.check_rel(good)
+
+    def test_no_space_is_known_before_any_change(self):
+        u = self.w.updater()
+        real = lu.shutil.disk_usage
+        lu.shutil.disk_usage = lambda p: type(real(p))(100, 99, 1)
+        try:
+            with self.assertRaises(lu.UpdateError) as e:
+                u.apply()
+        finally:
+            lu.shutil.disk_usage = real
+        self.assertEqual(str(e.exception), lu.NO_SPACE)
+        self.assertEqual(list(u.dir.glob('backup-*')), [])
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+
     def test_rebuild_and_cache_flags(self):
         u = self.w.updater()
         u.apply()

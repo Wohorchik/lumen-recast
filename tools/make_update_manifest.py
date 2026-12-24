@@ -35,6 +35,7 @@ def keygen(private, public):
         sys.exit(f'{private} exists; refusing to overwrite a key')
     k = Ed25519PrivateKey.generate()
     pem = k.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    Path(private).parent.mkdir(parents=True, exist_ok=True)
     Path(private).write_bytes(pem)
     pub = k.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
     Path(public).write_text(base64.b64encode(pub).decode() + '\n', encoding='ascii')
