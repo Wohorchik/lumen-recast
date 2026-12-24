@@ -236,17 +236,36 @@ def code_hash(stage, control, code, length, c1):
                           struct.pack('<I', len(c1)) + c1).digest()
 
 
-def default_record(h, body):
-    """A seed-answers record for the default bind state: every texture a 2D one, float vertex inputs and colour
-    outputs (runtime/nvn_api_obj.c prog_ahead), priority 2. body is the program's seed-programs.bin entry."""
+# Texture types (runtime/gfx.h GFX_TEX_*, 0x20: depth compare) of the slots that the game's lit materials bind the same
+# way: 2D array 16, cubes 22 and 23, depth array 24, depth 2D 28; images 1 and 2 are 2D arrays. Seen in 596 of 604
+# fragment records of one play. Slot 10 is a 2D texture in most of them and a cube in the others.
+SCENE_TEX = {16: 5, 22: 9, 23: 9, 24: 5 | 0x20, 28: 4 | 0x20}
+
+
+def default_records(h, body):
+    """Seed-answers records, priority 2, for a shader that is not on the list: the default bind state (every texture a
+    2D one, float vertex inputs and colour outputs, runtime/nvn_api_obj.c prog_ahead) and, for a fragment shader, the
+    lit-material state as well. Answers outside a shader's use mask are dropped by the runtime, so a shader without
+    those slots is translated once. body is the program's seed-programs.bin entry."""
     stage = struct.unpack_from('<I', body)[0]
     local = [0, 0, 0]   # zero for graphics stages; compute: the control section's local size, 0 read as 1
     if stage == 5:
         local = [v or 1 for v in struct.unpack_from('<III', body, 12 + 32 + 0x748)]
-    answers = bytes([4]) * 32 + bytes(32 + 32 + 32 + 8) + struct.pack('<HHHIB', *local, 0, 0)
-    rec = struct.pack('<I', stage) + h + bytes(32) + answers + bytes([2])
-    assert len(rec) == ANS_REC
-    return rec
+    states = [({}, False)]
+    if stage == STAGE['ps']:
+        states += [(SCENE_TEX, True), ({**SCENE_TEX, 10: 9}, True)]
+    out = []
+    for tex, images in states:
+        t, img = bytearray([4]) * 32, bytearray(32)
+        for slot, kind in tex.items():
+            t[slot] = kind
+        if images:
+            img[1] = img[2] = 5
+        answers = bytes(t + img) + bytes(32 + 32 + 8) + struct.pack('<HHHIB', *local, 0, 0)
+        rec = struct.pack('<I', stage) + h + bytes(32) + answers + bytes([2])
+        assert len(rec) == ANS_REC
+        out.append(rec)
+    return out
 
 
 def read_list(path):
@@ -341,9 +360,9 @@ def main():
     found = len(want & progs.keys())
     if a.all_defaults:
         # every other shader of the game, translated for the default bind state: the list's records stay first
-        extra = [default_record(h, body) for h, body in progs.items() if h not in want]
+        extra = [r for h, body in progs.items() if h not in want for r in default_records(h, body)]
         recs += extra
-        print('%d more shaders with the default bind state (--all-defaults)' % len(extra), flush=True)
+        print('%d more variants for the shaders not on the list (--all-defaults)' % len(extra), flush=True)
     seeds = (os.path.join(game, 'seed-programs.bin'), os.path.join(game, 'seed-answers.bin'))
     with open(seeds[0], 'wb') as f:
         f.write(b'TOTKSPRG' + struct.pack('<II', 1, 0))
