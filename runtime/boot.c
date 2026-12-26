@@ -439,7 +439,9 @@ static void prep_splash_start(void) {
     memset(&s, 0, sizeof s);
     snprintf(s.progress_file, sizeof s.progress_file, "%s/prep-progress.txt", dir);
     remove(s.progress_file);
-    const char *argv[] = {py, script, "--game", dir, "--romfs", romfs, "--progress", s.progress_file, NULL};
+    // --exefs: the main module holds shaders too, and it need not be in <game>/exefs.
+    const char *argv[] = {py, script, "--game", dir, "--romfs", romfs, "--progress", s.progress_file,
+                          "--exefs", rt_config()->exefs, NULL};
     if (!plat_spawn(argv, dir)) {
         rt_log("prep: cannot start python for the shader preparation; the game starts without it");
         return;
