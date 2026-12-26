@@ -186,7 +186,9 @@ void vk_mvprev_frame(void) {
             P.timed = rt_knob("MVOBJ_TIMES", "0");
         }
     }
-    int on = P.knob && cfg_bool("TOTK_DLAA");
+    // Z-A has no per-object pass (vk_dlaa.c mv_pass), so nothing would read the blocks: no tables and no extra copies in
+    // the uniform snapshot. TOTK_MVPREV_CHECK keeps them for its summary.
+    int on = P.knob && cfg_bool("TOTK_DLAA") && (P.bytes[0] || !vk_dlaa_camera_za());
     if (on != (P.on > 0)) {
         P.on = on ? 1 : -1;
         if (P.t[0]) memset(P.t[0], 0, TABLE * sizeof(Seen)), memset(P.t[1], 0, TABLE * sizeof(Seen));
