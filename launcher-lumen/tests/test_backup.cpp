@@ -1,5 +1,7 @@
 // Checks backup_saves (backup.hpp) in a folder of its own under the working directory.
 // Build and run from launcher-lumen/: x86_64-w64-mingw32-clang++ -std=c++17 -static tests/test_backup.cpp -o test_backup.exe
+#include <windows.h>
+
 #include "../backup.hpp"
 
 static int fails;
@@ -41,6 +43,27 @@ int main() {
     CHECK(backup_saves(profile, "3", "20260101-000002", &made, &err) && !made.empty() &&
               fs::file_size(made / L"save-tx" / L"ready-1" / L"main") == 4,
           "a save still waiting in save-tx is copied");
+    // another program holds files of the folders the game never loads: the copy is still made, and the game can start
+    fs::create_directories(profile / L"save" / L"slot");
+    put(profile / L"save" / L"slot" / L"main", "abc");
+    HANDLE held[3];
+    const wchar_t *names[3] = {L"work", L"new-2", L"new"};
+    for (int i = 0; i < 3; i++) {
+        fs::create_directories(profile / L"save-tx" / names[i]);
+        put(profile / L"save-tx" / names[i] / L"main", "half");
+        held[i] = CreateFileW((profile / L"save-tx" / names[i] / L"main").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                              0, nullptr);
+    }
+    CHECK(backup_saves(profile, "4", "20260101-000003", &made, &err) && !made.empty() &&
+              fs::exists(made / L"save-tx" / L"ready-1" / L"main") && fs::exists(made / L"save" / L"slot" / L"main") &&
+              !fs::exists(made / L"save-tx" / L"work") && !fs::exists(made / L"save-tx" / L"new-2") &&
+              !fs::exists(made / L"save-tx" / L"new"),
+          "held copies the game never loads do not stop the backup");
+    fs::remove_all(profile / L"save");
+    CHECK(!backup_saves(profile, "5", "20260101-000004", &made, &err) &&
+              !fs::exists(profile / L"backups" / L"save-20260101-000004"),
+          "a held save-tx/new with no save beside it may be the save: no copy, no start");
+    for (HANDLE h : held) CloseHandle(h);
     fs::remove_all(root);
     printf("%s\n", fails ? "FAILED" : "passed");
     return fails != 0;
