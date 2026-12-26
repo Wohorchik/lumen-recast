@@ -82,6 +82,7 @@ static void step_store(float seconds) {
 }
 
 static void frame_limit_live(void);
+static int za_on;        // Z-A 2.0.2 (set before the guest runs)
 static int za_highfps;   // TOTK_ZA_HIGHFPS=1 on Z-A 2.0.2 (experimental): the frame limit may go above 60
 static double za_effective_hz(double requested);
 
@@ -149,7 +150,7 @@ static void frame_limit_live(void) {
     if (fps60_set == -2) fps60_set = rt_patch_set("fps60");
     if (fps60_set >= 0) rt_patch_switch(fps60_set, hz != 30);
     if ((hz > 60 || hz == 0) && !step_word && !za_highfps)
-        rt_log("frame rate: limits above 60 need the real-time step (TOTK_REALTIME=1); 60 fps");
+        rt_log("frame rate: limits above 60 need %s; 60 fps", za_on ? "za_highfps = 1 (read at start)" : "the real-time step (TOTK_REALTIME=1)");
     else if (hz) rt_log("frame rate: limit %d fps", hz);
     else if (gfx_window_refresh_hz() > 0) rt_log("frame rate: limit at the monitor's refresh rate (%.3f Hz now)", gfx_window_refresh_hz());
     else rt_log("frame rate: limit at the monitor's refresh rate (60 until the window measures it)");
@@ -462,7 +463,6 @@ static uint64_t za_world_step(uint64_t display_ns) {
 #define ZA_STEP_TABLE ZA_STEP60
 #define ZA_CH_MAX 64
 #define ZA_IDX_MAX 8
-static int za_on;   // Z-A 2.0.2 (set before the guest runs)
 static int za_trace_on;   // TOTK_ZA_TRACE_JSONL is set
 static _Atomic uint64_t za_ch_calls[ZA_CH_MAX][ZA_IDX_MAX];
 static _Atomic uint64_t za_ch_bad;
