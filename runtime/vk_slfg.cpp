@@ -269,6 +269,7 @@ static struct {
     // what DLSS-G reports (slDLSSGGetState, each present): the frames it put on screen, against the rendered ones
     uint64_t shown, rendered, t0;
     uint64_t log_shown, log_rendered, log_t0, status_or;
+    uint64_t log_paused;                 // paused since the last framegen: line
     volatile float shown_fps;
     sl::FrameToken *token;               // the frame being presented (slfg_frame -> slfg_present_mark)
     uint32_t index;
@@ -328,6 +329,7 @@ static void markers_no_inputs(sl::ViewportHandle vp) {
         r = slDLSSGSetOptions(vp, o);
         if (r != sl::Result::eOk) fg_fail("slDLSSGSetOptions (off)", r);
         F.on = 0, F.options_set = 0;
+        F.log_paused++;
         if (F.paused++ < 4) rt_log("framegen: paused for a frame without inputs");
     }
 }
@@ -426,10 +428,10 @@ static void count_shown(void) {
     }
     if (now - F.log_t0 >= 10000) {
         double s = (double)(now - F.log_t0) / 1000.0;
-        rt_log("framegen: %.1f frames shown per second for %.1f rendered (%.2f each), DLSS-G %s, status %#llx", F.log_shown / s,
+        rt_log("framegen: %.1f frames shown per second for %.1f rendered (%.2f each), DLSS-G %s, status %#llx, paused %llu times", F.log_shown / s,
                F.log_rendered / s, F.log_rendered ? (double)F.log_shown / (double)F.log_rendered : 0.0, F.on ? "on" : "paused",
-               (unsigned long long)F.status_or);
-        F.log_shown = F.log_rendered = F.status_or = 0, F.log_t0 = now;
+               (unsigned long long)F.status_or, (unsigned long long)F.log_paused);
+        F.log_shown = F.log_rendered = F.status_or = F.log_paused = 0, F.log_t0 = now;
     }
 }
 

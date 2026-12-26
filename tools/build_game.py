@@ -1110,11 +1110,29 @@ def main():
         return
     for dll in dlls:   # dynamic SDL3 (zlib) and its libiconv (LGPL, unmodified DLL), found next to lumen.exe
         shutil.copy2(dll, exe.parent / dll.name)
+    write_build_info(exe)
     sections, image = pe_sections(exe) if WIN else elf_sections(exe)
     print(f'{below_root(exe)}: file {mib(exe.stat().st_size)}, '
           f'image {mib(image)}; ' + ', '.join(f'{k} {mib(v)}' for k, v in sections.items() if k.startswith('.') and v))
     if image > 3 * GiB // 2:
         print('build_game: warning: image over 1.5 GiB; RIP-relative code reaches only 2 GiB', file=sys.stderr)
+
+
+def write_build_info(exe):
+    """BUILD-INFO.json next to the exe: which commit it was built from. Skipped outside a git checkout."""
+    def git(*cmd):
+        return subprocess.check_output(['git', '-C', str(ROOT), *cmd], text=True, stderr=subprocess.DEVNULL).strip()
+    path = exe.parent / 'BUILD-INFO.json'
+    path.unlink(missing_ok=True)   # never leave the previous build's commit next to a new exe
+    try:
+        if not (ROOT / '.git').exists():
+            return
+        info = dict(commit=git('rev-parse', 'HEAD'), tree=git('rev-parse', 'HEAD^{tree}'), repo=str(ROOT),
+                    dirty=bool(git('status', '--porcelain', '--untracked-files=no')), exe=exe.name,
+                    exe_size=exe.stat().st_size)
+    except (OSError, subprocess.CalledProcessError):
+        return
+    path.write_text(json.dumps(info, indent=1), encoding='utf-8')
 
 
 if __name__ == '__main__':
