@@ -21,8 +21,9 @@ import make_release as release  # noqa: E402
 
 MODULES = [('main', 0x7000000000), ('sdk', 0x7000200000)]   # name, base; recomp/layout.py puts bases 2 MiB apart
 SIZE = 0x4000
-# --probe-kernel and --probe-save start the game's modules, --probe-astc needs a GPU, --probe-window a desktop
-CHECKS = ['--selftest', '--probe-cfg', '--probe-mods', '--probe-playtime', '--probe-gfx-abi', '--probe-nvn',
+# --probe-kernel starts the game's modules, --probe-astc needs a GPU, --probe-window a desktop
+CHECKS = ['--selftest', '--probe-cfg', '--probe-mods', '--probe-playtime', '--probe-save',
+          '--probe-gfx-abi', '--probe-nvn',
           '--probe-nvn-tex']
 
 

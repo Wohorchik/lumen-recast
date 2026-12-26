@@ -1954,6 +1954,7 @@ static void probe_storage(void) {
 
 // --probe-save: the storage and save transaction checks; needs no game files.
 int probe_save(void) {
+    romfs_leave_out();
     fs_init();
     for (int i = 0; i < NPROBE; i++) {
         GuestFn fn = hostfn_override(probe_symbols[i]);

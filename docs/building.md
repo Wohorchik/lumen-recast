@@ -241,7 +241,7 @@ Runtime probes are developer checks that the player's `lumen.exe` does not carry
 adds them (`tests/probes/` and the `LUMEN_PROBES` parts of the runtime), each as a mode of that `lumen.exe`:
 `--probe-cfg`, `--probe-mods`, `--probe-playtime`, `--probe-discord`, `--probe-save`, `--probe-kernel`,
 `--probe-gfx-abi`, `--probe-nvn`, `--probe-nvn-tex`, `--probe-astc` (needs a GPU), `--probe-dpi` and `--probe-window`
-(opens a window). `--probe-kernel` and `--probe-save` start the game's modules and need its files, and so does
+(opens a window). `--probe-kernel` starts the game's modules and needs its files, and so does
 `--probe-libc`: it loads the ExeFS and compares the host versions of memcpy, memset, memmove, memcmp, strlen, strcmp
 and strncmp (`runtime/ov_libc.c`, setting `host_libc`) with the sdk's lifted ones on random inputs, then times both;
 it ends with `probe-libc: passed` when every result, register and byte matches.
