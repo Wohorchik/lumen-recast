@@ -841,9 +841,11 @@ static const GfxShader *shader_for(VkExec *ex, int st, int *present, int *pendin
         }
     }
     int gs = st == NVN_STAGE_VS ? GFX_STAGE_VS : st == NVN_STAGE_FS ? GFX_STAGE_FS : GFX_STAGE_CS;
+    uint64_t t0 = perf_begin();
     const GfxShader *s = await ? gfx_shader_await(gs, ctl, code, len, &a)
                        : pending && (vk_pipeline_async_on() || a.mvprev) ? gfx_shader_get_async(gs, ctl, code, len, &a, pending)
                                                            : gfx_shader_get(gs, ctl, code, len, NULL, &a);
+    perf_stall(STALL_XLATE, kern_now_ns() - t0, s ? gfx_shader_key(s) : NULL, NULL);
     if (pending && *pending) return NULL;
     if (s) slot_mask_learn(serial, st, s);
     if (!s) warn_once(W_SHADER, "a stage %d shader of program %llu failed to translate: draws with it are skipped", st,

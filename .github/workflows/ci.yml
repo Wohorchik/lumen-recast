@@ -65,6 +65,8 @@ jobs:
           python tests/spirv_layers_test.py
       - name: Shader record files
         run: python tests/shader_records_test.py --vma /usr/include
+      - name: Compute pipeline builds and stall lines
+        run: CC=clang python tests/compute_build_check.py
 
   python-312:
     name: Python 3.12 tests

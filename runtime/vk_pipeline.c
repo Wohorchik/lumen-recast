@@ -308,7 +308,7 @@ typedef struct Pipe {
     uint64_t hash;
     VkPipeInfo info;
     VkPipeBinding *bindings;
-    int building;                      // a background job owns info.pipeline (under P.lock)
+    int building;                      // a background job, or a compute build (vk_pipeline_compute), owns info.pipeline (under P.lock)
     struct Job *job;                   // that job while building
     const struct Layout *lay;          // graphics: the layout it was entered with
     VkPipeline fast;                   // GPL: the fast-linked pipeline (kept until shutdown: recorded draws use it)
@@ -1488,7 +1488,20 @@ static uint32_t vs_outs(const GfxShader *vs, const GfxShader *fs, GfxShaderIo io
     return mask;
 }
 
+// Takes P.lock for a draw or dispatch; the ns it waited (0, and no clock read, when it was free), for perf_stall once the
+// lock is released.
+static uint64_t p_lock(void) {
+    if (plat_mutex_trylock(&P.lock)) return 0;
+    uint64_t t0 = kern_now_ns();
+    plat_mutex_lock(&P.lock);
+    return kern_now_ns() - t0;
+}
+
 // ---- pipeline cache table
+
+// Key of a compute pipeline. No padding: the table hashes and compares every byte.
+typedef struct { const GfxShader *cs; uint64_t compute; } ComputeKey;
+_Static_assert(sizeof(ComputeKey) == sizeof(const GfxShader *) + sizeof(uint64_t), "padding in ComputeKey");
 
 static Pipe *pipe_find(const void *key, size_t size, uint64_t h) {
     for (Pipe *p = pipes[h % PIPE_BUCKETS]; p; p = p->next)
@@ -2157,7 +2170,7 @@ static VkPipeline gpl_link(const VkPipeState *s, const GKey *k, const Layout *lc
 // shaders (gfx_shader_get results) live for the process, layouts too. Workers call vkCreateGraphicsPipelines
 // without P.lock: P.cache is created without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver
 // synchronises the builds among themselves. vk_pipeline_save still keeps them apart from vkGetPipelineCacheData (see
-// cache_use). Compute pipelines stay synchronous: a skipped
+// cache_use). Compute pipelines stay synchronous (vk_pipeline_compute): a skipped
 // dispatch can change what the game computes.
 //
 // Two queues: draws' misses (A.head) and the boot prebuild (A.low, see "pipeline keys" below). Workers take the low
@@ -2734,7 +2747,7 @@ static VkPipeline graphics(const VkPipeState *s, const VkPipeInfo **info, int as
     GKey k;
     gkey_fill(s, &k);
     uint64_t h = key_hash(&k, sizeof k);
-    plat_mutex_lock(&P.lock);
+    uint64_t waited = p_lock();
     Pipe *p = pipe_find(&k, sizeof k, h);
     int queued;
     if (p) {
@@ -2798,6 +2811,7 @@ static VkPipeline graphics(const VkPipeState *s, const VkPipeInfo **info, int as
     if (wait) P.stats.pending_skips++;
     VkPipeline pipe = p ? p->info.pipeline : VK_NULL_HANDLE;
     plat_mutex_unlock(&P.lock);
+    perf_stall(STALL_PIPE_LOCK, waited, NULL, NULL);
     if (wait) {
         perf_count(PERF_CNT_PIPE_SKIP);
         if (pending) *pending = 1;
@@ -3172,14 +3186,30 @@ static void journal_mark(int slot, const GfxWarmEnt *e) {
     plat_file_pwrite(SK.journal, rec, sizeof rec, (uint64_t)slot * JR_SLOT);
 }
 
+// TOTK_COMPUTE_UNLOCKED=1: a compute miss is entered as building and built with P.lock released, as the graphics builds
+// are, so workers publish and other threads look up meanwhile; a second request for the same shader waits on done_cv for
+// that one build. The dispatch still waits for its pipeline: a skipped one can change what the game computes. A failed
+// build is entered as VK_NULL_HANDLE and wakes the waiters too. At exit the process ends under a running build, as under
+// the workers' (the exit save takes cache_use, so it waits for the driver call first). 0 (default): built under P.lock.
+static int compute_unlocked(void) {
+    static int on = -1;                // under P.lock
+    if (on < 0) on = rt_knob("COMPUTE_UNLOCKED", "0") != 0;
+    return on;
+}
+
 VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
     if (info) *info = NULL;
     if (!cs || !ensure_init()) return VK_NULL_HANDLE;
-    struct { const GfxShader *cs; uint32_t compute; } k = {cs, 1};
+    ComputeKey k = {cs, 1};
     uint64_t h = key_hash(&k, sizeof k);
-    plat_mutex_lock(&P.lock);
+    uint64_t build_ns = 0, waited = p_lock();
     Pipe *p = pipe_find(&k, sizeof k, h);
     if (p) {
+        if (p->building) {
+            uint64_t p0 = perf_begin();
+            while (p->building) plat_cond_wait(&done_cv, &P.lock);
+            perf_end(PERF_PIPE, p0);
+        }
         P.stats.hits++;
     } else {
         const char *why = NULL;
@@ -3187,9 +3217,18 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
         Layout *l = compute_layout(cs, &B, &why);
         VkPipeline pipe = VK_NULL_HANDLE;
         if (!why) {
+            if (compute_unlocked() && (p = pipe_add(&k, sizeof k, h, VK_NULL_HANDLE, l, &B, VK_PIPELINE_BIND_POINT_COMPUTE, 0))) {
+                p->building = 1;
+                plat_mutex_unlock(&P.lock);
+            }
             uint64_t p0 = perf_begin();
             pipe = compute_create(cs, l);
+            build_ns = kern_now_ns() - p0;
             perf_end(PERF_PIPE, p0);
+            if (p) {
+                uint64_t again = p_lock();
+                if (again > waited) waited = again;
+            }
             if (!pipe) why = "pipeline creation failed";
         }
         if (why) {
@@ -3199,9 +3238,16 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
             P.stats.compute++;
             LB.cs_draw++;
         }
-        p = pipe_add(&k, sizeof k, h, pipe, l, l ? &B : NULL, VK_PIPELINE_BIND_POINT_COMPUTE, 0);
+        if (p) {
+            p->info.pipeline = pipe, p->building = 0;
+            plat_cond_broadcast(&done_cv);
+        } else {
+            p = pipe_add(&k, sizeof k, h, pipe, l, l ? &B : NULL, VK_PIPELINE_BIND_POINT_COMPUTE, 0);
+        }
     }
     plat_mutex_unlock(&P.lock);
+    perf_stall(STALL_PIPE_LOCK, waited, NULL, NULL);
+    perf_stall(STALL_COMPUTE, build_ns, gfx_shader_key(cs), NULL);
     if (!p) return VK_NULL_HANDLE;
     if (info) *info = &p->info;
     return p->info.pipeline;
@@ -3242,8 +3288,10 @@ static uint32_t vs_union_peek(const GfxShader *vs, GfxShaderIo fin[32]) {
     return missing;
 }
 
+// Does not enter the pipeline as building: this thread runs at idle priority, and a dispatch waiting for it could wait
+// longer than its own build takes. Both may then build the same one, and the second to finish is destroyed.
 static void lb_compute(const GfxShader *cs) {
-    struct { const GfxShader *cs; uint32_t compute; } k = {cs, 1};
+    ComputeKey k = {cs, 1};
     uint64_t h = key_hash(&k, sizeof k);
     Bindings B = {0};
     const char *why = NULL;
