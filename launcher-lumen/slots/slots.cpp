@@ -223,7 +223,12 @@ bool SlotStore::recover_folder(const fs::path &folder, std::string *note) {
     std::string err;
     std::error_code ec;
     ProfileHold hold;
-    if (fs::exists(folder / "save-import.journal", ec) && !hold.take(folder)) {
+    if (!fs::exists(folder / "save-import.journal", ec)) {
+        if (ec) *note = "Не удалось проверить журнал импорта: " + ec.message();
+        else note->clear();
+        return !ec;
+    }
+    if (!hold.take(folder)) {
         *note = kBusy;
         return false;
     }
