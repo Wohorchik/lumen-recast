@@ -480,20 +480,30 @@ static void ready_scan(void) {
 }
 
 // "work" or "work-<n>".
-static int work_name(const char *name) { return !strncmp(name, "work", 4) && (!name[4] || name[4] == '-'); }
+#define WORK_FOLDERS 100
+static int work_name(const char *name) {
+    if (!strcmp(name, "work")) return 1;
+    if (strncmp(name, "work-", 5) || name[5] == '0') return 0;
+    unsigned n = 0;
+    for (const char *p = name + 5; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+        n = n * 10 + (unsigned)(*p - '0');
+        if (n > WORK_FOLDERS) return 0;
+    }
+    return n >= 2;
+}
 
 // Deletes every old working copy and points work_root at a folder that does not exist: save-tx/work, or work-<n> when
 // Windows refuses to delete an older one (a file another program holds open, a folder an elevated run made). What is
 // left behind holds only changes no Commit took; it is never read and is tried again next time. Returns whether there
 // was an old copy. Called only when no working copy is in use or kept for a failed commit. The fallback folder is
 // adapted from totk-pc-recomp 8adbbbf, itself from mkw-recomp runtime/sdk/fs/fs_host.c (both MIT).
-#define WORK_FOLDERS 100
 static int work_clear(void) {
     int had = 0;
     Listing l;
     list_dir(tx_root, &l);
     for (int i = 0; i < l.n; i++)
-        if (work_name(l.e[i].name)) {
+        if (l.e[i].kind == PLAT_FS_DIR && work_name(l.e[i].name)) {
             char *p = join(tx_root, l.e[i].name);
             had = 1;
             *remove_failed = 0;
