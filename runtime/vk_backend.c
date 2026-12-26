@@ -54,6 +54,7 @@ static void present_main(void *arg) {
     uint64_t last = 0, last_queued = 0;
     plat_mutex_lock(&pl);
     for (;;) {
+        kern_hang_stage(KERN_HANG_PRESENT, "idle");
         while (!pending) plat_cond_wait(&pcv, &pl);
         PresentJob j = job;
         pending = 0;
@@ -62,7 +63,9 @@ static void present_main(void *arg) {
         plat_mutex_unlock(&pl);
         if (flight_on) vk_thumbs_frame(j.frame);
         vk_fg_inputs_present_slot(j.fg, j.frame);
+        kern_hang_stage(KERN_HANG_PRESENT, "blit");
         vk_present_blit(j.image, VK_IMAGE_LAYOUT_GENERAL, j.format, j.w, j.h, j.has_crop ? j.crop : NULL);
+        kern_hang_stage(KERN_HANG_PRESENT, "timeline");
         uint64_t f = vk_sync_submit(NULL, 0);   // a timeline value after the blit: deferred destruction waits for the blit too
         if (j.value && f != j.value)
             rt_fatal("vk: the present of frame %llu signalled %llu, queued as %llu", (unsigned long long)j.frame,
@@ -72,9 +75,12 @@ static void present_main(void *arg) {
         plat_cond_broadcast(&pcv);
         plat_mutex_unlock(&pl);
         uint64_t t0 = kern_now_ns();
+        kern_hang_stage(KERN_HANG_PRESENT, "pacing");
         wait_until(j.at);
         uint64_t t1 = kern_now_ns();
+        kern_hang_stage(KERN_HANG_PRESENT, "flip");
         vk_present_flip();
+        kern_hang_stage(KERN_HANG_PRESENT, "after-flip");
         // TOTK_TRACE=present: one line per present: the host present's interval, the interval of the game's present
         // calls (when the host present went out before back-edge pacing), the wait and how far past its target it went
         if (rt_trace & RT_TRACE_PRESENT)
@@ -215,6 +221,7 @@ static void replay_main(void *arg) {
     perf_replay_thread();
     plat_mutex_lock(&rl);
     for (;;) {
+        kern_hang_stage(KERN_HANG_REPLAY, "idle");
         while (!rq_n) plat_cond_wait(&rcv, &rl);
         ReplayItem it = rq[rq_head];
         rq_head = (rq_head + 1) % RQ_CAP;
@@ -223,6 +230,7 @@ static void replay_main(void *arg) {
         plat_cond_broadcast(&rcv);
         plat_mutex_unlock(&rl);
         if (it.kind == RI_SUBMIT) {
+            kern_hang_stage(KERN_HANG_REPLAY, "submit");
             if (it.early) vk_usnap_preset(it.snap);
             uint64_t f = submit_sync(it.h, it.n);
             vk_usnap_preset_clear();
@@ -231,11 +239,13 @@ static void replay_main(void *arg) {
                          (unsigned long long)it.value);
             free(it.h);
         } else if (it.kind == RI_RELEASE) {
+            kern_hang_stage(KERN_HANG_REPLAY, "release");
             vk_present_drain();
             vk_texture_release(it.tex);
             free((void *)it.tex);
         } else {
             uint64_t frame = __atomic_add_fetch(&gfx_counters.frames, 1, __ATOMIC_RELAXED);
+            kern_hang_stage(KERN_HANG_REPLAY, "present");
             present_image(it.tex, it.has_crop ? it.crop : NULL, it.at, it.queued, frame, it.value);
         }
         plat_mutex_lock(&rl);

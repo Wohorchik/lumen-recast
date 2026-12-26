@@ -251,6 +251,10 @@ extern int kern_host_track;
 static inline int *kern_host_depth(void *thread) { return (int *)thread + 1; }
 void kern_host_left(void *thread);                         // back at depth 0 with a preempt request pending
 int kern_core_diag_on(void);                               // TOTK_CORE_DIAG
+// Stages have static lifetime and are sampled independently by the hang watcher.
+enum { KERN_HANG_REPLAY, KERN_HANG_PRESENT, KERN_HANG_WSI, KERN_HANG_LANES };
+void kern_hang_stage(unsigned lane, const char *stage);
+void kern_hang_vk_present(int result, int accepted);
 void kern_hang_present(void);                              // perf_present: no present for 3 s logs every guest thread
 void kern_core_diag_frame(uint64_t frame, uint64_t interval_ns);   // perf_present, every present (also logs the
                                                            // asynchronous preemption counters)

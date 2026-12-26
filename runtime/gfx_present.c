@@ -310,9 +310,12 @@ static void flip_locked(void) {
     VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
                            .pWaitSemaphores = &g_render_done[g_flip_idx], .swapchainCount = 1, .pSwapchains = &g_sc,
                            .pImageIndices = &g_flip_idx};
+    kern_hang_stage(KERN_HANG_WSI, "queue-present");
     vk_queue_lock();
     slfg_present_mark(0);   // TOTK_FRAMEGEN: Reflex's present markers of the frame (vk_slfg.cpp)
     VkResult r = vkQueuePresentKHR(vk_ctx()->gfx_queue, &pi);
+    kern_hang_vk_present((int)r, r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR);
+    kern_hang_stage(KERN_HANG_WSI, "queue-present-returned");
     slfg_present_mark(1);
     vk_queue_unlock();
     vk_device_fault_report(r);
@@ -386,8 +389,10 @@ static int build_swapchain(void) {
     int readable = (caps.supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) != 0;
     if (readable) usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 
+    kern_hang_stage(KERN_HANG_WSI, "swapchain-device-idle");
     vk_queue_lock();
     vkDeviceWaitIdle(c->device);
+    kern_hang_stage(KERN_HANG_WSI, "swapchain-create");
     VkSwapchainKHR old = g_sc;
     VkSwapchainCreateInfoKHR ci = {
         .sType = VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR, .surface = g_surface, .minImageCount = count,
@@ -685,6 +690,7 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
 
     unsigned slot = g_frame % FRAMES;
     if (!g_fence[slot] || !g_acquire[slot]) goto out;   // a failed submit could not make them again (device lost)
+    kern_hang_stage(KERN_HANG_WSI, "render-fence");
     VkResult fr = vkWaitForFences(c->device, 1, &g_fence[slot], VK_TRUE, 5000000000ull);
     if (fr == VK_TIMEOUT) {
         rt_log("gfx: present fence wait timed out");
@@ -705,13 +711,16 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
         if (wait_cpu) rt_log("gfx: the present waits for the swapchain image on the CPU first (TOTK_PRESENT_WAIT=cpu)");
     }
     VkFence af = wait_cpu ? g_acquire_fence[slot] : VK_NULL_HANDLE;
+    kern_hang_stage(KERN_HANG_WSI, "acquire");
     VkResult r = vkAcquireNextImageKHR(c->device, g_sc, 1000000000ull, g_acquire[slot], af, &idx);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) {
         plat_xchg32(&g_dirty, 1);
         if (!create_swapchain()) goto out;
+        kern_hang_stage(KERN_HANG_WSI, "acquire-retry");
         r = vkAcquireNextImageKHR(c->device, g_sc, 1000000000ull, g_acquire[slot], af, &idx);
     }
     if (af && (r == VK_SUCCESS || r == VK_SUBOPTIMAL_KHR)) {
+        kern_hang_stage(KERN_HANG_WSI, "acquire-fence");
         if (vkWaitForFences(c->device, 1, &af, VK_TRUE, 5000000000ull) != VK_SUCCESS) {
             rt_log("gfx: swapchain image wait timed out");   // the fence is still pending: the device is gone
             goto out;
@@ -856,6 +865,7 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
     VkSubmitInfo2 si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2, .waitSemaphoreInfoCount = 1, .pWaitSemaphoreInfos = &wait,
                         .commandBufferInfoCount = 1, .pCommandBufferInfos = &cbi, .signalSemaphoreInfoCount = 1,
                         .pSignalSemaphoreInfos = &sig};
+    kern_hang_stage(KERN_HANG_WSI, "queue-submit");
     vk_queue_lock();
     r = vkQueueSubmit2(c->gfx_queue, 1, &si, g_fence[slot]);
     vk_queue_unlock();
@@ -897,6 +907,7 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
         if (menu_shot) save_capture(menu_shot);
     }
 out:
+    kern_hang_stage(KERN_HANG_WSI, "blit-returning");
     plat_rmutex_unlock(&g_pl);
 }
 

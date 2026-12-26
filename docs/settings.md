@@ -255,6 +255,7 @@ These are read straight from the environment. `lumen.ini` has no key for them.
 - `LUMEN_CONSOLE` (or `TOTK_CONSOLE`), set to anything but 0: keeps the console window that the game otherwise closes or does not open.
 - `LUMEN_PYTHON=<python.exe>`: the Python that runs the first-start shader preparation; without it, `python` from PATH. The launcher sets it.
 - `TOTK_LOAD_TRACE=1`: every log line starts with the milliseconds since process start, and a `load:` line every 100 ms gives cumulative CPU, RomFS read, texture, pipeline and shader translation times and the frame count.
+- `TOTK_HANG_HOST=1`: when the game stops presenting, one `hang: host sample` line says what the replay, present and window-system threads were last doing and the last accepted `vkQueuePresentKHR`, even if the guest threads cannot be dumped yet.
 - `TOTK_MOUSE_LOOK=0`: turns off the Z-A mouse look, so the mouse only drives the virtual right stick.
 - `TOTK_CRASH_SELF_DUMP=<file>`: on a crash, writes a minidump (with the data segments) to that file.
 - `TOTK_FIRST_FAULT_FILE=<file>`: appends the first exceptions of the process to that file, with registers and stack words.

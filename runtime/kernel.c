@@ -805,6 +805,37 @@ static void dg_sample(RtThread *t) {
 // The watcher is a host thread started at the first present; it reads the threads under G, as the sched report does.
 #define HANG_NS 3000000000ull
 static volatile uint64_t g_last_present_ns;
+static int g_hang_host;
+static const char *g_hang_stage[KERN_HANG_LANES];
+static uint64_t g_hang_vk_accepted_ns;
+static int g_hang_vk_returned, g_hang_vk_result;
+
+void kern_hang_stage(unsigned lane, const char *stage) {
+    if (__atomic_load_n(&g_hang_host, __ATOMIC_RELAXED) && lane < KERN_HANG_LANES)
+        __atomic_store_n(&g_hang_stage[lane], stage, __ATOMIC_RELAXED);
+}
+
+void kern_hang_vk_present(int result, int accepted) {
+    if (!__atomic_load_n(&g_hang_host, __ATOMIC_RELAXED)) return;
+    if (accepted) __atomic_store_n(&g_hang_vk_accepted_ns, kern_now_ns(), __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hang_vk_result, result, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_hang_vk_returned, 1, __ATOMIC_RELEASE);
+}
+
+static const char *hang_stage(unsigned lane) {
+    const char *stage = __atomic_load_n(&g_hang_stage[lane], __ATOMIC_RELAXED);
+    return stage ? stage : "unseen";
+}
+
+static void hang_host_dump(uint64_t last, uint64_t now) {
+    int returned = __atomic_load_n(&g_hang_vk_returned, __ATOMIC_ACQUIRE);
+    int result = __atomic_load_n(&g_hang_vk_result, __ATOMIC_RELAXED);
+    uint64_t accepted = __atomic_load_n(&g_hang_vk_accepted_ns, __ATOMIC_RELAXED);
+    rt_log("hang: host sample game-present-age-ms %llu replay %s present %s wsi %s; vk-returned %d result %d last-accepted-ns %llu sample-ns %llu",
+           (unsigned long long)((now - last) / 1000000), hang_stage(KERN_HANG_REPLAY),
+           hang_stage(KERN_HANG_PRESENT), hang_stage(KERN_HANG_WSI), returned, result,
+           (unsigned long long)accepted, (unsigned long long)now);
+}
 static const char *const wait_kind[] = {"running", "lock", "condvar", "address", "sync"};
 
 static void fiber_dump(int n);
@@ -938,7 +969,7 @@ static int hang_dump(uint64_t stalled_ns) {
     if (!plat_mutex_trylock(&G)) return 0;   // keep watchdog alive; retry after the next heartbeat
     rt_log_hold(report, sizeof report);      // nothing is written under G: a blocked log would stop every guest thread
     int n = 0;
-    for (RtThread *t = g_all; t; t = t->all) n++;
+    for (RtThread *t = g_all; t; t = t->all) n += !t->exited;
     rt_log("hang: no present for %.1f s; %d guest threads:", stalled_ns / 1e9, n);
     for (RtThread *t = g_all; t; t = t->all) {
         if (t->exited) continue;
@@ -974,13 +1005,25 @@ static int hang_dump(uint64_t stalled_ns) {
 static void hang_watch(void *arg) {
     (void)arg;
     uint64_t dumped_for = 0;   // the present time of the stall already dumped
+    uint64_t host_dumped_for = 0, busy_for = 0;
     for (;;) {
         plat_sleep_ms(500);
         uint64_t last = __atomic_load_n(&g_last_present_ns, __ATOMIC_RELAXED), now = kern_now_ns();
         cv_trace_publish(last, now);
-        if (last && now - last > HANG_NS) {
+        if (last && now >= last && now - last > HANG_NS) {
             report_hang((now - last) / 1000000u);   // status.json and trace.bin for the launcher (report.h)
-            if (dumped_for != last && hang_dump(now - last)) dumped_for = last;
+            int host = __atomic_load_n(&g_hang_host, __ATOMIC_RELAXED);
+            if (host && host_dumped_for != last) {
+                hang_host_dump(last, now);
+                host_dumped_for = last;
+            }
+            if (dumped_for != last) {
+                if (hang_dump(now - last)) dumped_for = last;
+                else if (host && busy_for != last) {
+                    rt_log("hang: G busy; guest snapshot deferred");
+                    busy_for = last;
+                }
+            }
         } else {
             report_resume();
         }
@@ -990,8 +1033,12 @@ static void hang_watch(void *arg) {
 // perf_present, every present: notes the time and starts the watcher once
 void kern_hang_present(void) {
     uint64_t was = __atomic_exchange_n(&g_last_present_ns, kern_now_ns(), __ATOMIC_RELAXED);
-    if (!was && !plat_thread_spawn(hang_watch, NULL, "hang watch", 0))
-        rt_log("hang: cannot start the watcher thread");
+    if (!was) {
+        const char *host = getenv("TOTK_HANG_HOST");
+        __atomic_store_n(&g_hang_host, host && !strcmp(host, "1"), __ATOMIC_RELAXED);
+        if (!plat_thread_spawn(hang_watch, NULL, "hang watch", 0))
+            rt_log("hang: cannot start the watcher thread");
+    }
 }
 
 // perf_present, every present: a line for a present over 25 ms, the 60-present summary.
