@@ -403,8 +403,8 @@ void perf_stall(int kind, uint64_t ns, const uint8_t *key, const char *holder) {
         __atomic_store_n(&limit, lim, __ATOMIC_RELAXED);
     }
     if (!lim || ns < (uint64_t)lim) return;
-    uint64_t now = kern_now_ns(), skipped = 0;
     plat_mutex_lock(&lock);
+    uint64_t now = kern_now_ns(), skipped = 0;
     if (!span0 || now - span0 >= STALL_SPAN_NS) span0 = now, lines = 0;
     int show = lines++ < STALL_LINES;
     if (show) skipped = left_out, left_out = 0;
