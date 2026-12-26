@@ -1555,7 +1555,10 @@ static void dlss_mode(void) {
         b = res_dlss_lod_bias();
         if (b < 0) b += (float)fmin(0.0, fmax(-1.0, cfg_double("TOTK_DLSS_LOD_BIAS")));
     }
-    if (b != bias) bias = b, vk_sampler_dlss_bias(b);
+    if (b != bias) {
+        bias = b, vk_sampler_dlss_bias(b);
+        rt_log("dlaa: texture mip bias %.3f", b);
+    }
 }
 
 
