@@ -54,8 +54,8 @@ the world, so a run with no load gap at all starts the clock by the fallback tim
 
 ## Menu
 
-The menu's frame limit offers 90/120/144 for Z-A. Without `TOTK_ZA_HIGHFPS=1` the game stays at 60. This file is the
-only place that says so; the menu text is not marked "experimental" yet.
+The menu's frame limit offers 90/120/144 for Z-A. Without `TOTK_ZA_HIGHFPS=1` the game stays at 60; the menu's text for
+the frame limit says so and calls it experimental.
 
 ## Behaviour change at 60 (intended)
 

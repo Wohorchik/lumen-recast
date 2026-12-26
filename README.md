@@ -1,6 +1,6 @@
 # Lumen Recast
 
-**English** | [Русский](README.ru.md) | [Русский ниже](#lumen-recast-1)
+**English** | [Русский](README.ru.md)
 
 A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game's ARM64 code is statically recompiled to a native Windows x86-64 program, and its NVN graphics calls run on Vulkan. The port grows out of totk-pc-recomp and uses code and design from the LAS Recomp, MacNativeGames and other projects listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
@@ -10,31 +10,48 @@ A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game'
 
 **Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; the Preview is on the [Releases](https://github.com/wohorchik/lumen-recast/releases) page as `v0.3.13-preview` (`LumenRecast-Preview.zip`, marked as a pre-release).
 
+## The Preview and this source tree
+
+The downloadable Preview, `v0.3.13-preview` (9 December 2026), is **older than the sources here**. The lists below describe the current `master`; to get what is newer you have to build from source.
+
+Not in the downloadable Preview:
+
+- DLSS Quality, Balanced and Performance on a smaller 3D scene (in the Preview only DLAA does anything), internal resolution, DLSS Frame Generation, FSR 3.1, ultrawide;
+- frame limits above 60;
+- remapping keys and buttons, Xbox button prompts for Z-A, prompts that follow the gamepad, move diamonds for a pad played by label;
+- save import from a ZIP or from JKSV, Checkpoint and emulator folders, the lock that allows one game per save profile;
+- one merged file index for mods that change archived files, the DLC step of the setup, problem reports, the update button.
+
 ## Features
 
-- **60 fps.** The game's own 30 fps mode is raised to 60 (`fps_limit` 30 or 60, switchable while the game runs).
-- **DLAA and DLSS.** DLAA anti-aliasing is on by default when `nvngx_dlss.dll` is present (it is not shipped, see below); DLSS Quality, Balanced and Performance draw a smaller 3D scene and are new and lightly tested.
-- **Mouse and keyboard.** Mouse camera with adjustable sensitivity, keyboard bindings, remapping, plus gamepad support with Nintendo or Xbox button layouts and PC or PlayStation button prompts ([docs/controls.md](docs/controls.md)).
+- **60 fps.** The game's own 30 fps mode is raised to 60 (`fps_limit` 30 or 60, switchable while the game runs). Limits of 90, 120 and 144 are experimental (`za_highfps = 1`).
+- **Picture.** DLAA is on by default when `nvngx_dlss.dll` is present (it is not shipped, see below). DLSS Quality, Balanced and Performance draw a smaller 3D scene; they are new and lightly tested. The internal resolution can be set from 1280x720 to 7680x4320 (`za_res`).
+- **Experimental, off by default.** DLSS Frame Generation (RTX 40 series or newer, with NVIDIA's Streamline files that you add yourself), FSR 3.1 instead of DLSS (`scene_upscaler = fsr3`, tried on NVIDIA only), HDR output and ultrawide. HDR and ultrawide are not confirmed in play. See [docs/settings.md](docs/settings.md) and `lumen.ini.example`.
+- **Mouse, keyboard and gamepad.** Mouse camera with adjustable sensitivity, remapping of keys and gamepad buttons, Nintendo or Xbox button layouts, and button prompts for Nintendo, Xbox, PlayStation or keyboard that can follow the gamepad in use ([docs/controls.md](docs/controls.md)). The drawn prompts need the Oodle decompressor, which the setup downloads only if you agree.
 - **Russian language.** `ru-patcher/` builds a Russian mod from your own RomFS, with Cyrillic menu fonts.
 - **Mods.** Replacement-file (RomFS) mods for Switch emulators are loaded from the `mods` folder, and the menu can switch them on and off and set their order. Mods that change the same archived files get one merged file index ([docs/mods.md](docs/mods.md)). Mods that patch code do not work.
-- **Save slots.** The launcher keeps several save slots and can export a slot's save to a folder or import one from a folder (a backup is made first; the game must be closed).
+- **Saves.** Several save slots; import from a folder, a ZIP or a single `main` file (JKSV, Checkpoint, Ryujinx, yuzu and Eden layouts) and export to a ZIP. A copy is made before an import and before the first start of a new build. Only one game runs on a save profile at a time ([docs/saves.md](docs/saves.md)).
+- **DLC.** The setup can unpack your own Mega Dimension DLC, for now only from the command line (`--prepare ... --dlc <file>`). Not tested in depth ([docs/installer.md](docs/installer.md)).
+- **Problem reports.** After a crash or a hang, or from the "Сообщить о проблеме" button, the launcher builds a report ZIP on your PC. It sends nothing. Memory dumps are written only if you switch them on.
+- **Updates.** The launcher has a button that checks for, installs and undoes updates ([docs/updater.md](docs/updater.md)). It is not enabled yet: the repository holds no signing key, so it only points to the Releases page.
 
 ## Compatibility
 
-**Tested on one PC only:** NVIDIA GeForce RTX 5060 Ti, AMD Ryzen 7, Windows 11, game version 2.0.2.
+**Tested on one PC only:** NVIDIA GeForce RTX 5060 Ti, AMD Ryzen 7, Windows 11, game version 2.0.2. Wild zones and wild battles have been played there.
 
-**Not tested:** AMD and Intel graphics, Intel processors, Windows 10, long play sessions, battles in depth, a full
-playthrough, the DLC.
+**Not tested:** AMD and Intel graphics, Intel processors, Windows 10, long play sessions, a full playthrough, the DLC.
 
 **Known limits:**
 
-- 60 frames per second by default (30 or 60). Above 60 is experimental: `za_highfps = 1` in `lumen.ini` lets `fps_limit` go to 90, 120 or 144 (checked up to 144; some scenes are not tested above 60, see `docs/za-frame-timing.md`).
-- AMD and Intel graphics are untested; the port is only known to run on NVIDIA.
-- DLSS Quality, Balanced and Performance (a smaller 3D scene) are new and lightly tested; DLAA is recommended.
-- Mods that patch the game's code do not work.
 - Windows only.
+- The launcher and the setup screen are in Russian only.
+- Online and local wireless play do not work.
+- Short stutters can happen when the game shows something for the first time and its shaders are not ready yet.
+- Above 60 fps is experimental; battles can slow down, and some scenes are not tested ([docs/za-frame-timing.md](docs/za-frame-timing.md)).
+- AMD and Intel graphics are untested; the port is only known to run on NVIDIA.
+- Mods that patch the game's code do not work.
 
-**Needed:** a processor with AVX2 (x86-64-v3), a graphics card with a current Vulkan driver, and about 20 GB of free
+**Needed:** a processor with AVX2 (x86-64-v3), a graphics card with a current Vulkan 1.3 driver, and about 20 GB of free
 space for the setup.
 
 ## What this repository does not contain
@@ -54,6 +71,8 @@ space for the setup.
 | `launcher-lumen/` | Lumen Recast launcher, `LumenRecast.exe` (Dear ImGui, DirectX 11): settings screen and start. Writes `lumen.ini` and starts the game. |
 | `installer/` | The setup screen of `LumenRecast.exe` (or `--prepare`): checks the game version, builds the game from your files. |
 | `ru-patcher/` | Builds the Russian mod from your own RomFS (`make-russian.bat`). |
+| `shader-prep/` | Prepares shaders and pipelines from your own files at the first start. |
+| `updater/` | Updates an installed copy from a signed GitHub release. |
 | `tools/` | Extraction, build and check scripts. `tools/vendor/` holds unmodified upstream code (MacNativeGames, Ryujinx), see its licence files. `tools/xlate/` is the shader translator. |
 | `games/za/` | The game profile (ids and version values, no game data). |
 | `tests/` | Tests for the recompiler, the runtime helpers and the extraction tools. |
@@ -67,6 +86,8 @@ The steps are in [docs/building.md](docs/building.md). In short:
 2. Create the Python environments that `docs/building.md` describes.
 3. Point `config.local.toml` (copy `config.example.toml`) at your own game files and keys. This file is ignored by git.
 4. Run the extraction and recompile steps. They write everything under `build/` and `generated/`.
+
+CI (the badge above) runs the repository checks and tests and builds the launcher and the whole runtime without any game file. It does not run the game. Branch and test rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 This README has not been verified as a complete build from a clean clone. The steps above are the ones `docs/building.md` describes; check them against that file before you rely on them.
 
@@ -84,6 +105,8 @@ Lumen Recast is an unofficial fan project. It is not made, endorsed or supported
 
 ## Moving saves to a new version
 
+The button names are those of the current sources; in the 0.3.13 Preview the import button is «Импорт сохранения».
+
 Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them. If you unpack it into a new folder:
 
 1. Install the game in the new version, close the game.
@@ -97,101 +120,3 @@ Do not delete the old folder until you have seen your save in the new one. Befor
 
 Settings written by an older build still work: `lumen.ini` is copied from `totk.ini` once, `LUMEN_*` environment variables are aliases of the old `TOTK_*` ones.
 
----
-
-# Lumen Recast 
-
-Порт *Pokémon Legends: Z-A* (Nintendo Switch, версия 2.0.2) на ПК. ARM64-код игры статически перекомпилируется в нативную программу для Windows x86-64, а графические вызовы NVN выполняются через Vulkan. Порт вырос из totk-pc-recomp и использует код и решения из LAS Recomp, MacNativeGames и других проектов, перечисленных в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-[![CI](https://github.com/wohorchik/lumen-recast/actions/workflows/ci.yml/badge.svg)](https://github.com/wohorchik/lumen-recast/actions/workflows/ci.yml)
-
-**Только Windows. Linux не поддерживается и не проверялся.**
-
-**Статус: Preview, в разработке. Неофициальный проект, не связан с Nintendo, Game Freak и The Pokémon Company.** В этом репозитории лежат исходники. Лаунчер и установщик (`LumenRecast.exe`, без файлов игры) собирается из них скриптом `tools/make_release.py`; готовые архивы появятся в разделе Releases, когда будут опубликованы.
-
-## Возможности
-
-- **60 кадров в секунду.** Родной режим игры в 30 кадров/с поднят до 60 (`fps_limit` 30 или 60, переключается во время игры).
-- **DLAA и DLSS.** Сглаживание DLAA включено по умолчанию, если рядом лежит `nvngx_dlss.dll` (она не поставляется, см. ниже); DLSS «Качество», «Баланс» и «Производительность» рисуют 3D-сцену меньше, они новые и проверены мало.
-- **Мышь и клавиатура.** Камера мышью с настройкой чувствительности, клавиатурные назначения и переназначение, а также геймпад с раскладкой Nintendo или Xbox и подсказками кнопок для ПК или PlayStation ([docs/controls.md](docs/controls.md)).
-- **Русский язык.** `ru-patcher/` собирает русский мод из вашего RomFS, с кириллическими шрифтами меню.
-- **Моды.** Моды-замены файлов (RomFS) для эмуляторов Switch загружаются из папки `mods`; меню включает и выключает их и задаёт порядок. Для модов, меняющих одни и те же файлы в архиве, строится один общий индекс файлов ([docs/mods.md](docs/mods.md)). Моды, патчащие код, не работают.
-- **Слоты сохранений.** Лаунчер ведёт несколько слотов сохранений и умеет экспортировать сохранение слота в папку и импортировать из папки (сначала делается резервная копия; игра должна быть закрыта).
-
-## Совместимость
-
-**Проверено только на одном ПК:** NVIDIA GeForce RTX 5060 Ti, AMD Ryzen 7, Windows 11, версия игры 2.0.2.
-
-**Не проверялось:** видеокарты AMD и Intel, процессоры Intel, Windows 10, долгие игровые сессии, бои вглубь,
-прохождение целиком, DLC.
-
-**Известные ограничения:**
-
-- По умолчанию до 60 кадров в секунду (30 или 60). Выше 60 экспериментально: `za_highfps = 1` в `lumen.ini` разрешает `fps_limit` 90, 120 или 144 (проверено до 144; часть сцен выше 60 не проверена, см. `docs/za-frame-timing.md`).
-- Видеокарты AMD и Intel не проверялись; работа подтверждена только на NVIDIA.
-- DLSS «Качество», «Баланс» и «Производительность» (3D-сцена меньше) новые и проверены мало; советуем DLAA.
-- Моды, меняющие код игры, не работают.
-- Только Windows.
-
-**Нужно:** процессор с AVX2 (x86-64-v3), видеокарта со свежим драйвером Vulkan и около 20 ГБ свободного места для
-установки.
-
-## Чего в репозитории нет
-
-- **Нет файлов игры.** Ни самой игры, ни обновлений, DLC, RomFS, ExeFS, ключей, прошивки, ни шрифтов игры. (Шрифт Roboto в составе проекта сторонний, см. THIRD_PARTY_NOTICES.md.) Нужна собственная, легально полученная копия игры и свои ключи.
-- **Нет файлов с текстом из игры и сторонних пакетов перевода.** `ru-patcher/` собирает русский языковой мод на вашем ПК из вашего же RomFS. При этом в нём лежит русский перевод текста игры (часть имён и кодов в нём осталась латиницей), созданный на основе машинного перевода Larich_D (переработан и дополнен в этом проекте), заготовки шрифтов с нашей кириллицей, кириллица Roboto Condensed (Apache-2.0), которая добавляется в вашу копию шрифтов меню игры, и две картинки кнопок; латинские буквы берутся из шрифтов вашей игры. Сторонний пакет переведённых картинок меню необязателен и не включён (лицензия неизвестна).
-- **Нет сгенерированного кода.** В `generated/` лежит C-код, который рекомпилятор получает из кода игры. Он создаётся на вашей машине из ваших файлов и никогда не публикуется.
-- **Нет кэшей шейдеров, наборов текстур, чужих сохранений, профилей, логов и записей ввода.** Из шейдерных данных есть только `shader-prep/`: список хэшей кода шейдеров с их состоянием привязок и стартовый набор ключей конвейеров (состояния конвейеров и идентификаторы шейдеров). Это метаданные без кода игры (`tools/check_content.py` пропускает только эти два формата); порт по ним готовит шейдеры и конвейеры из ваших файлов.
-- **Нет среды выполнения NVIDIA DLSS** (`nvngx_dlss.dll`). Код DLAA объявляет интерфейс NGX от NVIDIA (`runtime/vk_dlaa.c`), но сама DLL не поставляется. Её нужно взять у NVIDIA отдельно.
-
-## Структура
-
-| Папка | Содержимое |
-|---|---|
-| `recomp/` | Рекомпилятор: читает ExeFS игры и пишет C-код (`gen.py`, лифтер, SIMD, раскладка). |
-| `runtime/` | Среда выполнения: службы Horizon OS, рендерер NVN на Vulkan, звук, ввод, внутриигровое меню и проходы апскейла. |
-| `launcher-lumen/` | Лаунчер Lumen Recast, `LumenRecast.exe` (Dear ImGui, DirectX 11): экран настроек и запуск. Пишет `lumen.ini` и запускает игру. |
-| `installer/` | Окно установки в `LumenRecast.exe` (или `--prepare`): проверяет версию игры и собирает игру из ваших файлов. |
-| `ru-patcher/` | Собирает русский мод из вашего RomFS (`make-russian.bat`). |
-| `tools/` | Скрипты извлечения, сборки и проверки. В `tools/vendor/` лежит неизменённый код других проектов (MacNativeGames, Ryujinx), см. их файлы лицензий. `tools/xlate/` это транслятор шейдеров. |
-| `games/za/` | Профиль игры (идентификаторы и значения версий, без данных игры). |
-| `tests/` | Тесты рекомпилятора, вспомогательного кода среды выполнения и инструментов распаковки. |
-| `docs/` | Заметки по сборке, архитектуре и для пользователей. |
-
-## Сборка
-
-Шаги описаны в [docs/building.md](docs/building.md). Коротко:
-
-1. Установите MSYS2 UCRT64 (или используйте набор llvm-mingw, который скачивают скрипты).
-2. Создайте окружения Python, описанные в `docs/building.md`.
-3. Укажите в `config.local.toml` (копия `config.example.toml`) ваши файлы игры и ключи. Этот файл git игнорирует.
-4. Запустите шаги извлечения и рекомпиляции. Всё записывается в `build/` и `generated/`.
-
-Полная сборка с чистого клона по этому README не проверялась. Шаги выше взяты из `docs/building.md`; сверьтесь с этим файлом, прежде чем на них полагаться.
-
-## Лицензия
-
-Код, написанный для этого проекта, и код других проектов, на котором он основан, распространяются по лицензии MIT (см. [LICENSE](LICENSE)). Сторонние компоненты сохраняют свои лицензии и уведомления об авторских правах, они перечислены в [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Баг-репорты и вклад
-
-Не прикладывайте к issues и pull request'ам файлы игры, ключи (`prod.keys`, `title.keys`), дампы, содержимое RomFS и ExeFS, кэши шейдеров и драйвера и сгенерированный код. Логи можно, но сначала прочитайте их и уберите личные пути. `python tools/check_content.py` находит такие файлы; запускайте перед коммитом. У вас должна быть законная копия игры; проект не помогает её получить.
-
-## Отказ от ответственности
-
-Lumen Recast это неофициальный фанатский проект. Он не создан, не одобрен и не поддерживается Nintendo, Game Freak, The Pokémon Company и Creatures Inc. *Pokémon* и *Pokémon Legends: Z-A* являются товарными знаками их владельцев. Чтобы использовать это программное обеспечение с игрой, у вас должна быть законная копия игры. Игра, ключи и прошивка в проект не входят.
-
-## Перенос сохранения в новую версию
-
-Сохранения лежат в `build\lumen-prepare\profile` внутри папки Lumen Recast (остальные слоты в `build\lumen-prepare\saves`). Если распаковать новую версию поверх старой папки, они останутся на месте. Если распаковать в новую папку:
-
-1. Установите игру в новой версии и закройте её.
-2. В настройках лаунчера найдите слоты сохранений. Если список пуст, введите название, нажмите «Новый слот», затем «Сделать активным».
-3. Дважды нажмите «Импорт из папки» и выберите `build\lumen-prepare\profile` из старой папки. Остальные слоты переносите так же, каждый в свой слот.
-4. Нажмите «Сохранить и назад».
-
-Не удаляйте старую папку, пока не увидите своё сохранение в новой. Перед первым запуском новой сборки лаунчер также копирует сохранения в `profile\backups`; эти копии видны в списке «Копии», и их можно восстановить оттуда.
-
-## Обновление со старой сборки
-
-Настройки, записанные старой сборкой, продолжают работать: `lumen.ini` один раз копируется из `totk.ini`, переменные окружения `LUMEN_*` являются псевдонимами прежних `TOTK_*`.
