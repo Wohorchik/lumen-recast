@@ -883,7 +883,13 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
     }
     g_frame++;
     if (cap && submitted) {
-        vkWaitForFences(c->device, 1, &g_fence[slot], VK_TRUE, 5000000000ull);
+        g_cap_valid = 0;
+        VkResult cr = vkWaitForFences(c->device, 1, &g_fence[slot], VK_TRUE, 5000000000ull);
+        if (cr != VK_SUCCESS) {   // the GPU may still be writing the buffer: no picture this time
+            rt_log("gfx: capture skipped, fence wait returned %d", (int)cr);
+            vk_device_fault_report(cr);
+            goto out;
+        }
         vmaInvalidateAllocation(c->vma, g_cap_alloc, 0, VK_WHOLE_SIZE);
         g_cap_w = (int)g_sc_ext.width;
         g_cap_h = (int)g_sc_ext.height;
