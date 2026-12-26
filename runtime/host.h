@@ -55,6 +55,12 @@ void perf_sub_begin(void);                      // start of a submit on this thr
 uint64_t perf_sub_t0(void);                     // 0 unless the profile is on
 void perf_sub_add(int phase, uint64_t t0);
 void perf_sub_end(uint64_t fence);
+// One log line per pause of at least TOTK_STALL_LOG_MS (default 20, 0 off) on the way of a frame, each kind apart: a compute
+// pipeline build, the wait for the pipeline manager's lock, the wait for the page generation lock, a shader's translation
+// (its load from the shader cache or the wait for a worker's included). They can lie inside one another: don't add them up.
+enum { STALL_COMPUTE, STALL_PIPE_LOCK, STALL_GEN_LOCK, STALL_XLATE, STALL_N };
+// Call without the lock that was waited for. key: the shader's 32-byte key or NULL; holder: who had the lock, or NULL.
+void perf_stall(int kind, uint64_t ns, const uint8_t *key, const char *holder);
 void perf_replay_thread(void);                  // the calling thread replays for the render thread: perf_end counts its waits
 void perf_main_thread(void);                    // the calling thread is the guest main thread (TOTK_PROFILE_MAIN)
 // Events per 60-frame window: graphics pipelines finished by the background workers, draws skipped while pending,
