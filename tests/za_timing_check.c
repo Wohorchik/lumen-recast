@@ -61,6 +61,25 @@ int main(void) {
     stall(120, 40000000ull, 1);    // 40 ms hitch: made up
     stall(144, 80000000ull, 1);    // 80 ms: made up
     stall(120, 3000000000ull, 0);  // 3 s: a load, only 250 ms of it is made up (by 33.3 ms steps over the next frames)
+    // above 60 under the game's flag: off, the nominal period (frames of 16.7 ms at 120 run the game at half speed);
+    // on, the real time with the same limits as with the flag down
+    {
+        uint64_t nom = 8333333ull, off = 0, on = 0, real = 0;
+        ZaRealStep a = {0, 5000000ull, 250000000ll}, b = {0, 0, 250000000ll};
+        for (int i = 0; i < 120; i++) {
+            off += za_high_step(&a, 1, 0, 16666667, nom);
+            on += za_high_step(&b, 1, 1, 16666667, nom);
+            real += 16666667;
+        }
+        CHECK(off == 120 * nom && !a.behind, "flag, setting off: %llu", (unsigned long long)off);
+        CHECK(on == real, "flag, setting on: %llu real %llu", (unsigned long long)on, (unsigned long long)real);
+        ZaRealStep c = {0, 0, 250000000ll}, d = {0, 0, 250000000ll};
+        static const int64_t seq[] = {8333333, 2000000, 40000000, 8333333, 90000000, 8333333, 3000000};
+        for (int i = 0; i < 7; i++) CHECK(za_high_step(&c, 0, 0, seq[i], nom) == za_high_step(&d, 0, 1, seq[i], nom), "flag down: the setting changes step %d", i);
+        CHECK(za_high_step(&b, 1, 1, 40000000, nom) == ZA_T_NS30, "flag, setting on: a long frame stays at 33.3 ms");
+        CHECK(za_high_step(&b, 1, 1, 200000000, nom) == nom && !b.behind, "a gap over 0.1 s is a load");
+        CHECK(za_high_step(&b, 1, 1, 0, nom) == nom, "no measure");
+    }
     // timeline: one update advances 1.0 (s1 = frame time, s2 = 0.5: by time 0.5*... not matching), at 120 Hz it must advance half
     float nt;
     CHECK(za_timeline_scale(10.0f, 11.0f, 0.0166667f, 0.5f, 8333333ull, ZA_T_NS60, &nt) && fabsf(nt - 10.5f) < 1e-4f, "timeline 120 Hz: %g", nt);

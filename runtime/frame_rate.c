@@ -335,7 +335,8 @@ static void world_clock(double dt, double step) {
 // (the 60 mode) and 33333334 (the 30 mode): at a fixed 60 the world would slow down with every frame over 16.7 ms.
 // Each present the host writes the smoothed real display interval (5% new, 95% old; one gap over 0.25 s counts as
 // 0.25) into the 60 mode's global when the rate falls under 58 fps, at most the 30 mode's period; at 58 fps and above
-// the nominal period stays. A flag byte (main+0x610b980: loading, pause) keeps the nominal period while set. The
+// the nominal period stays. A flag byte (main+0x610b980: loading, pause) keeps the nominal period while set (above
+// 60, TOTK_ZA_FLAG_REALSTEP=1 lifts that). The
 // globals sit in .rodata, which the loader seals read-only; their page is opened for writing once the values are
 // confirmed. A game that does not hold 16666667 and 33333334 there (TotK, another Z-A build) is left alone.
 // TOTK_FPS60=0 (patch set off) leaves the game at 30 fps with its own period.
@@ -352,13 +353,34 @@ static ZaRealStep za_rs = {0, 0, -1};
 static double za_rs_hz;
 
 // TOTK_ZA_CATCHUP_MS (default 250: a longer debt shows as the world running fast for a moment): the debt of a long frame made up over the next ones; more is a load.
-static uint64_t za_real_step(uint64_t real, uint64_t nominal) {
+static void za_real_step_init(void) {
     if (za_rs.max_behind < 0) {
         const char *e = cfg_get("TOTK_ZA_CATCHUP_MS");
         long long ms = e && *e ? atoll(e) : 250;
         za_rs.max_behind = (ms < 0 ? 250 : ms) * 1000000ll;
     }
-    return za_real_step_calc(&za_rs, real, nominal);
+}
+
+static int za_flag_real;   // TOTK_ZA_FLAG_REALSTEP=1 (default off), with TOTK_ZA_HIGHFPS: the step follows the real time under the flag too
+
+// How fast the game ran while the flag was up, above 60: a line when it drops, and every 10 s while it stays up.
+static void za_flag_report(int flag, int64_t dns, uint64_t period) {
+    static uint64_t real, game, frames;
+    static int lines;
+    if (flag && dns > 0 && dns <= 100000000ll) {
+        real += (uint64_t)dns;
+        game += period;
+        frames++;
+        if (real < 10000000000ull) return;
+    } else if (flag)
+        return;
+    if (real >= 1000000000ull && lines < 60) {
+        lines++;
+        rt_log("frame rate: Z-A flag up %.1f s, %llu frames (%.1f fps): %.1f s of game time written, speed %.2f (za_flag_realstep=%d)",
+               (double)real * 1e-9, (unsigned long long)frames, (double)frames * 1e9 / (double)real, (double)game * 1e-9,
+               (double)game / (double)real, za_flag_real);
+    }
+    real = game = frames = 0;
 }
 
 static uint64_t za_world_step(uint64_t display_ns) {
@@ -413,11 +435,10 @@ static uint64_t za_world_step(uint64_t display_ns) {
             za_rs.ahead = za_rs.behind = 0;
         }
         uint64_t nominal = (uint64_t)(1e9 / hz + 0.5);
-        if (flag || dns <= 0 || dns > 100000000ll) {
-            period = nominal;
-            za_rs.ahead = za_rs.behind = 0;
-            if (dns > 100000000ll) last_ns = 0;
-        } else period = za_real_step((uint64_t)dns, nominal);
+        za_real_step_init();
+        period = za_high_step(&za_rs, flag, za_flag_real, dns, nominal);
+        if (dns > 100000000ll) last_ns = 0;
+        za_flag_report(flag, dns, period);
         atomic_store_explicit(step, period, memory_order_release);
         atomic_store_explicit(&za_last_period, period, memory_order_relaxed);
         if (!flag) atomic_fetch_add_explicit(&za_step_sum_ns, period, memory_order_relaxed);
@@ -645,6 +666,9 @@ void za_fps_init(void) {
                 rt_register_fnhook_at(ZA_MOVE_TO, za_scene60_hook);
             }
             if (!(cs && !strcmp(cs, "0"))) rt_register_fnhook_at(ZA_TIMELINE_SET_TIME, za_timeline_hook);
+            const char *fr = cfg_get("TOTK_ZA_FLAG_REALSTEP");
+            za_flag_real = fr && !strcmp(fr, "1");
+            if (za_flag_real) rt_log("[za] TOTK_ZA_FLAG_REALSTEP=1: the step follows the real time while the loading/pause flag is up");
             const char *ld = cfg_get("TOTK_ZA_LADDER60");
             if (ld && !strcmp(ld, "1")) {
                 za_ladder_on = 1;

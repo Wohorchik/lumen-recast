@@ -16,6 +16,10 @@ on 2026-12-15 on one PC (RTX 5060 Ti, two test copies at most, the `prof-lumen-d
   channel; what matters is that `calls_per_present x step written` is the game's step per real second.
 - The loading flag is the byte at `main+0x610b980`. In the first runs it was never seen up at a present (the game does not
   present while it loads): a load shows as a gap of 250 ms or more between presents.
+- Above 60 the step written under the flag is the nominal period, so frames longer than it slow the game down for as
+  long as the flag is up. `TOTK_ZA_FLAG_REALSTEP=1` (default off) follows the real time there too, with the same limits
+  as with the flag down. The `frame rate: Z-A flag up ...` log line gives the game's speed for each such span. Whether
+  the flag is up in battles is not confirmed; the line is there to show it.
 - `0x7001B29778`, `0x7001b296d8`, `0x70029f4214` and the other hook sites exist as lifted functions
   (`tools/verify_za_fps_sites.py --gen <generated dir>`; run on the integration tree: 8 sites, 0 problems). What the code
   at the sites does was taken from LZA-Recomp and from the call at `0x7001B29778` running; a Ghidra read of the table at

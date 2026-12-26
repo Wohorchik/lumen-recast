@@ -24,6 +24,17 @@ static inline uint64_t za_real_step_calc(ZaRealStep *s, uint64_t real, uint64_t 
     return dt > hi ? hi : dt;
 }
 
+// The step of one present above 60 (TOTK_ZA_HIGHFPS). No measure or a gap over 0.1 s (a load) gives the nominal period,
+// and so does the game's flag (main+0x610b980: loading, pause) unless flag_real (TOTK_ZA_FLAG_REALSTEP): a frame longer
+// than nominal would then slow the game down for as long as the flag is up. The nominal period drops the debt.
+static inline uint64_t za_high_step(ZaRealStep *s, int flag, int flag_real, int64_t dns, uint64_t nominal) {
+    if ((flag && !flag_real) || dns <= 0 || dns > 100000000ll) {
+        s->ahead = s->behind = 0;
+        return nominal;
+    }
+    return za_real_step_calc(s, (uint64_t)dns, nominal);
+}
+
 // The timeline player's new time: old + (t - old) * dt / nominal. Players the game already steps by time (|t - old -
 // s1 * 60 * s2| within 10%) are left: returns 0 and *out = t. Otherwise 1.
 static inline int za_timeline_scale(float old, float t, float s1, float s2, uint64_t dt, uint64_t nominal, float *out) {
