@@ -182,3 +182,39 @@ static void ov_settings_padmap(Cpu *c) {
 }
 HOST_OVERRIDE("_ZN2nn8settings23GetFullKeyGenericPadMapEPNS0_20FullKeyGenericPadMapENS0_12FullKeyIndexE", ov_settings_padmap);
 HOST_OVERRIDE("_ZN2nn8settings23SetFullKeyGenericPadMapERKNS0_20FullKeyGenericPadMapENS0_12FullKeyIndexE", ov_settings_padmap);
+
+// ==== ldn: no local wireless. The calls would go to the "ldn:u" service, which the host does not have (the first one,
+// Initialize from the local trade menu, ended the game). The state stays None and every call fails, so the game takes
+// its own communication error path. MakeBroadcastAddress is plain arithmetic in the sdk and is left alone.
+#define R_LDN_DISABLED RT_RESULT(203, 22)   // (guess) wireless communication is disabled
+static void ov_ldn_zero(Cpu *c) { ret_x(c, 0); }   // GetState: None; GetDisconnectReason: none
+static void ov_ldn_fail(Cpu *c) { ret_x(c, R_LDN_DISABLED); }
+static void ov_ldn_init(Cpu *c) {
+    static volatile int32_t logged;
+    once_log(&logged, "ldn: local communication is not available");
+    ret_x(c, R_LDN_DISABLED);
+}
+HOST_OVERRIDE("_ZN2nn3ldn10DisconnectEv", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn10InitializeEv", ov_ldn_init);
+HOST_OVERRIDE("_ZN2nn3ldn11OpenStationEv", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn11ScanPrivateEPNS0_11NetworkInfoEPiiRKNS0_10ScanFilterEi", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn12CloseStationEv", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn13CreateNetworkERKNS0_13NetworkConfigERKNS0_14SecurityConfigERKNS0_10UserConfigE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn14ConnectPrivateERKNS0_13NetworkConfigERKNS0_14SecurityConfigERKNS0_17SecurityParameterERKNS0_10UserConfigEiNS0_13ConnectOptionE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn14DestroyNetworkEv", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn14GetIpv4AddressEPNS0_11Ipv4AddressEPNS0_10SubnetMaskE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn14GetNetworkInfoEPNS0_11NetworkInfoE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn15OpenAccessPointEv", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn16CloseAccessPointEv", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn16SetAdvertiseDataEPKvm", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn19GetDisconnectReasonEv", ov_ldn_zero);
+HOST_OVERRIDE("_ZN2nn3ldn20AddAcceptFilterEntryENS0_10MacAddressE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn20CreateNetworkPrivateERKNS0_13NetworkConfigERKNS0_14SecurityConfigERKNS0_17SecurityParameterERKNS0_10UserConfigEiPKNS0_12AddressEntryE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn20GetSecurityParameterEPNS0_17SecurityParameterE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn22AttachStateChangeEventEPNS_2os15SystemEventTypeE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn22SetStationAcceptPolicyENS0_12AcceptPolicyE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn4ScanEPNS0_11NetworkInfoEPiiRKNS0_10ScanFilterEi", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn6RejectENS0_11Ipv4AddressE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn7ConnectERKNS0_11NetworkInfoERKNS0_14SecurityConfigERKNS0_10UserConfigEiNS0_13ConnectOptionE", ov_ldn_fail);
+HOST_OVERRIDE("_ZN2nn3ldn8FinalizeEv", ov_void);
+HOST_OVERRIDE("_ZN2nn3ldn8GetStateEv", ov_ldn_zero);

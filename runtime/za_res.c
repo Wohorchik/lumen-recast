@@ -148,6 +148,48 @@ static int wide_cam_hook(Cpu *c, uint64_t addr) {
     return 0;   // the body runs, with the aspect set
 }
 
+// The Z-A Royale card photo. The game captures it at the layout's size (852x444) times screen width / 1920 and saves it
+// as BC1 into a save block of 189144 bytes, which holds 852x444 only: a larger screen's photo was saved cut off. A
+// capture that does not fit the block is made at the game's own size: the sizes are set back, and the copy that takes
+// that part of the screen into the capture still reads all of it and scales it down (za_photo_copy).
+#define ZA_PHOTO_CAPTURE 0x7002bf9c54ull   // the card photo sets up its capture
+#define ZA_CAPTURE_TARGETS 0x7002d66a74ull // the capture's size and place are set, its targets are not yet made
+#define ZA_CAPTURE_SIZE 0x70061365c0ull    // u32 width, height; i32 x, y on the screen
+#define ZA_PHOTO_BLOCK 189144ull
+static _Thread_local int g_photo;
+static struct { int x, y, w, h, sw, sh; } g_copy;   // the screen copy to widen: place, size set, size to read
+
+static int photo_capture_hook(Cpu *c, uint64_t addr) {
+    g_photo = 1;
+    rt_call_original(c, addr);
+    g_photo = 0;
+    return 1;
+}
+
+static int photo_size_hook(Cpu *c, uint64_t addr) {
+    (void)c, (void)addr;
+    uint32_t *s = (uint32_t *)(uintptr_t)ZA_CAPTURE_SIZE;
+    if (!g_photo || (uint64_t)s[0] * s[1] / 2 <= ZA_PHOTO_BLOCK) return 0;
+    // the game rounded the scaled size down to a multiple of 4, so rounding up here gives the layout's size back
+    uint32_t w = (uint32_t)(((s[0] * 1920ull + g_sw - 1) / g_sw + 3) & ~3ull), h = (uint32_t)(((s[1] * 1920ull + g_sw - 1) / g_sw + 3) & ~3ull);
+    rt_log("[za] card photo %ux%u does not fit its save block: saved at %ux%u", s[0], s[1], w, h);
+    g_copy.x = (int)s[2], g_copy.y = (int)s[3], g_copy.w = (int)w, g_copy.h = (int)h;
+    g_copy.sw = (int)s[0], g_copy.sh = (int)s[1];
+    s[0] = w, s[1] = h;
+    return 0;
+}
+
+// Called for each texture copy (nvn_api_cmd.c) with the source width and region and the destination region: the card
+// photo's copy, once after its capture was set up, takes the whole part of the screen and filters it to the smaller size.
+int za_photo_copy(int src_width, int x, int y, int *w, int *h, int dst_w, int dst_h) {
+    if (!g_copy.w || (uint64_t)src_width != g_sw || x != g_copy.x || y != g_copy.y || *w != g_copy.w || *h != g_copy.h ||
+        dst_w != g_copy.w || dst_h != g_copy.h)
+        return 0;
+    *w = g_copy.sw, *h = g_copy.sh;
+    g_copy.w = 0;
+    return 1;
+}
+
 // Called from res_init (resolution.c) before the guest runs. Nothing changes unless TOTK_ZA_RES=<w>x<h> is valid or
 // TOTK_ULTRAWIDE=1 with a window wider than 16:9.
 void za_res_init(void) {
@@ -158,6 +200,10 @@ void za_res_init(void) {
     if (!screen_size(&w, &h)) return;
     g_sw = w, g_sh = h;
     rt_register_fnhook_at(ZA_RES_SCALE, res_scale_hook);
+    if (g_sw > 1920) {
+        rt_register_fnhook_at(ZA_PHOTO_CAPTURE, photo_capture_hook);
+        rt_register_fnhook_at(ZA_CAPTURE_TARGETS, photo_size_hook);
+    }
     rt_log("[za] screen %llux%llu: hooks at config read and scene scale", (unsigned long long)g_sw, (unsigned long long)g_sh);
     unsigned bw, bh;
     if (za_wide_box(&bw, &bh)) {
