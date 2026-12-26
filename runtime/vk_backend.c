@@ -240,7 +240,7 @@ static void replay_main(void *arg) {
         }
         plat_mutex_lock(&rl);
         if (it.kind == RI_SUBMIT) r_submit_done = it.submit_no;
-        else r_presents_done++;
+        else if (it.kind == RI_PRESENT) r_presents_done++;   // a texture release is not a present
         r_busy = 0;
         plat_cond_broadcast(&rcv);
     }
