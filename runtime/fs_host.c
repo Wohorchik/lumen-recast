@@ -748,9 +748,16 @@ static void commit_release(void) {
 
 static void save_wait_commit(void) {
     if (!plat_cas32(&commit_pending, 0, 0)) return;
+    uint64_t start = rt_knob("FRAME_GAP_LOG", "0") ? kern_now_ns() : 0;
     plat_mutex_lock(&pend_lock);
     while (commit_pending) plat_cond_wait(&pend_cv, &pend_lock);
     plat_mutex_unlock(&pend_lock);
+    if (start) {
+        uint64_t end = kern_now_ns();
+        if (end - start >= 20000000ull)
+            rt_log("save-span: wait for commit, tid %u, start_ns %llu, end_ns %llu", plat_thread_id(),
+                   (unsigned long long)start, (unsigned long long)end);
+    }
 }
 
 // ---- a failed commit
@@ -811,12 +818,17 @@ void fs_save_flush(void) {
 }
 
 static uint32_t commit_run(void) {
+    uint64_t start = rt_knob("FRAME_GAP_LOG", "0") ? kern_now_ns() : 0;
     plat_mutex_lock(&tx_lock);
     uint32_t r = save_commit_locked();
     commit_result(r);
     plat_dec32(&save_writers);
     plat_mutex_unlock(&tx_lock);
+    uint64_t end = start ? kern_now_ns() : 0;
     commit_release();
+    if (start)
+        rt_log("save-span: commit, tid %u, start_ns %llu, end_ns %llu, result %#x", plat_thread_id(),
+               (unsigned long long)start, (unsigned long long)end, (unsigned)r);
     if (fs_save_failed() && !plat_xchg32(&retry_running, 1) && !plat_thread_spawn(retry_main, NULL, "save retry", 0))
         plat_xchg32(&retry_running, 0);
     return r;
