@@ -13,6 +13,9 @@
 #include "perfmon.h"
 #include "prof.h"
 #include "platform/platform.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 volatile uint32_t prof_render_tid, prof_main_tid, prof_replay_tid;
 
@@ -63,8 +66,47 @@ uint64_t perf_begin(void) { return kern_now_ns(); }
 void perf_replay_thread(void) { prof_replay_tid = plat_thread_id(); }
 void perf_main_thread(void) { prof_main_tid = plat_thread_id(); }
 
+// ---- TOTK_LOAD_TRACE=1: cumulative load costs, one line every 100 ms (all threads; times overlap, do not add them up).
+static volatile int64_t load_kind_ns[PERF_N], load_romfs_ns, load_romfs_bytes, load_frames;
+static int load_on;
+
+void perf_load_romfs(uint64_t t0, uint64_t bytes) {
+    if (!load_on) return;
+    plat_add64(&load_romfs_ns, (int64_t)(kern_now_ns() - t0));
+    plat_add64(&load_romfs_bytes, (int64_t)bytes);
+}
+
+static uint64_t load_cpu_ms(void) {
+#ifdef _WIN32
+    FILETIME c, e, k, u;
+    if (GetProcessTimes(GetCurrentProcess(), &c, &e, &k, &u))
+        return (((uint64_t)k.dwHighDateTime << 32 | k.dwLowDateTime) + ((uint64_t)u.dwHighDateTime << 32 | u.dwLowDateTime)) / 10000;
+#endif
+    return 0;
+}
+
+static void load_sampler(void *arg) {
+    (void)arg;
+    for (;;) {
+        plat_sleep_ms(100);
+        rt_log("load: cpu_ms %llu romfs_kb %lld romfs_us %lld tex_us %lld astc_us %lld pipe_us %lld xlate_us %lld frames %lld",
+               (unsigned long long)load_cpu_ms(), (long long)(load_romfs_bytes >> 10), (long long)(load_romfs_ns / 1000),
+               (long long)(load_kind_ns[PERF_TEX] / 1000), (long long)(load_kind_ns[PERF_ASTC] / 1000),
+               (long long)(load_kind_ns[PERF_PIPE] / 1000), (long long)(load_kind_ns[PERF_XLATE] / 1000),
+               (long long)load_frames);
+    }
+}
+
+void perf_load_start(void) {
+    const char *e = getenv("TOTK_LOAD_TRACE");
+    if (!e || strcmp(e, "1")) return;
+    load_on = 1;
+    plat_thread_new(load_sampler, NULL, "load trace");
+}
+
 void perf_end(int kind, uint64_t t0) {
     if (!t0) return;
+    if (load_on) plat_add64(&load_kind_ns[kind], (int64_t)(kern_now_ns() - t0));
     uint32_t tid = plat_thread_id();
     if (tid != prof_render_tid && tid != prof_replay_tid) return;
     uint64_t d = kern_now_ns() - t0;
@@ -298,6 +340,7 @@ static void cpu_placement(void) {
 }
 
 void perf_present(uint64_t frame) {
+    if (load_on) plat_add64(&load_frames, 1);
     static uint64_t last, sum, max, n, win_start, ab_b;
     static int64_t win_prev[PERF_CNT_N];
     prof_render_tid = plat_thread_id();
