@@ -275,6 +275,7 @@ void ipc_handle_closed(int kind, void *obj);               // CloseHandle on a K
 
 // ---- file system (romfs.c / fs_host.c)
 void fs_init(void);                                        // idempotent; paths from rt_config()
+void romfs_leave_out(void);                               // before fs_init: no RomFS (--probe-save)
 
 // ---- account (ov_system.c)
 void account_uid(uint64_t out[2]);                         // the local user's nn::account::Uid {lo, hi}, persistent in

@@ -1232,8 +1232,13 @@ static void load_index(void) {
     rt_log("RomFS index %s: SHA-256 ok, %llu files, %zu bytes", path, (unsigned long long)file_count, index_size);
 }
 
+static int no_romfs;   // --probe-save (romfs_leave_out): the storage checks read no game file
+
+void romfs_leave_out(void) { no_romfs = 1; }
+
 static void init_once(void *param) {
     (void)param;
+    if (no_romfs) return;
 #ifdef ROMFS_MISSING
     rt_fatal("this build has no RomFS: tools/build_game.py found no index.json in its --romfs directory");
 #else
