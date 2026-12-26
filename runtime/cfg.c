@@ -64,7 +64,7 @@ static const char *const known[] = {
     "SWKBD_ANSWER",
     "SWKBD_TEST", "TEST_DRIVER_CRASH", "TEST_PAD", "TEST_PREPARE_SHADERS", "TEX_ALIAS", "TEX_HEAP_EXTRA_MB", "TEX_MEMO", "TEX_RAW", "TEX_VRAM_PRESSURE", "TIMER_1MS", "TRACE", "TXD_TRANSPOSE", "UBO_SNAPSHOT", "USNAP_EARLY", "USNAP_VERIFY", "UB_OVERLAY", "UB_OVERLAY_OUT", "UNKNOWN", "UPSCALER", "VB_USED", "VK_DYN_A2C", "VK_DYN_VERTEX", "VK_NO_FLOAT64", "VK_NO_HOST_IMPORT",
     "VK_PRESENT", "VK_RECORDER", "VK_SSBO_ALIGN", "VK_SUBGROUP", "VK_SUBGROUP_PIN", "VK_VALIDATION", "VOLUME", "VRAM_HEADROOM", "VRAM_LIMIT_MIB", "VS_OUTS",
-    "WALK_KEY", "WALK_SCALE", "ZA_HIGHFPS", "ZA_LADDER60", "ZA_RES", "DLSS_HDR_INPUT", "WB_EXACT", "WB_FENCE_LIMIT", "WB_MERGE", "WINDOW_SIZE", "XLATE", "XLATE_ID", "XLATE_KEEP", "XLATE_PROCS", "MEMORY_SNAPSHOT_MS", "VK_BLOCK_MIB", "VK_COMMIT_PROBE", "VK_SCRATCH_MIN_BLOCKS", "VK_STAGING_MIN_BLOCKS",
+    "WALK_KEY", "WALK_SCALE", "ZA_HIGHFPS", "ZA_LADDER60", "ZA_FLAG_REALSTEP", "ZA_RES", "DLSS_HDR_INPUT", "WB_EXACT", "WB_FENCE_LIMIT", "WB_MERGE", "WINDOW_SIZE", "XLATE", "XLATE_ID", "XLATE_KEEP", "XLATE_PROCS", "MEMORY_SNAPSHOT_MS", "VK_BLOCK_MIB", "VK_COMMIT_PROBE", "VK_SCRATCH_MIN_BLOCKS", "VK_STAGING_MIN_BLOCKS",
 };
 
 // The lumen.ini section a key cfg_set may write goes to when the file lacks it (lumen.ini.example's sections).
@@ -87,7 +87,7 @@ static const struct { const char *key, *section; } sections[] = {
     {"MODS_DIR", "mods"}, {"MODS_ORDER", "mods"}, {"MODS_DISABLED", "mods"}, {"MODS_REBUILD", "mods"},
     {"TEX_HEAP_EXTRA_MB", "mods"},
     {"MENU_LANG", "language"}, {"LANG", "language"}, {"OPERATION_MODE", "language"},
-    {"ZA_HIGHFPS", "frame rate"}, {"ZA_LADDER60", "frame rate"}, {"SCENE_UPSCALER", "display"}, {"DLSS_HDR_INPUT", "display"},
+    {"ZA_HIGHFPS", "frame rate"}, {"ZA_LADDER60", "frame rate"}, {"ZA_FLAG_REALSTEP", "frame rate"}, {"SCENE_UPSCALER", "display"}, {"DLSS_HDR_INPUT", "display"},
     {"NPC_BUDGET", "performance"}, {"MYSTERY_GIFT", "files"},
     {"VOLUME", "audio"}, {"AUDIO_CHANNELS", "audio"},
     {"MOTION", "input"}, {"RUMBLE_STRENGTH", "input"}, {"RUMBLE_CURVE", "input"}, {"RUMBLE_TRIGGERS", "input"},
@@ -153,6 +153,7 @@ static const CfgMeta metas[] = {
     {"HIGHFPS_FIX", "1", "0|1", RESTART},
     {"ZA_HIGHFPS", "0", "0|1", RESTART},   // frame_rate.c: limits above 60 (experimental)
     {"ZA_LADDER60", "0", "0|1", RESTART},   // frame_rate.c: ladder climbs at 60, with ZA_HIGHFPS
+    {"ZA_FLAG_REALSTEP", "0", "0|1", RESTART},   // frame_rate.c: real-time step under the loading/pause flag, with ZA_HIGHFPS
     {"NPC_BUDGET", "64", NULL, RESTART},   // za_npc.c: 0 or 25..256
     {"MYSTERY_GIFT", "0", "0|1", RESTART},   // ov_gift.c
     {"DLSS_HDR_INPUT", "0", "0|1", LIVE},   // vk_dlaa.c (experimental)
