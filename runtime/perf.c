@@ -29,6 +29,7 @@ __attribute__((weak)) void prof_sampler_frame(uint64_t frame, uint64_t now, uint
 // TOTK_TRACE=perf, TOTK_FLIGHT=1 or the full performance overlay: event counts are taken. Wait times are always taken
 // (frame-time summary). perf_base: the part fixed at start.
 static int perf_on, perf_base;
+static int frame_gap_log;
 static int overlay;   // performance overlay mode (perf_set_overlay): 0 off, 1 fps, 2 full
 
 void perf_set_overlay(int mode) {
@@ -45,6 +46,7 @@ void perf_gpu_busy(uint64_t ns) { plat_add64(&gpu_busy_total, (int64_t)ns); }
 uint64_t perf_gpu_busy_total(void) { return (uint64_t)__atomic_load_n(&gpu_busy_total, __ATOMIC_RELAXED); }
 
 void prof_start(void) {
+    frame_gap_log = rt_knob("FRAME_GAP_LOG", "0") != 0;
     flight_init();
     atexit(perf_summary_flush);   // boot.c's _exit path goes through prof_write instead
     perf_base = (rt_trace & RT_TRACE_PERF) || flight_on;
@@ -237,6 +239,13 @@ static uint64_t ft_frame(uint64_t frame, uint64_t now, uint64_t d) {
     if (!summary_t0) {   // the first present starts the period; there is no interval yet
         summary_t0 = now;
         ft.t0 = now;
+        if (frame_gap_log) {
+            struct tm local;
+            plat_local_time(&local);
+            rt_log("frame-gap clock: mono_ns %llu, local %04d-%02d-%02d %02d:%02d:%02d",
+                   (unsigned long long)now, local.tm_year + 1900, local.tm_mon + 1, local.tm_mday,
+                   local.tm_hour, local.tm_min, local.tm_sec);
+        }
         return (uint64_t)rep;
     }
     ft.frames++;
@@ -244,7 +253,19 @@ static uint64_t ft_frame(uint64_t frame, uint64_t now, uint64_t d) {
     uint64_t b = d / 250000ull;
     ft.hist[b < FT_BINS ? b : FT_BINS - 1]++;
     if (d > 25000000ull) ft.over25++;
-    if (d > 50000000ull) ft.over50++;
+    if (d >= 50000000ull) {
+        if (d > 50000000ull) ft.over50++;
+        if (frame_gap_log) {
+            uint64_t waits[PERF_N];
+            for (int i = 0; i < PERF_N; i++) waits[i] = __atomic_load_n(&frame_ns[i], __ATOMIC_RELAXED);
+            rt_log("frame-gap: frame %llu, tid %u, start_ns %llu, end_ns %llu, duration_ns %llu; replay %.2f ms"
+                   ", xlate %.2f, pipeline %.2f, texture %.2f, astc %.2f, fence %.2f, drain %.2f, pace %.2f",
+                   (unsigned long long)frame, plat_thread_id(), (unsigned long long)(now - d),
+                   (unsigned long long)now, (unsigned long long)d, rep / 1e6,
+                   waits[PERF_XLATE] / 1e6, waits[PERF_PIPE] / 1e6, waits[PERF_TEX] / 1e6,
+                   waits[PERF_ASTC] / 1e6, waits[PERF_FENCE] / 1e6, waits[PERF_DRAIN] / 1e6, waits[PERF_PACE] / 1e6);
+        }
+    }
     if (d > 100000000ull) ft.over100++;
     if (d > 25000000ull && (ft.nworst < FT_WORST || d > ft.worst[FT_WORST - 1].ns)) {
         int i = ft.nworst < FT_WORST ? ft.nworst++ : FT_WORST - 1;
@@ -461,8 +482,10 @@ void perf_stall(int kind, uint64_t ns, const uint8_t *key, const char *holder) {
     uint32_t tid = plat_thread_id();
     struct tm t;
     plat_local_time(&t);
-    rt_log("stall: %s %.1f ms at %02d:%02d:%02d, game frame %llu, thread %u%s%s%s%s%s", what[kind], ns / 1e6, t.tm_hour,
-           t.tm_min, t.tm_sec, (unsigned long long)__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED), tid,
+    char stamp[48] = "";
+    if (frame_gap_log) snprintf(stamp, sizeof stamp, ", mono_ns %llu", (unsigned long long)now);
+    rt_log("stall: %s %.1f ms at %02d:%02d:%02d, game frame %llu, thread %u%s%s%s%s%s%s", what[kind], ns / 1e6,
+           t.tm_hour, t.tm_min, t.tm_sec, (unsigned long long)__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED), tid,
            tid == prof_replay_tid ? " (replay)" : tid == prof_render_tid ? " (render)" : tid == prof_main_tid ? " (main)" : "",
-           id, holder ? ", held by " : "", holder ? holder : "", more);
+           id, holder ? ", held by " : "", holder ? holder : "", more, stamp);
 }

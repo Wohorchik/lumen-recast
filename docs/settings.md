@@ -27,6 +27,7 @@ Many rows below are developer tools that only act together with another setting 
 | `stall_log_ms` (default `20`) | A pause at least this many milliseconds long gets a `stall:` log line, without `TOTK_TRACE=perf`: a compute pipeline build, a wait for the pipeline lock, a wait for the page generation lock (with the function that held it) and a shader translation, each on its own line. `0` turns the lines off; at most 30 lines per 10 s. | The times can overlap, so they do not add up to the length of a stutter. | Safe |
 | `perf_submit_slow_ms` (default `8`) | With `TOTK_TRACE=perf`, a submit at least this many milliseconds long gets a `perf: submit slow` line with its phases (present drain, record, recorder drain, split, upload flush). | Changes how many submits are logged. | Safe |
 | `ft_log` (default `0`) | `1` writes one `ft: <frame> <interval us>` line per present to the log, without `TOTK_TRACE=perf`; `tools/perf_compare.py` reads it. | A log line per frame. | Safe |
+| `frame_gap_log` (default `0`) | `1` writes a `frame-gap:` line for every frame interval of 50 ms or more (frame number, thread, start and end on the monotonic clock, waits), puts the same clock on `stall:` and focus lines, and writes `save-span:` lines for save commits. | A log line per long frame. | Safe |
 | `dirty_census` (default `1`) | `0` turns off the dirty-page census that `TOTK_TRACE=perf` runs on every submit, so phase timings do not include it. | Only matters with `TOTK_TRACE=perf`. | Safe |
 | `replay_check` | `1` reads every texture read-back a second time after a full drain of the replay queue and compares the two. | Stalls the replay queue at every read-back, so frames get much slower; mismatches are only counted and logged. | Caution |
 | `resolve_check` | `1` compares every cached pool lookup with the locked lookup and stops on a difference. | Slows every pool lookup; the game stops if the two ever differ. | Caution |
@@ -254,6 +255,7 @@ These are read straight from the environment. `lumen.ini` has no key for them.
 - `LUMEN_CONSOLE` (or `TOTK_CONSOLE`), set to anything but 0: keeps the console window that the game otherwise closes or does not open.
 - `LUMEN_PYTHON=<python.exe>`: the Python that runs the first-start shader preparation; without it, `python` from PATH. The launcher sets it.
 - `TOTK_LOAD_TRACE=1`: every log line starts with the milliseconds since process start, and a `load:` line every 100 ms gives cumulative CPU, RomFS read, texture, pipeline and shader translation times and the frame count.
+- `TOTK_HANG_HOST=1`: when the game stops presenting, one `hang: host sample` line says what the replay, present and window-system threads were last doing and the last accepted `vkQueuePresentKHR`, even if the guest threads cannot be dumped yet.
 - `TOTK_MOUSE_LOOK=0`: turns off the Z-A mouse look, so the mouse only drives the virtual right stick.
 - `TOTK_CRASH_SELF_DUMP=<file>`: on a crash, writes a minidump (with the data segments) to that file.
 - `TOTK_FIRST_FAULT_FILE=<file>`: appends the first exceptions of the process to that file, with registers and stack words.
