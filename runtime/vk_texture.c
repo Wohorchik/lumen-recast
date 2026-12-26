@@ -1520,12 +1520,14 @@ static Tex *entry_of(const tex_t *t) {
         nvn_hm_put(&by_key, &k, e);
         tex_gen_bump(k.addr);
     }
+    uint64_t newest = e->released ? 0 : e->t.serial;
     if (e->released) {
         takeback_n[e->pub.gpu_owned != 0][age_bucket(coarse_ms - e->rel_ms)]++;
         e->use_seq = ++use_counter;
         e->released = 0, nreleased--, rel_unlink(e), tex_gen_bump(k.addr);
     }
     e->t = *t;
+    if (newest > e->t.serial) e->t.serial = newest;
     return e;
 }
 
@@ -1613,7 +1615,9 @@ void vk_texture_release(const tex_t *t) {
     make_key(t, &k);
     lock();
     Tex *e = nvn_hm_get(&by_key, &k);
-    if (e && !e->released) {
+    // A release that arrives late (it is queued behind the submissions, registrations are not) must not release a
+    // newer texture that shares the key (xcx-recomp, through totk-pc-recomp 8adbbbf, MIT).
+    if (e && !e->released && !(t->serial && e->t.serial && t->serial < e->t.serial)) {
         e->released = 1;
         e->rel_ms = coarse_ms;
         e->rel_seq = use_counter;
@@ -1695,6 +1699,8 @@ static Tex *slot_resolve(TexSlot *s, view_t *view, int *has_view) {
             if (same_but_swizzle(&p->key, &k)) { e = p; break; }
         }
         if (!e) e = any ? any : own;
+    } else if (s->t.serial && (!e->t.serial || s->t.serial > e->t.serial)) {
+        e->t.serial = s->t.serial;   // the newest texture seen at this key: vk_texture_release ignores older ones
     }
     if (!e) e = s->t.mem ? entry_of(&s->t) : NULL;
     // A followed texture is another descriptor at the same storage: its image holds the content, but sampling takes the
