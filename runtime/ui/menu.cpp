@@ -569,15 +569,19 @@ static int fps_limit_is_30(void) {
 static const char *const kFpsValues[] = {"30", "60", "90", "120", "144", "display"};
 enum { FPS_60_COUNT = 2, FPS_COUNT = sizeof kFpsValues / sizeof *kFpsValues };
 
-// The index of the set limit among the values above 60, -1 for none.
+// The index of the set limit among the values above 60, FPS_COUNT for another rate above 60 (100 from lumen.ini), -1
+// for none.
 static int fps_limit_above_60(void) {
     const char *set = cfg_get("TOTK_FPS_LIMIT");
-    for (int i = FPS_60_COUNT; set && i < FPS_COUNT; i++)
+    if (!set) return -1;
+    for (int i = FPS_60_COUNT; i < FPS_COUNT; i++)
         if (!strcmp(set, kFpsValues[i])) return i;
-    return -1;
+    char *end;
+    return strtol(set, &end, 10) > 60 && !*end ? FPS_COUNT : -1;
 }
 
 static const char *fps_name(int i) {
+    if (i < 0 || i >= FPS_COUNT) return cfg_value("TOTK_FPS_LIMIT");   // a rate the list does not hold
     static const UiTextId ids[FPS_COUNT] = {UI_MENU_FPS_30, UI_MENU_FPS_60, UI_MENU_FPS_90, UI_MENU_FPS_120,
                                             UI_MENU_FPS_144, UI_MENU_FPS_DISPLAY};
     return menu_text(ids[i]);
@@ -586,7 +590,7 @@ static const char *fps_name(int i) {
 // The limit as the row shows it.
 static int fps_limit_index(void) {
     int above = fps_limit_above_60();
-    if (above >= 0 && cfg_bool("TOTK_ZA_HIGHFPS")) return above;
+    if (above >= 0 && cfg_bool("TOTK_ZA_HIGHFPS")) return above < FPS_COUNT ? above : -1;   // -1: shown as it is
     return fps_limit_is_30() ? 0 : 1;
 }
 
@@ -599,7 +603,7 @@ static void row_fps_limit() {
     char note[160];
     const char *shown = nullptr;
     if (above >= 0 && !high) {
-        snprintf(note, sizeof note, menu_text(UI_MENU_FPS_ABOVE_OFF), names[above]);
+        snprintf(note, sizeof note, menu_text(UI_MENU_FPS_ABOVE_OFF), fps_name(above));
         shown = note;
     } else if (above >= 0 && !za_highfps_active()) {
         shown = menu_text(UI_MENU_FPS_ABOVE_RESTART);

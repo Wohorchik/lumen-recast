@@ -319,8 +319,12 @@ VkImageView vk_dlaa_hdr_view;
 // scene_upscaler=fsr3 (cfg.c): FSR 3.1 (vk_fsr3.cpp) takes the scene light, depth, motion vectors and jitter in place of
 // NGX DLSS; it needs no NGX. Off by default.
 static int fsr3_scene(void) {
-    const char *s = cfg_get("TOTK_SCENE_UPSCALER");
-    return s && !strcmp(s, "fsr3");
+    static int on = -1;   // read once: switching mid-run would feed NGX and FSR each other's history
+    if (on < 0) {
+        const char *s = cfg_get("TOTK_SCENE_UPSCALER");
+        on = s && !strcmp(s, "fsr3");
+    }
+    return on;
 }
 
 static int dl_active(void) { return (N.available || fsr3_scene()) && !D.failed && D.on; }
@@ -1207,7 +1211,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     struct Size *e = size_for(cb, w, h, ow, oh);
     if (!e) return dl_fail("work image creation", 0);
     if (e != D.last) D.reset = 1, D.why[0]++, e->chars_ok = 0;   // another size's history is from another moment
-    if (!D.params && !NGX_OK(N.alloc_params(&D.params))) return dl_fail("parameter allocation", 0);
+    if (!fsr3_scene() && !D.params && !NGX_OK(N.alloc_params(&D.params))) return dl_fail("parameter allocation", 0);   // FSR 3.1 has no NGX to ask
     NgxParam *p = D.params;
     VkImageView zv = vk_exec_target_view(z->img, z->format, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, z->level,
                                          z->base_layer, 1, 0);
