@@ -1643,6 +1643,11 @@ static void thr_link(RtThread *t) {   // holding G
 }
 
 static void thr_free(RtThread *t) {   // holding G; t has exited and its handle is closed
+    // A core waiter may still name t as the owner it waits for: core_grant passes t's core on without clearing the other
+    // waiters' target, and ap_try and dg_done read it later. All of g_all, not only g_core_wait: a waiter that was just
+    // granted a core has left that list but not yet read its target (totk-pc-recomp 1aed00f, MIT).
+    for (RtThread *w = g_all; w; w = w->all)
+        if (w->target == t) w->target = NULL;
     for (RtThread **p = &g_all; *p; p = &(*p)->all)
         if (*p == t) {
             *p = t->all;

@@ -48,6 +48,7 @@
 extern "C" {
 #include "input_vk.h"
 }
+#include "slots/profile_hold.hpp"
 #include "slots/slots.hpp"
 #include "slots/auto_res.hpp"
 #include "report.hpp"
@@ -691,7 +692,15 @@ static bool launch_game(std::string *err) {
                         " " + std::to_string(info.ftLastWriteTime.dwLowDateTime);
     std::filesystem::path made;
     std::string why;
-    if (!backup_saves(used, build, stamp_now(), &made, &why)) {
+    ProfileHold hold(used);
+    if (hold.busy()) {
+        *err = "Этот профиль сохранений уже занят другой копией игры или лаунчера. Закройте её и нажмите «Играть» ещё "
+               "раз.";
+        return false;
+    }
+    const bool copied = backup_saves(used, build, stamp_now(), &made, &why);
+    hold.drop();   // the game takes it for itself
+    if (!copied) {
         *err = "Не удалось сделать копию сохранений в " + narrow(used) +
                "\\backups. Закройте программы, которые могут держать файлы сохранений (антивирус, облачная "
                "синхронизация), и проверьте свободное место. Игра не запущена.";
@@ -1581,6 +1590,7 @@ static void binds_block(float s) {
 // A slot is a profile folder (slots/slots.hpp). The page keeps the list; "Сделать активным" writes the slot's folder into
 // profile_dir, which Save then stores like any other setting. The running game's slot is noted at launch.
 static SlotStore *g_slots;
+static bool g_adopt;                   // the existing profile is not slot 1 yet: a game has it
 static std::string g_slot_pick;        // id of the slot selected in the list
 static char g_slot_name[64];           // name typed for create, rename, copy and (typed) delete
 static std::string g_slot_msg;
@@ -1642,9 +1652,13 @@ static SlotStore &slots_store() {
             g_slot_msg = g_slots->recovery_note();
             g_slot_msg_bad = true;
         }
+        g_adopt = g_slots->slots().empty();
+    }
+    // The player's current save becomes slot 1; tried again while a game has it.
+    if (g_adopt) {
         std::filesystem::path prof = std::filesystem::path(g_game.dir) / L"profile";
-        if (g_slots->slots().empty() && std::filesystem::is_directory(prof))
-            g_slots->adopt_existing(prof, "Основной", stamp_now());   // the player's current save becomes slot 1
+        g_adopt = std::filesystem::is_directory(prof) && !g_slots->adopt_existing(prof, "Основной", stamp_now()) &&
+                  g_slots->busy();
     }
     return *g_slots;
 }
@@ -1739,6 +1753,7 @@ static void slots_block(float s) {
     ImGui::SameLine();
     if (button("Новый слот", false, 140 * s)) {
         if (!valid_slot_name(name)) slot_say("Введите название слота (до 40 знаков, без табуляции).", true);
+        else if (g_adopt) slot_say("Сначала закройте игру: текущее сохранение ещё не добавлено в список слотов.", true);
         else if (st.create(name)) { slot_store_save(); g_slot_pick = st.slots().back().id; slot_say("Слот «" + name + "» создан.", false); }
         else slot_say(st.last_error(), true);
     }

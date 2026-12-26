@@ -21,6 +21,7 @@
 #include "host.h"
 #include "report.h"
 #include "platform/platform.h"
+#include "profile_lock.h"
 #include "sha256.h"
 
 #define MAX_MODULES 16
@@ -594,6 +595,24 @@ __declspec(dllexport) unsigned long NvOptimusEnablement = 0x00000001;
 __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #endif
 
+// The profile is this process's alone from here on (profile_lock.h): a second game on it would take the saves apart while
+// the first one writes them. 0 when another process has it; the player is told and nothing in the profile is touched.
+#define PROFILE_BUSY_EXIT 71
+static int profile_claim(void) {
+    plat_file_mkdir_p(cfg.profile);
+    int r = plat_profile_lock(cfg.profile, 3000);   // a game that is closing, or the launcher's last copy
+    if (r == PROFILE_LOCK_NONE) rt_log("profile: cannot lock %s; starting without the check for a second game", cfg.profile);
+    if (r != PROFILE_LOCK_BUSY) return 1;
+    rt_log("profile: %s is in use by another copy of the game or by the launcher; not starting", cfg.profile);
+    report_clean_exit();   // no crash report for this
+    if (!cfg.seconds)   // a timed test run has nobody to close the message
+        plat_message("Lumen Recast",
+                     "Этот профиль сохранений уже занят: игра с ним уже запущена, или лаунчер сейчас работает с "
+                     "сохранениями.\n\nЗакройте другую копию игры (или дождитесь лаунчера) и запустите игру снова. "
+                     "Сохранения не тронуты.");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     plat_console_policy();   // no console window for the player (LUMEN_CONSOLE=1 keeps it)
     mem_init();   // first: claim the guest address space before anything else can land there; reads lumen.ini
@@ -650,6 +669,7 @@ int main(int argc, char **argv) {
     }
     if (cfg.shot && !cfg.seconds) return usage(argv[0]);
     if (cfg.seconds && mode) return usage(argv[0]);
+    if ((!mode || !strcmp(mode, "--boot")) && !profile_claim()) return PROFILE_BUSY_EXIT;   // before the logs rotate
     log_open(!mode);
     if (!mode) {
         cfg.boot = cfg.seconds > 0;   // --seconds starts the game like --boot, with its checkpoints

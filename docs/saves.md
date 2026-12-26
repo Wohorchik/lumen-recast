@@ -45,6 +45,17 @@ it. The hashes catch damage; they do not prove who made the file.
 - The slot keeps its own `account.uid`; a slot without one gets it as part of the same journaled step.
 - Earlier copies (before imports, and the game's own `save-backup`) can be restored from the slot page.
 
+## One game per profile
+
+A running game holds `<profile>/lumen.lock` (`runtime/profile_lock.h`), and the launcher takes it for each import,
+export, copy, removal and backup of a slot. A second game on the same profile shows a message and ends before it
+touches anything; the launcher refuses the action. Games on different profiles do not see each other. The system
+drops the lock when the process ends, also after a crash; the file stays, is empty and can be ignored. A profile on a
+drive without file locks works without this check.
+
+A first save that was cut off (power loss) is never loaded and never deleted: the game keeps it in
+`<profile>/save-backup/unfinished-<time>`, and the slot page lists it as "недописанная" when it holds a `main`.
+
 ## Sources
 
 The format facts above (sizes, block layout, keys, salts) come from the research published in

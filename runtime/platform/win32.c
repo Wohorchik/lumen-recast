@@ -18,6 +18,7 @@
 #include <wctype.h>
 
 #include "platform.h"
+#include "../profile_lock.h"
 #include "../report.h"
 #include "minidump_privacy_win.h"
 
@@ -1491,6 +1492,23 @@ static void busy_files(const wchar_t *dir, BusyFiles *f) {
     FindClose(h);
 }
 
+int plat_profile_lock(const char *dir, uint32_t wait_ms) {
+    wchar_t w[WPATH];
+    if (!widen(dir, w, WPATH)) return PROFILE_LOCK_NONE;
+    static intptr_t held;   // never dropped: the system does it when the process ends, however it ends
+    for (uint32_t waited = 0;; waited += 50) {
+        int r = profile_lock_take(w, &held);
+        if (r != PROFILE_LOCK_BUSY || waited >= wait_ms) return r;
+        plat_sleep_ms(50);
+    }
+}
+
+void plat_message(const char *title, const char *text) {
+    wchar_t t[128], m[1024];
+    if (widen(title, t, 128) && widen(text, m, 1024))
+        MessageBoxW(NULL, m, t, MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+}
+
 void plat_fs_busy_reason(const char *dir, char *out, size_t cap) {
     if (!cap) return;
     *out = 0;
@@ -1543,10 +1561,14 @@ int plat_fs_list(const char *dir, int (*cb)(const char *name, int kind, uint64_t
         char name[1024];
         if (!WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, sizeof name, NULL, NULL)) continue;
         int kind = fs_kind_of(&fd);
-        if (!cb(name, kind, (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow, ctx)) break;
+        if (!cb(name, kind, (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow, ctx)) {
+            FindClose(h);
+            return PLAT_FS_OK;
+        }
     } while (FindNextFileW(h, &fd));
+    DWORD end_error = GetLastError();
     FindClose(h);
-    return PLAT_FS_OK;
+    return end_error == ERROR_NO_MORE_FILES ? PLAT_FS_OK : fs_err(end_error);
 }
 
 static PlatFile *fs_open(const char *path, DWORD access, DWORD share, DWORD how, int *err) {

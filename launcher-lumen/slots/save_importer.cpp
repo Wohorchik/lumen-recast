@@ -184,12 +184,12 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
         if (have) valid.erase(valid.begin() + i);
     }
     // A Lumen profile keeps earlier and half-made saves beside save/: the game's save-backup, the launcher's backups
-    // and the save-tx work, new and old folders. When that profile's save/ holds a save, none of them is taken, whatever
+    // and the save-tx work (also work-<n>), new and old folders. When that profile's save/ holds a save, none of them is taken, whatever
     // its date (a restored save keeps the old date of its source). save-tx/ready-N stays: it is a finished commit.
     for (size_t i = valid.size(); i-- > 0;) {
         for (fs::path a = valid[i].dir; a != scan && a != a.parent_path(); a = a.parent_path()) {
             const std::string name = a.filename().u8string();
-            const bool in_tx = a.parent_path().filename() == "save-tx" && (name == "work" || name == "new" || name == "old");
+            const bool in_tx = a.parent_path().filename() == "save-tx" && (name == "work" || name.rfind("work-", 0) == 0 || name == "new" || name == "old");
             if (!in_tx && name != "save-backup" && name != "backups") continue;
             const fs::path save = (in_tx ? a.parent_path().parent_path() : a.parent_path()) / "save";
             if (std::any_of(valid.begin(), valid.end(), [&](const Cand &c) { return c.dir.parent_path() == save; })) {
