@@ -12,6 +12,7 @@ int vk_dlaa_wanted(void);   // the setting is on (the device may still lack DLSS
 void vk_dlaa_instance_exts(const char **ext, uint32_t *n, uint32_t max);
 void vk_dlaa_device_exts(const VkExtensionProperties *have, uint32_t nhave, const char **ext, uint32_t *n, uint32_t max);
 void vk_dlaa_init(void);
+void vk_dlaa_shutdown(void);   // joins a background NGX start before the device goes (vk_shutdown)
 // 1 when dlaa is on and NGX came up with DLSS (after vk_dlaa_init): a DLSS mode's smaller scene is scaled up by DLSS.
 int vk_dlaa_available(void);
 int vk_dlaa_usable(void);   // available and DLSS has not failed this run
