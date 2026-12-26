@@ -200,7 +200,7 @@ static Item g_items[] = {
      "Авто — по размеру экрана. На чёткость 3D не влияет.", CH(kRes), 0, 0, ""},
     {"fullscreen", "display", P_MAIN, K_BOOL, "Полный экран", "F11 в игре тоже переключает.", nullptr, 0, 0, 0, "0"},
     {"fps_limit", "frame rate", P_MAIN, K_CHOICE, "Лимит кадров",
-     "Выше 60 — экспериментально: za_highfps = 1 в lumen.ini.",
+     "Выше 60 — экспериментально: в игре F1, вкладка «Игра», «Кадры выше 60».",
      CH(kFps), 0, 0, "60"},
     {"vk_present", "display", P_MAIN, K_CHOICE, "Вывод кадров", "VSync убирает разрывы кадра.",
      CH(kPresent), 0, 0, "mailbox"},
@@ -350,9 +350,12 @@ static void load_model() {
     for (int i = 0; i < kItemCount; i++)
         if (!strcmp(g_items[i].key, "pad_layout") && g_items[i].loaded == "xbox_prompts")
             g_items[i].loaded = g_items[i].value = "nintendo";
-    // Z-A runs at 30 or 60: another rate in the file (display, 120) gives 60, shown so and left as written.
+    // Z-A runs at 30 or 60: another rate in the file (display, 120) gives 60, shown so and left as written; with
+    // za_highfps = 1 (the F1 menu's switch) it is the rate the game runs at and stays as it is.
+    std::string highfps;
+    g_game.ini.get("za_highfps", &highfps);
     for (int i = 0; i < kItemCount; i++)
-        if (!strcmp(g_items[i].key, "fps_limit") && !g_items[i].loaded.empty() && g_items[i].loaded != "30")
+        if (!strcmp(g_items[i].key, "fps_limit") && highfps != "1" && !g_items[i].loaded.empty() && g_items[i].loaded != "30")
             g_items[i].loaded = g_items[i].value = "60";
     // «Авто» is kept as a marker (output_res_auto = 1) next to the size the launcher wrote at the last start.
     std::string auto_mark;
