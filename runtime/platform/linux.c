@@ -35,6 +35,7 @@
 #include <SDL3/SDL_clipboard.h>
 
 #include "platform.h"
+#include "../profile_lock.h"
 
 // The write-watch ABI of Linux 6.7 (uapi linux/fs.h and linux/userfaultfd.h), for headers older than it: the release
 // builds against the Steam Runtime's 5.10 headers and runs on newer kernels. The kernel refuses what it lacks at run time.
@@ -1135,6 +1136,20 @@ void plat_fs_sync_dir(const char *path) {
 }
 
 // Open files never stop a rename here.
+int plat_profile_lock(const char *dir, uint32_t wait_ms) {
+    static intptr_t held;   // never dropped: the system does it when the process ends, however it ends
+    for (uint32_t waited = 0;; waited += 50) {
+        int r = profile_lock_take(dir, &held);
+        if (r != PROFILE_LOCK_BUSY || waited >= wait_ms) return r;
+        plat_sleep_ms(50);
+    }
+}
+
+void plat_message(const char *title, const char *text) {
+    (void)title;
+    (void)text;
+}
+
 void plat_fs_busy_reason(const char *dir, char *out, size_t cap) {
     (void)dir;
     if (cap) *out = 0;
