@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "cfg.h"
 #include "flight.h"
@@ -142,14 +143,17 @@ void perf_replay(uint64_t t0) {
 }
 
 // ---- Submit phases (host.h PSUB_*): reset at perf_sub_begin, one line per submit at least TOTK_PERF_SUBMIT_SLOW_MS long.
+// Without TOTK_TRACE=perf the phases are still timed, and only a submit of SUB_STALL_NS or more gets a line.
+#define SUB_STALL_NS 200000000ull
+static uint64_t sub_cpu0;   // the thread's CPU time at perf_sub_begin
 static uint64_t sub_ns[PSUB_N], sub_n[PSUB_N], sub_start, sub_tid, sub_total_ns[PSUB_N], sub_total_n[PSUB_N], sub_count;
 static uint64_t sub_slow_cnt, sub_slow_ns;
 static const char *const sub_name[PSUB_N] = {"present_drain", "tex_new", "record", "split", "upload_flush", "prologue",
                                              "rec_drain", "rec_ring"};
-uint64_t perf_sub_t0(void) { return (rt_trace & RT_TRACE_PERF) && plat_thread_id() == sub_tid ? kern_now_ns() : 0; }
+uint64_t perf_sub_t0(void) { return plat_thread_id() == sub_tid ? kern_now_ns() : 0; }
 void perf_sub_begin(void) {
-    if (!(rt_trace & RT_TRACE_PERF)) return;
     sub_tid = plat_thread_id();
+    sub_cpu0 = plat_thread_cpu_ns(sub_tid);
     memset(sub_ns, 0, sizeof sub_ns);
     memset(sub_n, 0, sizeof sub_n);
     sub_start = kern_now_ns();
@@ -160,7 +164,23 @@ void perf_sub_add(int phase, uint64_t t0) {
     sub_n[phase]++;
 }
 void perf_sub_end(uint64_t fence) {
-    if (!(rt_trace & RT_TRACE_PERF) || plat_thread_id() != sub_tid) return;
+    if (plat_thread_id() != sub_tid) return;
+    if (!(rt_trace & RT_TRACE_PERF)) {
+        uint64_t total = kern_now_ns() - sub_start;
+        if (total < SUB_STALL_NS) return;
+        // CPU time far below the wall time: the thread was waiting (driver, lock, paging), not computing.
+        uint64_t cpu = plat_thread_cpu_ns(sub_tid) - sub_cpu0;
+        struct tm t;
+        plat_local_time(&t);
+        rt_log("vk: long submit at %02d:%02d:%02d local time, game frame %llu: %.1f ms (thread cpu %.1f); present_drain %.1f "
+               "tex_new %.1f record %.1f (rec_drain %.1f ring %.1f inside) split %.1f x%llu upload_flush %.1f prologue %.1f",
+               t.tm_hour, t.tm_min, t.tm_sec,
+               (unsigned long long)__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED), total / 1e6, cpu / 1e6,
+               sub_ns[PSUB_PRESENT_DRAIN] / 1e6, sub_ns[PSUB_TEX_NEW] / 1e6, sub_ns[PSUB_RECORD] / 1e6,
+               sub_ns[PSUB_REC_DRAIN] / 1e6, sub_ns[PSUB_REC_RING] / 1e6, sub_ns[PSUB_SPLIT] / 1e6,
+               (unsigned long long)sub_n[PSUB_SPLIT], sub_ns[PSUB_UPLOAD_FLUSH] / 1e6, sub_ns[PSUB_PROLOGUE] / 1e6);
+        return;
+    }
     static uint64_t thr;
     if (!thr) {
         const char *e = cfg_get("TOTK_PERF_SUBMIT_SLOW_MS");
@@ -192,7 +212,7 @@ void perf_count(int kind) {
 #define FT_BINS 1024              // 0.25 ms bins up to 256 ms; slower frames land in the last bin
 #define FT_WORST 5
 #define FT_PERIOD_NS 60000000000ull
-typedef struct { uint64_t frame, ns, wait[PERF_N], replay; } FtWorst;
+typedef struct { uint64_t frame, ns, wait[PERF_N], replay, cpu, read; time_t at; } FtWorst;
 static struct {
     uint64_t t0, frames, sum, over25, over50, over100;
     uint32_t hist[FT_BINS];
@@ -200,6 +220,9 @@ static struct {
     int nworst;
 } ft;
 static uint64_t summary_t0;   // start of the current period (0: not started)
+// Process totals at the previous present: a long frame with little render-thread wait is told apart by the CPU the whole
+// process spent in it (the game's threads busy or waiting) and by what it read (loading a new area).
+static uint64_t last_cpu, last_read;
 
 static void ft_report(uint64_t now, const char *tag) {
     if (ft.frames && ft.sum) {
@@ -213,10 +236,14 @@ static void ft_report(uint64_t now, const char *tag) {
                (unsigned long long)ft.over25, (unsigned long long)ft.over50, (unsigned long long)ft.over100);
         for (int i = 0; i < ft.nworst; i++) {
             const FtWorst *w = &ft.worst[i];
-            rt_log("frametime:   worst frame %llu: %.1f ms; shader translation %.1f, pipeline build %.1f, texture upload %.1f (astc %.1f), replay %.1f, fence/present wait %.1f, pacing %.1f",
+            char at[16] = "?";
+            const struct tm *tm = localtime(&w->at);
+            if (tm) strftime(at, sizeof at, "%H:%M:%S", tm);
+            rt_log("frametime:   worst frame %llu: %.1f ms; shader translation %.1f, pipeline build %.1f, texture upload %.1f (astc %.1f), replay %.1f, fence/present wait %.1f, pacing %.1f; at %s, process cpu %.0f ms, read %.1f MiB",
                    (unsigned long long)w->frame, w->ns / 1e6, w->wait[PERF_XLATE] / 1e6, w->wait[PERF_PIPE] / 1e6,
                    w->wait[PERF_TEX] / 1e6, w->wait[PERF_ASTC] / 1e6, w->replay / 1e6,
-                   (w->wait[PERF_FENCE] + w->wait[PERF_DRAIN]) / 1e6, w->wait[PERF_PACE] / 1e6);
+                   (w->wait[PERF_FENCE] + w->wait[PERF_DRAIN]) / 1e6, w->wait[PERF_PACE] / 1e6, at, w->cpu / 1e6,
+                   w->read / 1048576.0);
         }
     }
     memset(&ft, 0, sizeof ft);
@@ -236,6 +263,10 @@ void perf_summary_flush(void) {   // at exit (prof_write)
 // Returns the replay time since the previous present.
 static uint64_t ft_frame(uint64_t frame, uint64_t now, uint64_t d) {
     int64_t rep = plat_xchg64(&frame_replay_ns, 0);
+    uint64_t cpu, read;
+    plat_process_usage(&cpu, &read);
+    uint64_t cpu_d = cpu - last_cpu, read_d = read - last_read;
+    last_cpu = cpu, last_read = read;
     if (!summary_t0) {   // the first present starts the period; there is no interval yet
         summary_t0 = now;
         ft.t0 = now;
@@ -274,6 +305,8 @@ static uint64_t ft_frame(uint64_t frame, uint64_t now, uint64_t d) {
         ft.worst[i].ns = d;
         memcpy(ft.worst[i].wait, frame_ns, sizeof frame_ns);
         ft.worst[i].replay = (uint64_t)rep;
+        ft.worst[i].cpu = cpu_d, ft.worst[i].read = read_d;
+        ft.worst[i].at = time(NULL);
     }
     if (now - summary_t0 >= FT_PERIOD_NS) {
         ft_report(now, "60 s");

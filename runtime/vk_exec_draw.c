@@ -2493,11 +2493,15 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     if (vs_wait || fs_wait) {
         if (!(oneshot = !vk_exec_targets_recent(ex, skip >= 1))) return perf_count(PERF_CNT_SHADER_SKIP), 0;   // skipped until ready
         perf_count(PERF_CNT_ONESHOT_WAIT);
+        uint64_t waited0 = kern_now_ns();
         if (vs_wait) {
             vs = shader_for(ex, NVN_STAGE_VS, &has_vs, NULL, 1);
             if (!vs) return 0;
         }
         if (fs_wait) fs = shader_for(ex, NVN_STAGE_FS, &has_fs, NULL, 1);
+        rt_log("vk_exec: frame %llu: a draw waited %.1f ms for its shader translation (%s%s)",
+               (unsigned long long)__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED),
+               (double)(kern_now_ns() - waited0) / 1e6, vs_wait ? "vs " : "", fs_wait ? "fs" : "");
     }
     if (!vs || (has_fs && !fs)) return 0;
     if (vk_dlaa_skip_draw(ex, fs)) return 0;   // the game's FXAA off, or its scaling replaced by DLSS (vk_dlaa.c)

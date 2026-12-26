@@ -114,6 +114,7 @@ Many rows below are developer tools that only act together with another setting 
 | `romfs_proof_dir` | Folder for the `.romfs-verified-v1` proof file of a full verification; the default is beside the index. | Only moves one small file. | Safe |
 | `romfs_verify` | `full` hashes the whole RomFS image at start; `force` hashes it again even when a proof file exists. | Start takes many minutes for an image of this size (many GB); a proof file is written so later starts skip the hash. | Caution |
 | `shader_cache` | Folder of the translated shader cache (default `shader-cache` beside `lumen.exe`). | A new folder starts empty, so shaders are translated again during play. | Caution |
+| `shader_write_bg` (default `0`) | `1` uses a newly translated shader from memory at once and writes it to the shader cache on a background thread. | A shader not yet written when the game stops is translated again next time. | Caution |
 | `shared_fonts` | Folder of the extracted system fonts; the default is `shared-fonts` beside `lumen.exe`, else beside the RomFS. | Simplified Chinese, Traditional Chinese and Korean need these fonts: without them the game exits before its first frame in those languages (written for the base project's first game; not verified for Z-A). Other languages do not use them. | Caution |
 
 ## Shader translation
