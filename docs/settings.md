@@ -238,6 +238,7 @@ The same trace logs up to eight stencil sampled-view bindings to identify draws 
 | `app_pool` | Size in bytes of the guest application memory pool; accepts decimal or `0x` hex. | The default depends on the resolution settings; `0` stops the start with a message, and too small a pool leaves the game without memory. | Risky |
 | `proc_tune` (default `0`) | Windows: `1` runs the game at above-normal priority with a soft working-set floor (a quarter of the RAM, at most 4 GiB), so background programs cannot page it out. From totk-pc-recomp b990fb7. | Other programs get less time while the game runs. | Caution |
 | `audio_off` | Any value mixes audio without opening an output device. | The game runs in silence and reports two channels; same as `audio = none`. | Caution |
+| `ngx_bg` (default `0`) | `1` brings NVIDIA's NGX (DLSS) up on its own thread instead of inside the graphics start, and the first use of DLSS waits for it. Only acts with `dlaa` on. | The game starts about 2.5 s sooner on an RTX 5060 Ti (first picture about 1.6 s sooner). | Caution |
 | `host_libc` (default `0`) | `1` runs the sdk's memset, memmove, memcmp, strlen, strcmp and strncmp as host code instead of the lifted ARM code, and memcpy's short copies take a faster path; `check` runs both and logs any difference (`libc check:` lines); `ab` switches them with the `ab` blocks. | Less CPU time on the game's threads where it helps; `check` is slower than `0` and is for testing only. The log line `libc:` at start says whether the sdk exports each function. | Caution |
 | `one_per_core` (default `0`) | `1` keeps the process on the first logical processor of each physical core; `ab` switches it with the `ab` blocks. | Busy threads stop sharing a core with a sibling thread, which can help or hurt on the CPU; it only applies when the CPU has hyperthreads. | Caution |
 | `reexec` | Counter of address-space retries that the runtime sets itself when it starts the process again. | The counter is cleared when the window is recreated; a value of 20 or more stops the start with a fatal error. | Risky |
@@ -251,6 +252,7 @@ These are read straight from the environment. `lumen.ini` has no key for them.
 
 - `LUMEN_CONSOLE` (or `TOTK_CONSOLE`), set to anything but 0: keeps the console window that the game otherwise closes or does not open.
 - `LUMEN_PYTHON=<python.exe>`: the Python that runs the first-start shader preparation; without it, `python` from PATH. The launcher sets it.
+- `TOTK_LOAD_TRACE=1`: every log line starts with the milliseconds since process start, and a `load:` line every 100 ms gives cumulative CPU, RomFS read, texture, pipeline and shader translation times and the frame count.
 - `TOTK_MOUSE_LOOK=0`: turns off the Z-A mouse look, so the mouse only drives the virtual right stick.
 - `TOTK_CRASH_SELF_DUMP=<file>`: on a crash, writes a minidump (with the data segments) to that file.
 - `TOTK_FIRST_FAULT_FILE=<file>`: appends the first exceptions of the process to that file, with registers and stack words.
