@@ -43,7 +43,7 @@ static const char *const known[] = {
     "BIND_SKIP", "BIND_STATS", "BIND_UP", "BIND_X", "BIND_Y",
     "BIND_ZL", "BIND_ZR", "BLOCK_VIEWS_3D", "CLOTH_REALTIME", "COLOR_BRIGHTNESS", "COLOR_CONTRAST", "COLOR_GAMMA",
     "COLOR_PRESET", "COLOR_SATURATION", "COMPUTE_UNLOCKED", "CORE_DIAG", "CRIT", "CRIT_OUT", "CV_TRACE_KEY",
-    "DEMOTE", "DEPTH_ONLY", "DESC_TEMPLATE", "NGX_BG", "DESWIZZLE", "DEVICE_PROFILE", "DIRTY_CENSUS", "DISCORD_APP_ID", "DISCORD_IMAGE", "DISCORD_RPC", "DLAA", "DLAA_DECAL_FIX", "DLAA_JITTER", "DLAA_MV", "DLAA_MASKDEBUG", "DLAA_MVDEBUG", "DLAA_OBJMV", "DLAA_SURVEY", "DLAA_TIMES", "DLSS", "DLSS_CHAR_MASK", "DLSS_LOD_BIAS", "DLSS_PRESET", "DLSS_REACTIVE", "DONE_FIRST", "DUMP", "DUMP_BUF", "DUMP_DIR", "DUMP_FRAMES", "DUMP_SSBO",
+    "DEMOTE", "DEPTH_ONLY", "DESC_TEMPLATE", "NGX_BG", "DESWIZZLE", "DEVICE_PROFILE", "DIRTY_CENSUS", "DISCORD_APP_ID", "DISCORD_IMAGE", "DISCORD_RPC", "PROP_DISTANCE", "DLAA", "DLAA_DECAL_FIX", "DLAA_JITTER", "DLAA_MV", "DLAA_MASKDEBUG", "DLAA_MVDEBUG", "DLAA_OBJMV", "DLAA_SURVEY", "DLAA_TIMES", "DLSS", "DLSS_CHAR_MASK", "DLSS_LOD_BIAS", "DLSS_PRESET", "DLSS_REACTIVE", "DONE_FIRST", "DUMP", "DUMP_BUF", "DUMP_DIR", "DUMP_FRAMES", "DUMP_SSBO",
     "DUMP_LOG", "DUMP_LUT_ONLY", "DUMP_TEX", "DYN_DELTA", "EXEFS", "FEEDBACK", "FG_INPUTS", "FG_INPUTS_DIR", "FG_INPUTS_DUMP", "FG_INPUTS_SHOW", "FIX_C0", "FIX_ZERO", "FLIGHT", "FLIGHT_AT", "FLIGHT_DIR", "FLIGHT_FRAMES",
     "FLIGHT_SPIKE_MS", "FT_LOG", "FLIGHT_THUMBS", "FLUSH_SPAN", "FPS60", "FPS_LIMIT", "FRAME_QUEUE", "FRAMEGEN", "FRAMEGEN_ASSUME_FOCUS", "FRAMEGEN_KEEP", "FRAMEGEN_OBS", "FRAMEGEN_VERBOSE",
     "FREEZE_IDLE", "FREE_CORES",
@@ -78,7 +78,7 @@ static const struct { const char *key, *section; } sections[] = {
     {"COLOR_PRESET", "display"},
     {"COLOR_BRIGHTNESS", "display"}, {"COLOR_CONTRAST", "display"}, {"COLOR_SATURATION", "display"},
     {"COLOR_GAMMA", "display"}, {"HDR", "display"}, {"HDR_PEAK_NITS", "display"}, {"HDR_GAME_NITS", "display"},
-    {"HDR_UI_NITS", "display"}, {"HDR_HUE", "display"}, {"SHADOW_RES", "display"},
+    {"HDR_UI_NITS", "display"}, {"HDR_HUE", "display"}, {"SHADOW_RES", "display"}, {"PROP_DISTANCE", "display"},
     {"DLAA", "display"}, {"DLSS", "display"}, {"DLSS_PRESET", "display"}, {"DLSS_CHAR_MASK", "display"}, {"FXAA", "display"}, {"FRAMEGEN", "display"},
     {"DEVICE_PROFILE", "display"}, {"ASSUME_FOCUS", "display"},
     {"DISCORD_RPC", "discord"}, {"DISCORD_APP_ID", "discord"}, {"DISCORD_IMAGE", "discord"},
@@ -141,6 +141,7 @@ static const CfgMeta metas[] = {
     {"SHADOW_RES", "game", "game|256|512|768|1024|1536|2048", RESTART},
     {"SHADOW_SCALE", "1", "1..4", RESTART},
     {"OQ_BATCH", "0", "0|1", RESTART}, {"PROC_TUNE", "0", "0|1", RESTART},
+    {"PROP_DISTANCE", "1", "1|2|3|4", RESTART},   // za_props.c
     {"ZA_RES", "", NULL, RESTART},   // za_res.c: <w>x<h>, 1280x720..7680x4320; empty = the game's 1920x1080
     {"PCSS", "0", "0..200", RESTART},
     // Game

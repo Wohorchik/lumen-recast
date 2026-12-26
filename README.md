@@ -16,7 +16,7 @@ The downloadable Preview, `v0.3.13-preview` (9 December 2026), is **older than t
 
 Not in the downloadable Preview:
 
-- DLSS Quality, Balanced and Performance on a smaller 3D scene (in the Preview only DLAA does anything), internal resolution, DLSS Frame Generation, FSR 3.1, ultrawide;
+- DLSS Quality, Balanced and Performance on a smaller 3D scene (in the Preview only DLAA does anything), internal resolution, DLSS Frame Generation, FSR 3.1, ultrawide, small object distance;
 - frame limits above 60;
 - remapping keys and buttons, Xbox button prompts for Z-A, prompts that follow the gamepad, move diamonds for a pad played by label;
 - save import from a ZIP or from JKSV, Checkpoint and emulator folders, the lock that allows one game per save profile;
@@ -25,7 +25,7 @@ Not in the downloadable Preview:
 ## Features
 
 - **60 fps.** The game's own 30 fps mode is raised to 60 (`fps_limit` 30 or 60, switchable while the game runs). Limits of 90, 120 and 144 are experimental (`za_highfps = 1`).
-- **Picture.** DLAA is on by default when `nvngx_dlss.dll` is present (it is not shipped, see below). DLSS Quality, Balanced and Performance draw a smaller 3D scene; they are new and lightly tested. The internal resolution can be set from 1280x720 to 7680x4320 (`za_res`).
+- **Picture.** DLAA is on by default when `nvngx_dlss.dll` is present (it is not shipped, see below). DLSS Quality, Balanced and Performance draw a smaller 3D scene; they are new and lightly tested. The internal resolution can be set from 1280x720 to 7680x4320 (`za_res`). Small objects (rocks, pots) can appear farther away than the game shows them: choose "Small object distance" 2x, 3x or 4x in the F1 menu (Screen tab) or set `prop_distance` in `lumen.ini`, then restart the game. Off (1x) by default; costs some frame rate.
 - **Experimental, off by default.** DLSS Frame Generation (RTX 40 series or newer, with NVIDIA's Streamline files that you add yourself), FSR 3.1 instead of DLSS (`scene_upscaler = fsr3`, tried on NVIDIA only), HDR output and ultrawide. HDR and ultrawide are not confirmed in play. See [docs/settings.md](docs/settings.md) and `lumen.ini.example`.
 - **Mouse, keyboard and gamepad.** Mouse camera with adjustable sensitivity, remapping of keys and gamepad buttons, Nintendo or Xbox button layouts, and button prompts for Nintendo, Xbox, PlayStation or keyboard that can follow the gamepad in use ([docs/controls.md](docs/controls.md)). The drawn prompts need the Oodle decompressor, which the setup downloads only if you agree.
 - **Russian language.** `ru-patcher/` builds a Russian mod from your own RomFS, with Cyrillic menu fonts.
