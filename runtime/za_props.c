@@ -4,7 +4,8 @@
 // Port of the small-prop part of LZA-Recomp's "Draw Distance (Detail)" (runtime/hle/za_fixes.c, sensor_make, branch
 // LegendsZA, MrWifi1143, MIT): the factory 0x70010e3ed0 (x2 -> a FlatBuffer {0 realize, 1 unrealize, ..}) says how near
 // the player a block's group of props appears and leaves. The two distances are multiplied only while the factory
-// runs and the scene's own data is put back. Groups of 150 m and more are left alone: they would bring in the city.
+// runs and the scene's own data is put back. Only the game's own pairs below 150 m are changed (read from a 2.0.2 log):
+// longer groups would bring in the city, and a pair that is not listed is left as it is.
 // The address is the Ghidra one minus 1 << 32.
 //
 // Research: TOTK_ZA_PROP_CULL_K also multiplies the two distances of trinity_ModelCullingSetting (0x70010930d4, x3:
@@ -19,8 +20,8 @@
 
 #define ZA_SENSOR_MAKE 0x70010e3ed0ull
 #define ZA_MODEL_CULL_SET 0x70010930d4ull
-#define ZA_PROP_LIMIT 150.f
 
+static const float known[][2] = {{70, 75}, {55, 80}, {55, 99999}, {80, 99999}, {110, 165}};
 static float g_k = 1, g_cull_k = 1;
 static unsigned g_seen, g_scaled, g_culls;
 
@@ -61,7 +62,9 @@ static int sensor_make(Cpu *c, uint64_t addr) {
     float *in = (float *)(uintptr_t)fb_field(t, 0), *out = (float *)(uintptr_t)fb_field(t, 1);
     if (!in) return 0;
     float in0 = *in, out0 = out ? *out : 0;
-    int scale = g_k > 1 && in0 > 0 && in0 < ZA_PROP_LIMIT;
+    int scale = 0;
+    for (unsigned i = 0; i < sizeof(known) / sizeof(known[0]); i++)
+        if (g_k > 1 && in0 == known[i][0] && out0 == known[i][1]) scale = 1;
     unsigned seen = __atomic_add_fetch(&g_seen, 1, __ATOMIC_RELAXED);
     unsigned scaled = scale ? __atomic_add_fetch(&g_scaled, 1, __ATOMIC_RELAXED) : __atomic_load_n(&g_scaled, __ATOMIC_RELAXED);
     log_pair(in0, out0, scale);
