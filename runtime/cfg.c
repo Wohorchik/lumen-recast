@@ -87,6 +87,8 @@ static const struct { const char *key, *section; } sections[] = {
     {"MODS_DIR", "mods"}, {"MODS_ORDER", "mods"}, {"MODS_DISABLED", "mods"}, {"MODS_REBUILD", "mods"},
     {"TEX_HEAP_EXTRA_MB", "mods"},
     {"MENU_LANG", "language"}, {"LANG", "language"}, {"OPERATION_MODE", "language"},
+    {"ZA_HIGHFPS", "frame rate"}, {"ZA_LADDER60", "frame rate"}, {"SCENE_UPSCALER", "display"}, {"DLSS_HDR_INPUT", "display"},
+    {"NPC_BUDGET", "performance"}, {"MYSTERY_GIFT", "files"},
     {"VOLUME", "audio"}, {"AUDIO_CHANNELS", "audio"},
     {"MOTION", "input"}, {"RUMBLE_STRENGTH", "input"}, {"RUMBLE_CURVE", "input"}, {"RUMBLE_TRIGGERS", "input"},
     {"PAD_LAYOUT", "input"}, {"PROMPTS", "input"}, {"STICK_DEADZONE", "input"}, {"LSTICK_DEADZONE", "input"}, {"RSTICK_DEADZONE", "input"},
@@ -149,6 +151,11 @@ static const CfgMeta metas[] = {
     {"REALTIME", "1", "0|1", RESTART}, {"CLOTH_REALTIME", "1", "0|1", RESTART},
     {"MODS_REBUILD", "auto", "auto|off", RESTART},
     {"HIGHFPS_FIX", "1", "0|1", RESTART},
+    {"ZA_HIGHFPS", "0", "0|1", RESTART},   // frame_rate.c: limits above 60 (experimental)
+    {"ZA_LADDER60", "0", "0|1", RESTART},   // frame_rate.c: ladder climbs at 60, with ZA_HIGHFPS
+    {"NPC_BUDGET", "64", NULL, RESTART},   // za_npc.c: 0 or 25..256
+    {"MYSTERY_GIFT", "0", "0|1", RESTART},   // ov_gift.c
+    {"DLSS_HDR_INPUT", "0", "0|1", LIVE},   // vk_dlaa.c (experimental)
     {"LANG", "", "ja|en-US|fr|de|it|es|zh-CN|ko|nl|pt|ru|zh-TW|en-GB|fr-CA|es-419|zh-Hans|zh-Hant|pt-BR", RESTART},
     {"OPERATION_MODE", "docked", "docked|handheld", RESTART},
     {"ASSUME_FOCUS", "1", "0|1", LIVE},   // read on every focus change (ov_system.c)
