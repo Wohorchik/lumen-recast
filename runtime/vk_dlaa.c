@@ -222,9 +222,11 @@ void vk_dlaa_shutdown(void) { ngx_wait(); }
 void vk_dlaa_init(void) {
     if (!vk_dlaa_wanted() || !core_load()) return;
     if (cfg_bool("TOTK_NGX_BG")) {
-        __atomic_store_n(&B.pending, 1, __ATOMIC_RELEASE);
-        if ((B.thread = plat_thread_new(ngx_main, NULL, "ngx init"))) return;
-        B.pending = 0;
+        plat_mutex_lock(&B.lock);   // ngx_wait must not see pending before the thread is stored
+        B.thread = plat_thread_new(ngx_main, NULL, "ngx init");
+        __atomic_store_n(&B.pending, B.thread != NULL, __ATOMIC_RELEASE);
+        plat_mutex_unlock(&B.lock);
+        if (B.thread) return;
     }
     ngx_start();
 }
