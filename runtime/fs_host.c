@@ -138,11 +138,28 @@ static void remove_note(const char *path) {
     remove_error = plat_fs_os_error();
 }
 
+#ifdef LUMEN_PROBES
+// Probe hook: a folder with this file in it stands for one another program holds, so that it can be neither deleted nor
+// renamed, on any system.
+#define PROBE_HELD "probe.held"
+static int held_by_probe(const char *path) {
+    char p[1300];
+    snprintf(p, sizeof p, "%s/" PROBE_HELD, path);
+    return plat_fs_kind(p) == PLAT_FS_FILE;
+}
+#else
+#define held_by_probe(path) 0
+#endif
+
 // Remove a directory tree; a link (symbolic link, junction) is removed as a link, never followed. 0 also when
 // nothing is there.
 static int remove_tree(const char *path) {
     int kind = plat_fs_kind(path);
     if (kind == PLAT_FS_MISSING) return 0;
+    if (held_by_probe(path)) {
+        remove_note(path);
+        return -1;
+    }
     if (kind == PLAT_FS_FILE) {
         if (!plat_fs_unlink(path)) return 0;
         remove_note(path);
@@ -191,7 +208,8 @@ static int remove_tree_retry(const char *path) {
 //   <profile>/save/<uid>/          committed save: what the next start loads when no finished commit waits
 //   <profile>/save-tx/work/        working copy, the save mount's root; deleted at the last Unmount and at start
 //                                  (work-<n> while an older one cannot be deleted)
-//   <profile>/save-tx/new/         Commit's staging copy of the working copy
+//   <profile>/save-tx/new/         Commit's staging copy of the working copy (new-<n> while an older one cannot be
+//                                  deleted)
 //   <profile>/save-tx/ready-<n>/   a finished commit not swapped in yet: the newest save
 //   <profile>/save-tx/old/         the committed save a Commit replaced, on its way to save-backup
 //
@@ -205,18 +223,20 @@ static int remove_tree_retry(const char *path) {
 // them (95-135 ms on the game thread before, in the 1.4.3 fight save) while every change to the working copy waits in
 // save_touched, and Unmount and the next Commit wait too. A crash in that time loses this Commit only, and a failed
 // one is logged instead of returned. The recovery rule at start (save_recover):
-//   new present          an unfinished copy: deleted (rollback). It never becomes the save, as nothing says how much of
-//                        it was copied. Without any save next to it (save/<uid> absent or empty, no ready-<n>, no old)
-//                        it may be all the player has: it goes to save-backup/unfinished-<UTC time>, which nothing
-//                        deletes. Older builds renamed save/<uid> to old only after new was complete: with old present
-//                        and save/<uid> and ready-<n> absent, new is that finished copy and becomes save/<uid>;
+//   new, new-<n> present unfinished copies: deleted (rollback); one that cannot be deleted stays, is never loaded and is
+//                        tried again later. None becomes the save, as nothing says how much of it was copied. Without
+//                        any save next to them (save/<uid> absent or empty, no ready-<n>, no old) one may be all the
+//                        player has: each goes to save-backup/unfinished-<UTC time>, which nothing deletes. Older builds
+//                        renamed save/<uid> to old only after new was complete: with old present, save/<uid> and
+//                        ready-<n> absent and no new-<n> (those builds made none), new is that finished copy and
+//                        becomes save/<uid>;
 //   ready-<n> present    the highest n is the newest save and (3) to (5) run (roll forward); the others are deleted;
 //   save/<uid> absent    with no ready-<n> either, old goes back to save/<uid>.
 // Then old, if present, goes to save-backup, and work (changes no Commit took) is deleted.
 #define SAVE_BACKUPS 3
 #define COPY_CHUNK (1u << 20)
 
-static char tx_root[1100], backup_root[1100], new_root[1100], old_root[1100];
+static char tx_root[1100], backup_root[1100], new_root[1100], old_root[1100];   // new_root: the last Commit's staging
 static char ready_root[1100];   // the newest finished commit not swapped in, empty when none
 static unsigned ready_seq;      // the highest ready-<n> this run made or found
 static Listing superseded;      // older ready directories to remove before swapping in ready_root
@@ -236,7 +256,7 @@ static int exists(const char *p) { return plat_fs_kind(p) != PLAT_FS_MISSING; }
 // indexer) holds a file in it. 0 on success.
 static int move_dir(const char *from, const char *to, int tries) {
     for (int i = 0; i < tries; i++) {
-        int e = plat_fs_rename(from, to, 1);
+        int e = held_by_probe(from) ? PLAT_FS_BUSY : plat_fs_rename(from, to, 1);
         if (!e) return 0;
         if (e != PLAT_FS_BUSY) return -1;
         plat_sleep_ms(50);
@@ -479,18 +499,59 @@ static void ready_scan(void) {
     listing_free(l.e, l.n);
 }
 
-// "work" or "work-<n>".
-#define WORK_FOLDERS 100
-static int work_name(const char *name) {
-    if (!strcmp(name, "work")) return 1;
-    if (strncmp(name, "work-", 5) || name[5] == '0') return 0;
+// base or "<base>-<n>": the save working copy ("work") and Commit's staging copy ("new").
+#define TX_FOLDERS 100
+static int numbered_name(const char *name, const char *base) {
+    size_t len = strlen(base);
+    if (strncmp(name, base, len)) return 0;
+    if (!name[len]) return 1;
+    if (name[len] != '-' || name[len + 1] == '0') return 0;
     unsigned n = 0;
-    for (const char *p = name + 5; *p; ++p) {
+    for (const char *p = name + len + 1; *p; ++p) {
         if (*p < '0' || *p > '9') return 0;
         n = n * 10 + (unsigned)(*p - '0');
-        if (n > WORK_FOLDERS) return 0;
+        if (n > TX_FOLDERS) return 0;
     }
     return n >= 2;
+}
+
+// Points path at the first of <tx_root>/<base>, <base>-2, ... with nothing there. 0 on success.
+static int free_tx_folder(char *path, size_t size, const char *base) {
+    snprintf(path, size, "%s/%s", tx_root, base);
+    for (int n = 2; exists(path); n++) {
+        if (n > TX_FOLDERS) return -1;
+        snprintf(path, size, "%s/%s-%d", tx_root, base, n);
+    }
+    return 0;
+}
+
+// The staging copies in tx_root, finished with listing_free.
+static void staging_list(Listing *out) {
+    Listing l;
+    list_dir(tx_root, &l);
+    *out = (Listing){0};
+    for (int i = 0; i < l.n; i++)
+        if (l.e[i].kind == PLAT_FS_DIR && numbered_name(l.e[i].name, "new")) {
+            char *p = join(tx_root, l.e[i].name);
+            listing_add(p, PLAT_FS_DIR, 0, out);
+            free(p);
+        }
+    listing_free(l.e, l.n);
+}
+
+// Deletes every staging copy. One that another program holds stays: it is never read and is tried again next time.
+static void staging_clear(int wait) {
+    Listing l;
+    staging_list(&l);
+    for (int i = 0; i < l.n; i++) {
+        const char *p = l.e[i].name;
+        *remove_failed = 0;
+        // at start only "new" is waited for (the previous run may still be exiting), as work_clear does
+        if (wait && !strcmp(p + strlen(tx_root), "/new") ? remove_tree_retry(p) : remove_tree(p))
+            rt_log("fs: cannot delete the unfinished save copy %s: %s (OS error %d); it stays", p, remove_failed,
+                   remove_error);
+    }
+    listing_free(l.e, l.n);
 }
 
 // Deletes every old working copy and points work_root at a folder that does not exist: save-tx/work, or work-<n> when
@@ -503,7 +564,7 @@ static int work_clear(void) {
     Listing l;
     list_dir(tx_root, &l);
     for (int i = 0; i < l.n; i++)
-        if (l.e[i].kind == PLAT_FS_DIR && work_name(l.e[i].name)) {
+        if (l.e[i].kind == PLAT_FS_DIR && numbered_name(l.e[i].name, "work")) {
             char *p = join(tx_root, l.e[i].name);
             had = 1;
             *remove_failed = 0;
@@ -514,12 +575,8 @@ static int work_clear(void) {
             free(p);
         }
     listing_free(l.e, l.n);
-    snprintf(work_root, sizeof work_root, "%s/work", tx_root);
-    for (int n = 2; exists(work_root); n++) {
-        if (n > WORK_FOLDERS)
-            rt_fatal("fs: no free folder for the save working copy: delete the work folders in %s", tx_root);
-        snprintf(work_root, sizeof work_root, "%s/work-%d", tx_root, n);
-    }
+    if (free_tx_folder(work_root, sizeof work_root, "work"))
+        rt_fatal("fs: no free folder for the save working copy: delete the work folders in %s", tx_root);
     if (strcmp(work_root + strlen(tx_root), "/work")) rt_log("fs: the save working copy is %s this time", work_root);
     return had;
 }
@@ -534,7 +591,7 @@ static int empty_dir(const char *p) {
 }
 
 // Keeps an unfinished staging copy that has no save next to it, out of the way of the next Commit (the rule above).
-static void new_set_aside(void) {
+static void new_set_aside(const char *from) {
     uint64_t ns = plat_unix_time_ns();
     struct tm t;
     plat_gmtime((int64_t)(ns / 1000000000u), &t);
@@ -544,9 +601,9 @@ static void new_set_aside(void) {
                  t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec, (unsigned)(ns / 1000000u % 1000u) + n);
         if (!exists(to)) break;
     }
-    if (move_dir(new_root, to, MOVE_TRIES))
+    if (move_dir(from, to, MOVE_TRIES))
         rt_fatal("fs: cannot move the unfinished save %s to %s (OS error %d). There is no other save in this profile, so "
-                 "it is neither used nor deleted: close the programs that hold files in it and start again", new_root,
+                 "it is neither used nor deleted: close the programs that hold files in it and start again", from,
                  to, plat_fs_os_error());
     rt_log("fs: an interrupted save commit left an unfinished copy and there is no other save; it is not loaded, it is "
            "kept in %s", to);
@@ -559,19 +616,28 @@ static void save_recover(void) {
     superseded = (Listing){0};
     ready_scan();
     int has_save = exists(save_root);
-    if (exists(new_root) && !has_save && !*ready_root && exists(old_root)) {
-        if (move_dir(new_root, save_root, MOVE_TRIES)) rt_fatal("fs: cannot complete an interrupted save commit");
+    Listing staged;
+    staging_list(&staged);
+    char first[1100];   // "new", the only name older builds used
+    snprintf(first, sizeof first, "%s/new", tx_root);
+    int older = exists(first) && !has_save && !*ready_root && exists(old_root);
+    for (int i = 0; older && i < staged.n; i++) older = !strcmp(staged.e[i].name, first);
+    if (older) {
+        if (move_dir(first, save_root, MOVE_TRIES)) rt_fatal("fs: cannot complete an interrupted save commit");
         did = "completed an interrupted commit";
         has_save = 1;
-    } else if (exists(new_root) && !*ready_root && !exists(old_root) && (!has_save || empty_dir(save_root)) &&
-               !empty_dir(new_root)) {
-        new_set_aside();
-        did = "set an unfinished commit aside";
-    } else if (exists(new_root)) {
-        if (remove_tree_retry(new_root))
-            rt_fatal("fs: cannot delete an unfinished save commit: %s (OS error %d)", remove_failed, remove_error);
-        did = "rolled back an unfinished commit";
+    } else if (!*ready_root && !exists(old_root) && staged.n && (!has_save || empty_dir(save_root))) {
+        for (int i = 0; i < staged.n; i++)
+            if (!empty_dir(staged.e[i].name)) {
+                new_set_aside(staged.e[i].name);
+                did = "set an unfinished commit aside";
+            }
     }
+    listing_free(staged.e, staged.n);
+    staging_list(&staged);
+    if (staged.n && !strcmp(did, "nothing to recover")) did = "rolled back an unfinished commit";
+    listing_free(staged.e, staged.n);
+    staging_clear(1);
     if (!has_save && !*ready_root && exists(old_root)) {
         if (move_dir(old_root, save_root, MOVE_TRIES)) rt_fatal("fs: cannot roll back an interrupted save commit");
         did = "rolled back an interrupted commit";
@@ -616,7 +682,14 @@ static uint32_t save_commit_locked(void) {
     int nfiles = 0, linked = 0;
     tx_step = tx_dead = 0;
     const char *base = exists(newest_save()) ? newest_save() : NULL;
-    if (remove_tree(new_root) || copy_tree(work_root, new_root, base, 1, &nfiles, &linked, &bytes)) {
+    staging_clear(0);
+    if (free_tx_folder(new_root, sizeof new_root, "new")) {
+        rt_log("fs: save commit: no free folder for the staging copy, delete the new folders in %s; the newest save is "
+               "unchanged", tx_root);
+        return FS_R_INVALID_ARGUMENT;
+    }
+    if (strcmp(new_root + strlen(tx_root), "/new")) rt_log("fs: save commit: staging in %s this time", new_root);
+    if (copy_tree(work_root, new_root, base, 1, &nfiles, &linked, &bytes)) {
         if (tx_dead) return FS_R_INVALID_ARGUMENT;
         rt_log("fs: save commit: copying the working copy failed; the newest save is unchanged");
         remove_tree(new_root);
@@ -789,7 +862,7 @@ static void storage_init(void *param) {
     snprintf(backup_root, sizeof backup_root, "%s/save-backup", profile);
     make_dirs(tx_root);
     make_dirs(backup_root);
-    snprintf(new_root, sizeof new_root, "%s/new", tx_root);
+    snprintf(new_root, sizeof new_root, "%s/new", tx_root);   // for the probe; each Commit picks its own
     snprintf(old_root, sizeof old_root, "%s/old", tx_root);
     save_recover();   // before save_root is created: an absent save_root means a commit to complete
     make_dirs(save_root);
@@ -1636,6 +1709,122 @@ static int tx_write_host(const char *dir, int g) {   // dir/tx_a.sav, past the o
 
 static int probe_half_new(void) { return !plat_fs_mkdir(new_root) && tx_write_host(new_root, 77); }
 
+static int probe_staging_count(void) {
+    Listing l;
+    staging_list(&l);
+    int n = l.n;
+    listing_free(l.e, l.n);
+    return n;
+}
+
+// Leaves a half copy in save-tx/<name>; held: as one another program holds.
+static int probe_leftover(const char *name, int held) {
+    char *p = join(tx_root, name), *mark = join(p, PROBE_HELD);
+    int ok = !plat_fs_mkdir(p) && tx_write_host(p, 77) && (!held || plat_file_write(mark, "x", 1));
+    free(mark);
+    free(p);
+    return ok;
+}
+
+static void probe_release(void) {
+    Listing l;
+    staging_list(&l);
+    for (int i = 0; i < l.n; i++) {
+        char *mark = join(l.e[i].name, PROBE_HELD);
+        plat_fs_unlink(mark);
+        free(mark);
+    }
+    listing_free(l.e, l.n);
+}
+
+// Another program holds staging copies: the game still starts and saves in new-<n>, and no held copy is ever loaded.
+static void probe_save_held(const uint64_t *uid) {
+    const char *a = "save:/tx_a.sav", *mark = "save:/" PROBE_HELD;
+    int gen = 20;
+    CHECK(tx_write(a, gen) && tx_commit() == 0 && probe_leftover("new", 1), "a save and a held unfinished copy");
+    for (int i = 0; i < 2; i++) {
+        probe_restart(uid);
+        CHECK(tx_read(a) == gen && probe_staging_count() == 1, "start %d with a held copy: tx_a %d", i, tx_read(a));
+        CHECK(tx_write(a, ++gen) && tx_commit() == 0 && !fs_save_failed() && tx_read_committed("tx_a.sav") == gen &&
+              !strcmp(new_root + strlen(tx_root), "/new-2") && probe_staging_count() == 1,
+              "Commit with a held copy: tx_a %d, expected %d", tx_read_committed("tx_a.sav"), gen);
+    }
+    // every step of a Commit that stages in new-2
+    int committed = gen, mixed = 0, finished = 0;
+    for (int k = 1; k < 64 && !finished; k++) {
+        int next = ++gen;
+        CHECK(tx_write(a, next), "write before a crash");
+        tx_crash_at = k;
+        uint32_t r = tx_commit();
+        finished = !tx_dead;
+        tx_crash_at = 0;
+        CHECK(!finished || r == 0, "Commit after the crash points with a held copy");
+        probe_restart(uid);
+        int v = tx_read(a);
+        if (v == next) committed = next;
+        else if (v != committed) mixed++;
+        CHECK(probe_staging_count() == 1, "crash at step %d with a held copy: %d staging copies", k,
+              probe_staging_count());
+    }
+    CHECK(finished && !mixed && committed == gen, "crash points with a held copy: %d mixed, tx_a %d of %d", mixed,
+          committed, gen);
+    // several held: all of them are passed over
+    CHECK(probe_leftover("new-2", 1) && probe_leftover("new-3", 1), "more held copies");
+    probe_restart(uid);
+    CHECK(tx_read(a) == gen && probe_staging_count() == 3, "three held copies at start");
+    CHECK(tx_write(a, ++gen) && tx_commit() == 0 && !fs_save_failed() && !strcmp(new_root + strlen(tx_root), "/new-4") &&
+          tx_read_committed("tx_a.sav") == gen, "Commit with three held copies: %s", new_root);
+    probe_release();
+    probe_restart(uid);
+    CHECK(!probe_staging_count(), "released copies stayed");
+    // the staging copy just written is held: that Commit and the retry on the way out (fs_save_flush) fail, leave one
+    // held copy each (the retry thread may add another) and keep the save; the next Commit takes a free name
+    CHECK(tx_write(a, gen + 1) && tx_write(mark, 1) && tx_commit() == 0 && fs_save_failed() &&
+          tx_read_committed("tx_a.sav") == gen && probe_staging_count() >= 2,
+          "a Commit whose staging copy cannot be renamed: tx_a %d", tx_read_committed("tx_a.sav"));
+    gen += 2;
+    CHECK(RES(S_DELETE_FILE, U(mark)) == 0 && tx_write(a, gen) && tx_commit() == 0 && !fs_save_failed() &&
+          tx_read_committed("tx_a.sav") == gen, "the Commit after it: tx_a %d, expected %d",
+          tx_read_committed("tx_a.sav"), gen);
+    // every name taken: the Commit fails, the save stays
+    for (int n = 2; n <= TX_FOLDERS; n++) {
+        char name[16];
+        snprintf(name, sizeof name, "new-%d", n);
+        probe_leftover(name, 1);
+    }
+    CHECK(probe_staging_count() == TX_FOLDERS && tx_write(a, gen + 1) && tx_commit() == 0 && fs_save_failed() &&
+          tx_read_committed("tx_a.sav") == gen, "a Commit with no free staging folder");
+    probe_release();
+    CHECK(tx_write(a, ++gen) && tx_commit() == 0 && !fs_save_failed() && tx_read_committed("tx_a.sav") == gen &&
+          !probe_staging_count(), "a Commit after the folders were released");
+    // no save anywhere and two unfinished copies: both are kept aside, none is loaded
+    int unfinished = count_unfinished();
+    remove_tree(save_root);
+    CHECK(probe_leftover("new", 0) && probe_leftover("new-2", 0), "two unfinished copies");
+    save_recover();
+    CHECK(!probe_staging_count() && !exists(save_root) && count_unfinished() == unfinished + 2,
+          "two unfinished copies without a save: %d kept", count_unfinished() - unfinished);
+    make_dirs(save_root);
+    // an old save, no save/<uid> and new-<n> present: no older build left this, so new does not beat old
+    CHECK(tx_write_host(save_root, 5) && !move_dir(save_root, old_root, MOVE_TRIES) && probe_leftover("new", 0) &&
+          probe_leftover("new-2", 0), "old next to two unfinished copies");
+    probe_restart(uid);
+    CHECK(tx_read(a) == 5 && !probe_staging_count(), "an unfinished copy beat the old save: tx_a %d", tx_read(a));
+    // a real file held without delete sharing (Windows refuses; Linux deletes it anyway)
+    CHECK(probe_leftover("new", 0), "a leftover to hold");
+    char *leftover = join(tx_root, "new"), *busy_path = join(leftover, "tx_a.sav");
+    PlatFile *busy = plat_file_open(busy_path);
+    probe_restart(uid);
+    CHECK(tx_write(a, ++gen) && tx_commit() == 0 && !fs_save_failed() && tx_read_committed("tx_a.sav") == gen,
+          "Commit with an open file in save-tx/new");
+    if (busy) plat_file_close(busy);
+    probe_restart(uid);
+    CHECK(!exists(leftover) && tx_read(a) == gen, "the released copy stayed");
+    free(busy_path);
+    free(leftover);
+    CHECK(RES(S_DELETE_FILE, U(a)) == 0 && tx_commit() == 0, "Commit after the held copies");
+}
+
 static void probe_save_tx(const uint64_t *uid) {
     const char *a = "save:/tx_a.sav", *b = "save:/tx_b.sav";
     uint64_t h = 0;
@@ -1811,6 +2000,7 @@ static void probe_save_tx(const uint64_t *uid) {
           tx_commit() == 0 && tx_write(a, 11) && tx_commit() == 0 && count_unfinished() == unfinished,
           "the backup rotation deleted an unfinished copy");
     CHECK(RES(S_DELETE_FILE, U(a)) == 0 && tx_commit() == 0, "Commit after the unfinished copies");
+    probe_save_held(uid);
     printf("save tx: uncommitted writes visible to the game and dropped by a restart and by Unmount, commits kept; a "
            "crash at each of %d commit steps recovers to the old save %d times, the new one %d times, mixed %d "
            "times; %d backups\n", steps, olds, news, mixed, backups);
