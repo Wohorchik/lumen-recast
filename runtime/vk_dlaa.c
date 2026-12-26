@@ -1190,6 +1190,15 @@ static int perf_quality(uint32_t w, uint32_t ow) {
     return k >= 0.66 ? 2 : k >= 0.57 ? 1 : k >= 0.49 ? 0 : 3;
 }
 
+// The time since the previous evaluation, which DLSS and FSR 3.1 weigh their history by; 60 fps before the first and
+// after a gap (a pause, a load), where no history carries over anyway.
+static float frame_dt_ms(void) {
+    uint64_t now = plat_now_ns();
+    double dt = D.last_eval_ns ? (now - D.last_eval_ns) / 1e6 : 0;
+    D.last_eval_ns = now;
+    return dt > 0 && dt < 100 ? (float)dt : 16.67f;
+}
+
 // dst: the target DLSS's picture goes to, NULL for the light target itself (DLAA in place).
 static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *col, int sub) {
     const VkExecTarget *t = col ? col : &D.color, *z = &D.depth;
@@ -1242,7 +1251,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
         f.w = w, f.h = h, f.ow = ow, f.oh = oh;
         f.jx = jx, f.jy = jy;
         f.near_m = 0.0999f, f.far_m = 1000.0f, f.fov_y = fsr3_fov_y();   // Z-A: infinite far, reversed-Z (vk_fsr3.cpp)
-        f.dt_ms = 16.67f;
+        f.dt_ms = frame_dt_ms();
         f.reset = D.reset, f.sharpness = 0.0f, f.fence = ex->fence;
         if (!fsr3_dispatch(cb, &f)) return dl_fail("FSR 3.1", 0);
         goto fsr3_done;
@@ -1304,12 +1313,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     p_setu(p, "DLSS.Render.Subrect.Dimensions.Height", rh);
     p_setf(p, "DLSS.Pre.Exposure", 1.0f);
     p_setf(p, "DLSS.Exposure.Scale", 1.0f);
-    // The time since the previous evaluation, which DLSS weighs its history by; 60 fps before the first and after a
-    // gap (a pause, a load), where no history carries over anyway.
-    uint64_t now = plat_now_ns();
-    double dt = D.last_eval_ns ? (now - D.last_eval_ns) / 1e6 : 0;
-    D.last_eval_ns = now;
-    p_setf(p, "FrameTimeDeltaInMsec", dt > 0 && dt < 100 ? (float)dt : 16.67f);
+    p_setf(p, "FrameTimeDeltaInMsec", frame_dt_ms());
     c0 = timed ? kern_now_ns() : 0;
     NgxResult r = N.evaluate(cb, e->feat, p, NULL);
     if (timed) T.cpu_ngx += kern_now_ns() - c0;
