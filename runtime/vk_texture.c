@@ -1520,12 +1520,14 @@ static Tex *entry_of(const tex_t *t) {
         nvn_hm_put(&by_key, &k, e);
         tex_gen_bump(k.addr);
     }
+    uint64_t newest = e->released ? 0 : e->t.serial;
     if (e->released) {
         takeback_n[e->pub.gpu_owned != 0][age_bucket(coarse_ms - e->rel_ms)]++;
         e->use_seq = ++use_counter;
         e->released = 0, nreleased--, rel_unlink(e), tex_gen_bump(k.addr);
     }
     e->t = *t;
+    if (newest > e->t.serial) e->t.serial = newest;
     return e;
 }
 
