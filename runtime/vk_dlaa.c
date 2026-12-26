@@ -190,8 +190,48 @@ static int vtable_ok(void) {
     return ok;
 }
 
+static void ngx_start(void);
+
+// NGX takes seconds to come up and nothing needs DLSS before the first frames, so TOTK_NGX_BG=1 starts it on its own
+// thread: ngx_wait, at every read of N.available, joins it.
+static struct {
+    PlatMutex lock;
+    PlatThread *thread;
+    int pending;
+} B = {.lock = PLAT_MUTEX_INIT};
+
+static void ngx_main(void *arg) {
+    (void)arg;
+    ngx_start();
+}
+
+static void ngx_wait(void) {
+    if (!__atomic_load_n(&B.pending, __ATOMIC_ACQUIRE)) return;
+    plat_mutex_lock(&B.lock);
+    if (B.pending) {
+        uint64_t t0 = plat_now_ms();
+        plat_thread_join(B.thread);
+        rt_log("dlaa: waited %llu ms for NGX", (unsigned long long)(plat_now_ms() - t0));
+        __atomic_store_n(&B.pending, 0, __ATOMIC_RELEASE);
+    }
+    plat_mutex_unlock(&B.lock);
+}
+
+void vk_dlaa_shutdown(void) { ngx_wait(); }
+
 void vk_dlaa_init(void) {
     if (!vk_dlaa_wanted() || !core_load()) return;
+    if (cfg_bool("TOTK_NGX_BG")) {
+        plat_mutex_lock(&B.lock);   // ngx_wait must not see pending before the thread is stored
+        B.thread = plat_thread_new(ngx_main, NULL, "ngx init");
+        __atomic_store_n(&B.pending, B.thread != NULL, __ATOMIC_RELEASE);
+        plat_mutex_unlock(&B.lock);
+        if (B.thread) return;
+    }
+    ngx_start();
+}
+
+static void ngx_start(void) {
     // The executable's folder, where NGX looks for the DLSS model library and writes its logs.
     wchar_t wdir[PLAT_PATH_MAX];
     if (!plat_exe_dir_wide(wdir, PLAT_PATH_MAX)) {
@@ -219,7 +259,10 @@ void vk_dlaa_init(void) {
 }
 
 static int fsr3_scene(void);
-int vk_dlaa_available(void) { return vk_dlaa_wanted() && (N.available || fsr3_scene()); }
+int vk_dlaa_available(void) {
+    ngx_wait();
+    return vk_dlaa_wanted() && (N.available || fsr3_scene());
+}
 // available, and DLSS has not failed this run: a smaller scene can count on DLSS scaling it up
 
 // ---------------------------------------------------------------- where DLAA runs in TotK's frame
@@ -309,7 +352,10 @@ static struct {
     float cam_blk[64];           // scene_upscaler=fsr3: the whole 256-byte camera block of the frame (projection rows 7-10)
     int cam_blk_ok;
 } D = {.mv_ok = -1, .cfg_seen = ~0u};
-int vk_dlaa_usable(void) { return vk_dlaa_wanted() && (N.available || fsr3_scene()) && !D.failed; }
+int vk_dlaa_usable(void) {
+    ngx_wait();
+    return vk_dlaa_wanted() && (N.available || fsr3_scene()) && !D.failed;
+}
 
 const VkTexImage *vk_dlaa_swap_img;
 VkImageView vk_dlaa_swap_view;
@@ -323,7 +369,10 @@ static int fsr3_scene(void) {
     return s && !strcmp(s, "fsr3");
 }
 
-static int dl_active(void) { return (N.available || fsr3_scene()) && !D.failed && D.on; }
+static int dl_active(void) {
+    ngx_wait();
+    return (N.available || fsr3_scene()) && !D.failed && D.on;
+}
 
 // Vertical field of view for FSR 3.1 from the camera block's projection row 1 (element 9 = P[1][1]); a stub until read.
 #define FSR3_FOV_STUB 0.9f
@@ -1612,6 +1661,7 @@ void vk_dlaa_frame(void) {
     D.zaup = D.zasub = D.nsubseen = 0;
     dlss_mode();
     preset_check();
+    ngx_wait();
     int on = (N.available || fsr3_scene()) && cfg_bool("TOTK_DLAA");   // FSR 3.1 needs no NGX DLSS (fsr3_scene)
     if (on != D.on) {
         rt_log("dlaa: %s", on ? "on" : "off");

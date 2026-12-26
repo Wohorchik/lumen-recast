@@ -510,6 +510,7 @@ int vk_init(void) {
 
 void vk_shutdown(void) {
     plat_mutex_lock(&g_lock);
+    vk_dlaa_shutdown();
     if (g_ready) { destroy_all(); g_ready = 0; }
     plat_mutex_unlock(&g_lock);
 }

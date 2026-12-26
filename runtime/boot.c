@@ -456,6 +456,7 @@ static void prep_splash_start(void) {
 }
 
 void rt_boot(void) {
+    perf_load_start();
     check_npdm();
     prep_splash_start();
     if (!rt_config()->shot) vk_pipeline_async_enable();   // a --shot image must not depend on build timing

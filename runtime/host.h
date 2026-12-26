@@ -46,6 +46,8 @@ void prof_start(void);
 void prof_write(void);                          // idempotent; boot.c calls it before _exit
 uint64_t perf_begin(void);                      // start time of a wait; pair with perf_end
 void perf_end(int kind, uint64_t t0);           // counts render-thread time only
+void perf_load_start(void);                      // TOTK_LOAD_TRACE=1 (perf.c)
+void perf_load_romfs(uint64_t t0, uint64_t bytes);
 void perf_replay(uint64_t t0);                  // replay (NVN -> Vulkan recording) time on any thread, waits inside it included
 // Submit phases (TOTK_TRACE=perf, TOTK_PERF_SUBMIT_SLOW_MS): where one nvnQueueSubmitCommands replay spends its time.
 // Only the thread that runs the submit (under sub_lock) adds; a submit at least the threshold long gets a line.

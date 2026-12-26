@@ -101,7 +101,13 @@ void rt_logf(const char *fmt, ...) {
 
 void rt_log(const char *fmt, ...) {
     char buf[2048];
-    int n = snprintf(buf, sizeof buf, "[host] ");
+    static int stamp = -1;   // TOTK_LOAD_TRACE=1: every line carries the milliseconds since process start
+    if (stamp < 0) {
+        const char *e = getenv("TOTK_LOAD_TRACE");
+        stamp = e && !strcmp(e, "1");
+    }
+    int n = stamp ? snprintf(buf, sizeof buf, "[host %llu] ", (unsigned long long)(plat_process_uptime_ns() / 1000000))
+                  : snprintf(buf, sizeof buf, "[host] ");
     va_list ap;
     va_start(ap, fmt);
     int k = vsnprintf(buf + n, sizeof buf - n - 1, fmt, ap);
