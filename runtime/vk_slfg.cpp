@@ -315,10 +315,10 @@ static void fg_fail(const char *what, sl::Result r) {
     if (F.errors++ < 8) rt_log("framegen: %s failed (%d, %s)", what, (int)r, result_name(r));
 }
 
-// TOTK_FRAMEGEN_KEEP=1: DLSS-G keeps its resources while it is off, so turning it back on does not load it again.
+// TOTK_FRAMEGEN_KEEP (default 1; 0 turns it off): DLSS-G keeps its resources while it is off, so turning it back on does not load it again.
 static void keep_resources(sl::DLSSGOptions &o) {
     const char *e = cfg_get("TOTK_FRAMEGEN_KEEP");
-    if (e && *e == '1') o.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
+    if (!e || *e != '0') o.flags = sl::DLSSGFlags::eRetainResourcesWhenOff;
 }
 
 static void markers_no_inputs(sl::ViewportHandle vp) {
