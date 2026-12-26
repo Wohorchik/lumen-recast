@@ -2,7 +2,7 @@
 
 Lumen Recast loads the mods players make for the Switch emulators (Ryujinx, yuzu and its forks): replacement game files in a `romfs` folder and code patches (`.ips`, `.pchtxt`). No mod ships with the port.
 
-The mod loader (`runtime/mods.c`, `runtime/romfs.c`) looks for the title id of Pokémon Legends: Z-A, `0100F43008C44000`. It has not been tested with a Z-A mod yet. UI and other archives of Z-A sit in `arc/data.trpfs` (see [controls.md](controls.md), PC button prompts), so which mods can work through replaced RomFS files is not verified.
+The mod loader (`runtime/mods.c`, `runtime/romfs.c`) looks for the title id of Pokémon Legends: Z-A, `0100F43008C44000`. It has been used with the Russian translation mod on one PC; other Z-A mods have not been tested. UI and other archives of Z-A sit in `arc/data.trpfs` (see [controls.md](controls.md), PC button prompts), so which mods can work through replaced RomFS files is not verified.
 
 ## Install a mod
 
