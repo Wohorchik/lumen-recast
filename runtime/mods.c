@@ -311,6 +311,7 @@ static int exefs_check(ModInfo *m, const char *path) {
 static int scan_cb(const char *name, int kind, uint64_t size, void *ctx) {
     (void)size;
     const char *disabled = ctx;
+    if (kind == PLAT_FS_LINK) rt_log("mods: %s: a link or junction, left out (put a real folder here)", name);
     if (kind != PLAT_FS_DIR) return 1;
     if (nmods == MAX_MODS) {
         rt_log("mods: more than %d folders in %s; the rest are left out", MAX_MODS, dir);
