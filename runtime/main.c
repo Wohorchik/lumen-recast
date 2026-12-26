@@ -23,6 +23,7 @@
 #include "platform/platform.h"
 #include "profile_lock.h"
 #include "sha256.h"
+#include "ui_text.h"
 
 #define MAX_MODULES 16
 
@@ -606,10 +607,7 @@ static int profile_claim(void) {
     rt_log("profile: %s is in use by another copy of the game or by the launcher; not starting", cfg.profile);
     report_clean_exit();   // no crash report for this
     if (!cfg.seconds)   // a timed test run has nobody to close the message
-        plat_message("Lumen Recast",
-                     "Этот профиль сохранений уже занят: игра с ним уже запущена, или лаунчер сейчас работает с "
-                     "сохранениями.\n\nЗакройте другую копию игры (или дождитесь лаунчера) и запустите игру снова. "
-                     "Сохранения не тронуты.");
+        plat_message("Lumen Recast", menu_text(UI_MENU_PROFILE_BUSY));
     return 0;
 }
 
