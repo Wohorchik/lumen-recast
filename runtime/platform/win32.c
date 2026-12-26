@@ -1561,10 +1561,14 @@ int plat_fs_list(const char *dir, int (*cb)(const char *name, int kind, uint64_t
         char name[1024];
         if (!WideCharToMultiByte(CP_UTF8, 0, fd.cFileName, -1, name, sizeof name, NULL, NULL)) continue;
         int kind = fs_kind_of(&fd);
-        if (!cb(name, kind, (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow, ctx)) break;
+        if (!cb(name, kind, (uint64_t)fd.nFileSizeHigh << 32 | fd.nFileSizeLow, ctx)) {
+            FindClose(h);
+            return PLAT_FS_OK;
+        }
     } while (FindNextFileW(h, &fd));
+    DWORD end_error = GetLastError();
     FindClose(h);
-    return PLAT_FS_OK;
+    return end_error == ERROR_NO_MORE_FILES ? PLAT_FS_OK : fs_err(end_error);
 }
 
 static PlatFile *fs_open(const char *path, DWORD access, DWORD share, DWORD how, int *err) {

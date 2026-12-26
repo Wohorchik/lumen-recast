@@ -526,8 +526,10 @@ static int work_clear(void) {
 
 static int empty_dir(const char *p) {
     Listing l;
-    int none = !list_dir(p, &l) && !l.n;
+    int err = list_dir(p, &l);
+    int none = !l.n;
     listing_free(l.e, l.n);
+    if (err) rt_fatal("fs: cannot inspect %s during save recovery (error %d)", p, err);
     return none;
 }
 
