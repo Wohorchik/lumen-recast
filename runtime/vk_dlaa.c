@@ -788,6 +788,9 @@ static int mv_pass(VkExec *ex, struct Size *e, VkImageView zv, float jx, float j
     return 1;
 }
 
+// The scene camera in use is Z-A's bank 5: the per-object pass, which reads Zelda's block, never runs then.
+int vk_dlaa_camera_za(void) { return D.cam_za; }
+
 // Last frame's camera block for the per-object motion pass, recorded before this frame's mv_pass: that pass writes
 // this frame's into slot cam_slot and leaves the other slot, last frame's, as it is. 0: none (no history).
 int vk_dlaa_prev_camera(VkDescriptorBufferInfo *out, float jitter[2]) {
@@ -995,8 +998,8 @@ void vk_dlaa_viewport(VkExec *ex, VkViewport *v) {
 }
 
 // Depth formats a scene's depth target may have (named values from vulkan_core.h): D32_SFLOAT (126), D24_UNORM_S8_UINT
-// (129) and D32_SFLOAT_S8_UINT (130). Z-A's G-buffer depth is 130. TOTK_DLAA_DEPTHFMT=0 (default) keeps the old single
-// format; 1 adds 129 and 130 as candidates only. A format on this list does not make a pass the scene: the camera
+// (129) and D32_SFLOAT_S8_UINT (130). Z-A's G-buffer depth is 130. TOTK_DLAA_DEPTHFMT=1 (default) adds 129 and 130 as
+// candidates; 0 keeps D32_SFLOAT only. A format on this list does not make a pass the scene: the camera
 // and G-buffer checks still decide it.
 static int scene_depth_format(VkFormat f) {
     static int wide = -1;
@@ -1555,7 +1558,10 @@ static void dlss_mode(void) {
         b = res_dlss_lod_bias();
         if (b < 0) b += (float)fmin(0.0, fmax(-1.0, cfg_double("TOTK_DLSS_LOD_BIAS")));
     }
-    if (b != bias) bias = b, vk_sampler_dlss_bias(b);
+    if (b != bias) {
+        bias = b, vk_sampler_dlss_bias(b);
+        rt_log("dlaa: texture mip bias %.3f", b);
+    }
 }
 
 
