@@ -515,6 +515,8 @@ static int za_scene60_hook(Cpu *c, uint64_t a) {
     if (za_highfps) atomic_store_explicit(&za_scene60_until, kern_now_ns() + za_scene60_ns, memory_order_release);
     return 0;
 }
+int za_highfps_active(void) { return za_highfps; }   // (the menu: the switch is read at start)
+
 // ---- Ladders above 60 (TOTK_ZA_LADDER60=1, default off; with TOTK_ZA_HIGHFPS only)
 // Adapted from LZA-Recomp za_fixes.c ladder60 and warp.c player_body (cfb3b04): above 60 the game's step off the top of a
 // ladder never moves the player, who falls back down; a climb runs at 60 until ZA_LADDER_HOLD_NS after its last step.

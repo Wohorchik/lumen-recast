@@ -55,6 +55,7 @@ void vk_queue_lock(void);
 void vk_queue_unlock(void);
 void res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
+int za_highfps_active(void);
 extern const int rt_game_version;
 extern const char rt_port_version[];
 int playtime_get(uint64_t *total_s, uint64_t *session_s);   // playtime.c
@@ -558,17 +559,78 @@ static void row_game_lang(void) {
     opt_choice_list("TOTK_LANG", UI_MENU_GAME_LANG, vals, names, n + 1, UI_MENU_GAME_LANG_DESC, cur);
 }
 
-// The frame limit (frame_rate.c): Z-A runs at 30 or 60 (a higher value in lumen.ini gives 60). Unset, the older
-// fps60 = 0 still means 30.
+// The frame limit (frame_rate.c): Z-A runs at 30 or 60, and above 60 only with za_highfps (the switch of the
+// Experimental group). Unset, the older fps60 = 0 still means 30.
 static int fps_limit_is_30(void) {
     const char *set = cfg_get("TOTK_FPS_LIMIT"), *old = cfg_get("TOTK_FPS60");
     return set && *set ? strtol(set, NULL, 10) == 30 : old && !strcmp(old, "0");
 }
 
+static const char *const kFpsValues[] = {"30", "60", "90", "120", "144", "display"};
+enum { FPS_60_COUNT = 2, FPS_COUNT = sizeof kFpsValues / sizeof *kFpsValues };
+
+// The index of the set limit among the values above 60, -1 for none.
+static int fps_limit_above_60(void) {
+    const char *set = cfg_get("TOTK_FPS_LIMIT");
+    for (int i = FPS_60_COUNT; set && i < FPS_COUNT; i++)
+        if (!strcmp(set, kFpsValues[i])) return i;
+    return -1;
+}
+
+static const char *fps_name(int i) {
+    static const UiTextId ids[FPS_COUNT] = {UI_MENU_FPS_30, UI_MENU_FPS_60, UI_MENU_FPS_90, UI_MENU_FPS_120,
+                                            UI_MENU_FPS_144, UI_MENU_FPS_DISPLAY};
+    return menu_text(ids[i]);
+}
+
+// The limit as the row shows it.
+static int fps_limit_index(void) {
+    int above = fps_limit_above_60();
+    if (above >= 0 && cfg_bool("TOTK_ZA_HIGHFPS")) return above;
+    return fps_limit_is_30() ? 0 : 1;
+}
+
+// The note says why the game does not run at the chosen rate: the switch is off, or it needs a restart.
 static void row_fps_limit() {
-    static const char *const vals[] = {"30", "60"};
-    const char *names[] = {menu_text(UI_MENU_FPS_30), menu_text(UI_MENU_FPS_60)};
-    opt_choice_list("TOTK_FPS_LIMIT", UI_MENU_FPS_LIMIT, vals, names, 2, UI_MENU_FPS_LIMIT_DESC, fps_limit_is_30() ? 0 : 1);
+    const char *names[FPS_COUNT];
+    for (int i = 0; i < FPS_COUNT; i++) names[i] = fps_name(i);
+    bool high = cfg_bool("TOTK_ZA_HIGHFPS");
+    int above = fps_limit_above_60();
+    char note[160];
+    const char *shown = nullptr;
+    if (above >= 0 && !high) {
+        snprintf(note, sizeof note, menu_text(UI_MENU_FPS_ABOVE_OFF), names[above]);
+        shown = note;
+    } else if (above >= 0 && !za_highfps_active()) {
+        shown = menu_text(UI_MENU_FPS_ABOVE_RESTART);
+    }
+    opt_choice_list("TOTK_FPS_LIMIT", UI_MENU_FPS_LIMIT, kFpsValues, names, high ? FPS_COUNT : FPS_60_COUNT,
+                    UI_MENU_FPS_LIMIT_DESC, fps_limit_index(), shown);
+}
+
+// Settings not yet proven in play, together.
+static void rows_experimental(void) {
+    opt_group(UI_MENU_GROUP_EXPERIMENTAL);
+    if (opt_toggle("TOTK_ZA_HIGHFPS", UI_MENU_HIGHFPS, UI_MENU_HIGHFPS_DESC) && !cfg_bool("TOTK_ZA_HIGHFPS") &&
+        fps_limit_above_60() >= 0) {   // switched off: the limit goes back to 60 with it
+        cfg_set("TOTK_FPS_LIMIT", "60");
+        cfg_save();
+    }
+    bool ladder = cfg_bool("TOTK_ZA_LADDER60");
+    if (!cfg_bool("TOTK_ZA_HIGHFPS") && !ladder) opt_disable_next(UI_MENU_LADDER60_NEEDS);
+    opt_toggle("TOTK_ZA_LADDER60", UI_MENU_LADDER60, UI_MENU_LADDER60_DESC);
+    static const UiTextId scene[] = {UI_MENU_OFF, UI_MENU_SCENE_UPSCALER_FSR3};
+    if (!cfg_bool("TOTK_DLAA") && !strcmp(cfg_value("TOTK_SCENE_UPSCALER"), "off")) opt_disable_next(UI_MENU_NEEDS_DLAA);
+    opt_choice("TOTK_SCENE_UPSCALER", UI_MENU_SCENE_UPSCALER, scene, 2, UI_MENU_SCENE_UPSCALER_DESC);
+    if (!strcmp(cfg_value("TOTK_DLSS"), "dlaa") && !cfg_bool("TOTK_DLSS_HDR_INPUT"))
+        opt_disable_next(UI_MENU_DLSS_HDR_NEEDS);
+    opt_toggle("TOTK_DLSS_HDR_INPUT", UI_MENU_DLSS_HDR, UI_MENU_DLSS_HDR_DESC);
+}
+
+static void row_npc_budget(void) {
+    static const char *const vals[] = {"0", "32", "48", "64", "96", "128"};
+    const char *names[] = {menu_text(UI_MENU_NPC_GAME), "32", "48", "64", "96", "128"};
+    opt_choice_list("TOTK_NPC_BUDGET", UI_MENU_NPC_BUDGET, vals, names, 6, UI_MENU_NPC_BUDGET_DESC);
 }
 
 // The menu's name of a TOTK_VK_PRESENT mode (gfx_window_present_mode); NULL for another.
@@ -693,7 +755,10 @@ static void tab_game(float scale) {
     static const UiTextId mode[] = {UI_MENU_MODE_DOCKED, UI_MENU_MODE_HANDHELD};
     opt_choice("TOTK_OPERATION_MODE", UI_MENU_OPERATION_MODE, mode, 2, UI_MENU_OPERATION_MODE_DESC);
     opt_toggle("TOTK_ASSUME_FOCUS", UI_MENU_ASSUME_FOCUS, UI_MENU_ASSUME_FOCUS_DESC);
+    row_npc_budget();
+    opt_toggle("TOTK_MYSTERY_GIFT", UI_MENU_MYSTERY_GIFT, UI_MENU_MYSTERY_GIFT_DESC);
     row_play_time();
+    rows_experimental();
     opt_end();
 }
 
@@ -1059,7 +1124,7 @@ static void go_to(int tab, const char *key) {
 static void mods_builtin_rows(void) {
     opt_group(UI_MENU_MODS_BUILTIN);
     char fps[64];
-    snprintf(fps, sizeof fps, "%s", menu_text(fps_limit_is_30() ? UI_MENU_FPS_30 : UI_MENU_FPS_60));
+    snprintf(fps, sizeof fps, "%s", fps_name(fps_limit_index()));
     if (opt_button("##mods_fps60", UI_MENU_MODS_FPS60, UI_MENU_MODS_FPS60_DESC, fps)) go_to(TAB_GAME, "TOTK_FPS_LIMIT");
 }
 
