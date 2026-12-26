@@ -105,10 +105,21 @@ void gfx_window_request_restart(void) {
 // swapchain follows the window; the game image is scaled to it).
 int gfx_cfg_fullscreen(void) { return cfg_bool("TOTK_FULLSCREEN"); }
 
+// "WxH", digits only and nothing after them; anything else, or a size outside 640x360..7680x4320, is the default
+// (totk-pc-recomp 364e1da, MIT).
 void gfx_cfg_window_size(int *w, int *h) {
-    int x = 0, y = 0;
-    if (sscanf(cfg_value("TOTK_WINDOW_SIZE"), "%dx%d", &x, &y) != 2 || x < 640 || y < 360 || x > 7680 || y > 4320)
-        sscanf(cfg_meta("WINDOW_SIZE")->def, "%dx%d", &x, &y);   // unparsable or out of range: the default
+    const char *p = cfg_value("TOTK_WINDOW_SIZE");
+    int dims[2] = {0, 0}, valid = 1;
+    for (int axis = 0; valid && axis < 2; axis++) {
+        valid = *p >= '0' && *p <= '9';
+        while (valid && *p >= '0' && *p <= '9') {
+            dims[axis] = 10 * dims[axis] + (*p++ - '0');
+            valid = dims[axis] <= (axis ? 4320 : 7680);   // checked per digit: a long number cannot overflow
+        }
+        if (valid && !axis) valid = *p++ == 'x';
+    }
+    int x = dims[0], y = dims[1];
+    if (!valid || *p || x < 640 || y < 360) sscanf(cfg_meta("WINDOW_SIZE")->def, "%dx%d", &x, &y);
     *w = x;
     *h = y;
 }
