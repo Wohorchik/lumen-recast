@@ -19,7 +19,7 @@ Needs Python 3, Pillow, fontTools, and ooz (Oodle decompressor, GPLv3) which the
 | `ru/*.bin` | the "Русский" and "Готово!" button pictures (BC7 and BC4 variants) | own drawing, Roboto Condensed (Apache-2.0) |
 | `cyr/RobotoCondensed-*-cyr.ttf` | Cyrillic outlines (500 and 700 weight) merged at patch time into the player's own UniversNext menu fonts, which have no Cyrillic | Roboto Condensed (Apache License 2.0), text in `cyr/LICENSE-Roboto-Condensed.txt` |
 | `expected.json`, `trpfd/hashes-full.txt` | hashes of the 2.0.2 build and the list of file hashes to release | facts |
-| `pack145.json` | names and SHA-256 of 138 translated UI pictures of a third-party pack | the pack is **not** shipped, its licence is unknown |
+| `pack145.json` | names and SHA-256 of 112 files (UI pictures and fonts) of a third-party pack | the pack is **not** shipped, its licence is unknown |
 
 The fonts are finished on the player's PC (`ru_font.py`): the game's own Latin and digit glyphs are drawn into the
 blank cells of the skeleton at their own size (no rescaling). The language screen and the menus use the game's
@@ -28,6 +28,9 @@ files (without that the game draws Russian with a wide Japanese face and the let
 With `--pack` the pack's own fonts are used instead.
 
 ## Optional pack
+
+The pack is Larich_D's translation (boosty.to/larichd, `switch_rus3.zip`): unzip it and point `--pack` at the folder
+`0100F43008C44000` inside, the one that holds `romfs`.
 
 `--pack <folder>` adds the translated pictures of the third-party pack ("Russian Machine Translation") when the
 player has downloaded it themselves; every file is checked against `pack145.json`. Without it the menus' pictures

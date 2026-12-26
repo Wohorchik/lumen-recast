@@ -8,7 +8,7 @@ game is shipped: every game file the mod changes is read from the player's RomFS
   * ik_message/dat/English/*.dat (407 files): the original .dat from RomFS (Oodle decompressed by ooz),
     our Russian text put into the original line structure, original line flags kept.
   * the "Russian" and "Ready!" button pictures: own drawing put into the game's own archives.
-  * optional --pack: 138 translated UI pictures (.arc, .png, .bfotf, .bffnt) of a third-party pack that is not
+  * optional --pack: translated UI pictures and fonts (.arc, .bfotf, .bffnt) of a third-party pack that is not
     shipped (its licence is unknown); data/pack145.json lists their hashes. Without it the pictures stay English.
 
 Writes only into --out. Never writes into the game folder, the RomFS or the mods folder.
@@ -440,7 +440,7 @@ def step_pack(data, pack, out):
     n = 0
     for e in man['files']:
         if e['path'].startswith('romfs/ui/font/bin/') and e['path'].rsplit('/', 1)[1] in own_fonts:
-            continue   # the mod builds these eight fonts itself (font_din_num too, so one of the 138 pack files is skipped)
+            continue   # the mod builds these eight fonts itself (font_din_num too)
         n += 1
         src = os.path.join(pack, *e['path'].split('/'))
         if not os.path.exists(src):
@@ -448,7 +448,7 @@ def step_pack(data, pack, out):
         dst = os.path.join(out, 'RU-Z-A', *e['path'].split('/'))
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(src, dst)
-        if sha256_file(dst) != e['sha256']:
+        if sha256_file(dst) not in [e['sha256']] + e.get('also_sha256', []):
             raise SystemExit('pack hash mismatch: ' + e['path'])
     print('pack: %d files, sha256 ok' % n)
 
@@ -545,7 +545,7 @@ def main(argv=None):
     ap.add_argument('--romfs', help='path to the 2.0.2 romfs.bin')
     ap.add_argument('--index', help='index.json of that romfs.bin')
     ap.add_argument('--data', default=os.path.join(HERE, 'data'))
-    ap.add_argument('--pack', help='folder with the 145 non-dat files (layout of RU-Z-A\\romfs)')
+    ap.add_argument('--pack', help='unpacked translation pack: the folder that holds romfs (0100F43008C44000 in switch_rus3.zip)')
     ap.add_argument('--out', help='output folder (must not exist or be empty)')
     ap.add_argument('--ooz', default=os.path.join(HERE, 'ooz.dll'),
                     help='ooz.dll (default) or ooz folder ooz.pyd from ooz_fetch.py')
