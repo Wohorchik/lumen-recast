@@ -206,12 +206,11 @@
 # characters, a little more flicker). Any other model by its letter, a to m: on slower RTX cards the older model e is
 # cheaper. Changes while the game runs take effect at once (DLSS starts a new history).
 # dlss_preset = default
-# Per-object motion vectors for DLSS: characters, animals and moving objects get their own motion instead of the
-# camera's, so DLSS keeps their history instead of smearing or rejecting it. Costs some CPU time each frame (about 1-2 ms
-# on a laptop CPU); 0 leaves camera-only motion. Read at start.
+# Per-object motion vectors for DLSS. No effect in Pokémon Legends: Z-A: characters, animals and moving objects get the
+# camera's motion only (the pass reads the camera and depth formats of the base project's game). Read at start.
 # dlaa_objmv = 1
-# Characters' trails: where a character, animal or held item moves without motion vectors of its own (all of them with
-# dlaa_objmv = 0), DLSS can drag a faint copy of it. The G-buffer marks those objects; on them and where they were the
+# Characters' trails: where a character, animal or held item moves without motion vectors of its own (all of them in
+# Z-A), DLSS can drag a faint copy of it. The G-buffer marks those objects; on them and where they were the
 # frame before, DLSS is told to favour the current frame by this percentage (0, 35, 65 or 100; 0 off). Higher removes
 # more of the trails and leaves those edges a little less smooth. Changes while the game runs take effect at once.
 # dlss_char_mask = 65

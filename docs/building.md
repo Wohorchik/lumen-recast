@@ -142,8 +142,9 @@ folder. The folder holds code and data derived from your game: for your own mach
 
 `build_game.py --pgo <file>.profdata` compiles the generated code at -O2 with an execution profile, and the runtime
 with it too: hot paths laid out straight, hot calls inlined, code that never ran compiled for size. On the base project's first game (1.4.3) the fight
-bench ran 12-15% faster per frame and a fight outside the training about 6%; there is no Z-A measurement or profile. The installer builds with
-`data/pgo-<ver>.profdata` of the release when the update has one, else at -O1.
+bench ran 12-15% faster per frame and a fight outside the training about 6%. On Z-A, a walking route without a frame
+limit ran about 5% faster than -O2 and 6% faster than -O1 (fights not measured). The Z-A installer
+(`installer/prepare_za.py`) does not use a profile: players get the -O1 build.
 
 A profile only fits the generated C it was trained on: functions are matched by name and control-flow hash, so a
 function whose C changes loses its counts without a warning. Retrain after a lifter or generator change, from a clean
