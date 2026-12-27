@@ -112,6 +112,7 @@ jobs:
           python tests/excl_mt.py
           python tests/spin_waits_test.py
           python tests/za_timing_check.py
+          python tests/freeze_check.py
           python tests/unknown_check.py --cc clang
           python tests/trpfd_merge_check.py --clang clang
           python tests/verify_za_fps_sites_test.py
