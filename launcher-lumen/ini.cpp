@@ -143,6 +143,13 @@ void IniFile::set(const std::string &key, const std::string &value, const std::s
         }
         return;
     }
+    // The very line unset() left is taken back, so switching a value off and on does not pile up comments.
+    for (size_t i = lines_.size(); i-- > 0;)
+        if (lines_[i] == "# " + line) {
+            lines_[i] = line;
+            dirty_ = true;
+            return;
+        }
     // No line yet: at the end of the section's own lines, before the blank lines that precede the next section.
     std::string want_sec = lower(section), name;
     for (size_t i = 0; i < lines_.size(); i++) {

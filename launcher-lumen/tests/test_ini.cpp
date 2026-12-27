@@ -71,6 +71,13 @@ int main() {
               list_with("", "C", true) == "C" && list_with("C", "C", false).empty() && list_with("C", "C", true) == "C",
           "mods_disabled: one name added or taken out, the others kept in order");
 
+    f.parse("[mods]\n");
+    for (int i = 0; i < 3; i++) {
+        f.set("mods_disabled", "X", "mods");
+        f.unset("mods_disabled");
+    }
+    CHECK(f.text() == "[mods]\n# mods_disabled = X\n", "off and on again keeps one line");
+
     // round trip through the disk, in the current folder (the build folder)
     f.parse("\xEF\xBB\xBF[display]\nfullscreen = 1\n");
     f.set("dlaa", "1", "display");

@@ -595,17 +595,20 @@ static bool save_model(std::string *err) {
         // the tool can write the mod and still be ended by the time limit (a busy PC): its own line decides
         if (!ran && why.find("far houses: written") == std::string::npos &&
             why.find("far houses: unchanged") == std::string::npos) {
-            while (!why.empty() && (why.back() == '\n' || why.back() == '\r')) why.pop_back();
-            size_t cut = 0;   // three lines: a list of another mod's files would push the message off the window
-            for (int n = 0; n < 3 && cut != std::string::npos; n++) cut = why.find('\n', cut + (n ? 1 : 0));
-            if (cut != std::string::npos) why = why.substr(0, cut) + "\n…";
-            if (why.empty()) why = "не успел за 60 секунд / timed out";
+            // The tool writes English; the player reads why in their language. The one refusal they can act on names the
+            // mods (make_za_far_houses.py check_mods), the rest is in the log.
+            static const char kSame[] = "change the same files: ";
+            const size_t at = why.find(kSame);
+            if (at != std::string::npos)
+                why = tr("Сначала выключите эти моды, они меняют те же файлы: ", "Switch these mods off first, they change the same files: ") +
+                      why.substr(at + sizeof kSame - 1, why.find_first_of("\r\n", at) - (at + sizeof kSame - 1));
+            else if (why.empty()) why = tr("Не успел за 60 секунд.", "It did not finish within 60 seconds.");
+            else why = tr("Подробности в logs\\far-houses.log.", "Details are in logs\\far-houses.log.");
             far_houses_disable(ini, true);
             ini.save(g_game.ini_path);
             load_model();
-            *err = std::string(tr("Чёткие дальние дома не включены, остальные настройки сохранены. Подробности в logs\\far-houses.log.",
-                                   "Sharp distant buildings is not switched on; the other settings are saved. Details in logs\\far-houses.log.")) +
-                   "\n" + why;
+            *err = std::string(tr("Чёткие дальние дома не включены, остальные настройки сохранены.",
+                                  "Sharp distant buildings is not switched on; the other settings are saved.")) + "\n" + why;
             return false;
         }
     }
@@ -2607,9 +2610,12 @@ static void setup_row(int i, const char *title, const char *hint, float w, float
 
 static void screen_setup(ImVec2 size, float s) {
     draw_background(ImGui::GetBackgroundDrawList(), size, 0.86f);
-    float cw = std::min(780 * s, size.x - 48 * s), y0 = std::max(20 * s, size.y * 0.05f);
+    // the panel is as wide as before plus its own side padding, so the text does not touch its edge
+    float cw = std::min(812 * s, size.x - 48 * s), y0 = std::max(20 * s, size.y * 0.05f);
     ImGui::SetCursorPos(ImVec2((size.x - cw) * 0.5f, y0));
-    ImGui::BeginChild("setup", ImVec2(cw, size.y - y0 - 12 * s), ImGuiChildFlags_None);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * s, 0));
+    ImGui::BeginChild("setup", ImVec2(cw, size.y - y0 - 12 * s), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PopStyleVar();
     ImGui::PushFont(f_head);
     ImGui::TextUnformatted(tr("Установка игры", "Game setup"));
     ImGui::PopFont();
