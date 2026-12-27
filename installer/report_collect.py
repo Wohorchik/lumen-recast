@@ -151,6 +151,14 @@ def allowed_config_keys(cfg_c: Path | None) -> set[str]:
     return set(re.findall(r'"([A-Z0-9_]+)"', body))
 
 
+def default_cfg_c() -> Path:
+    """The key list when --cfg-c is not given: the copy a release ships beside this script (tools/make_release.py),
+    or runtime/cfg.c of a source checkout."""
+    here = Path(__file__).resolve().parent
+    shipped = here / 'config-keys.txt'
+    return shipped if shipped.is_file() else here.parent / 'runtime' / 'cfg.c'
+
+
 def config_summary(ini: Path, allowed: set[str]) -> dict:
     """Only allowlisted keys; values that look like paths become <path>; everything else is dropped."""
     out: dict[str, str] = {}
@@ -388,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.list_only and args.out is None:
             raise ReportError('--out is required unless --list-only')
         result = build(args.session, args.root, args.level, args.out or Path('.'),
-                       args.cfg_c, args.extra_name, args.list_only)
+                       args.cfg_c or default_cfg_c(), args.extra_name, args.list_only)
         if args.prune:
             prune(args.prune)
     except (ReportError, OSError, json.JSONDecodeError) as e:

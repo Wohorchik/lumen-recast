@@ -692,6 +692,8 @@ def build_sources(out, pgo):
             if f.is_file():
                 shutil.copy2(f, out / 'data' / f.name)
     copy_tree(ROOT / 'installer', out / 'installer', lambda r: '__pycache__' in r)
+    # the settings a problem report may quote: known[] of runtime/cfg.c (installer/report_collect.py)
+    shutil.copy2(ROOT / 'runtime' / 'cfg.c', out / 'installer' / 'config-keys.txt')
     copy_tree(ROOT / 'updater', out / 'updater', lambda r: '__pycache__' in r)   # docs/updater.md
     shutil.copy2(ROOT / 'lumen.ini.example', out / 'lumen.ini.example')
     # the Russian patcher: builds the mod on the player's PC from the player's own RomFS (nothing of the game is shipped)
