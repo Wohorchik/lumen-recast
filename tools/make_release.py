@@ -749,6 +749,8 @@ def build_lumen(out, llvm):
     compile_one(src / 'slots' / 'save_tx.cpp', 'save_tx')
     compile_one(src / 'slots' / 'zip.cpp', 'zip')
     compile_one(src / 'slots' / 'auto_res.cpp', 'auto_res')
+    compile_one(src / 'mods' / 'mod_zip.cpp', 'mod_zip')
+    compile_one(src / 'mods' / 'mod_install.cpp', 'mod_install')
     compile_one(src / 'report.cpp', 'report')
     # the private report minidump, shared with the game's own crash dump (runtime/platform/minidump_privacy_win.c): C
     cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'

@@ -4,7 +4,21 @@ Lumen Recast loads the mods players make for the Switch emulators (Ryujinx, yuzu
 
 The mod loader (`runtime/mods.c`, `runtime/romfs.c`) looks for the title id of Pokémon Legends: Z-A, `0100F43008C44000`. It has been used with the Russian translation mod on one PC; other Z-A mods have not been tested. UI and other archives of Z-A sit in `arc/data.trpfs` (see [controls.md](controls.md), PC button prompts), so which mods can work through replaced RomFS files is not verified.
 
-## Install a mod
+## Install a mod from a .zip
+
+In LumenRecast open **Настройки** → **Моды** (**Mods**), choose **Install a mod from .zip** and pick the archive. The
+launcher shows what it will install and asks before anything is written. The texts follow the settings menu language.
+
+- The folder that holds `romfs` / `exefs` (or `atmosphere`, `contents`) becomes the mod's folder in `mods`: extra folders
+  around it are dropped. An archive with several mods gets one check box each.
+- A mod with the same folder name is replaced only when you tick **Replace**.
+- Nothing is installed from an archive with a path that leaves the mod's folder, a link, or two entries for one file.
+  Windows programs and scripts (`.exe`, `.dll`, `.bat`, ...) are listed and left out.
+- At most 16 GB unpacked. `.7z`, `.rar` and archives with a password: unpack them by hand, as below.
+- Close the game first. The files are unpacked into `mods-staging` beside `mods` and moved into place at the end, so a
+  cancelled or failed install changes nothing.
+
+## Install a mod by hand
 
 1. Open the settings menu (F1, Esc, or Minus and Plus together on a controller), go to the Mods tab and choose
    **Open mods folder**. That is the `mods` folder next to `lumen.exe`; the menu creates it when it is missing.
