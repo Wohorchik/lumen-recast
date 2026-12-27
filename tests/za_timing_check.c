@@ -88,6 +88,13 @@ int main(void) {
     CHECK(!za_climb_step(&cl, NULL), "ladder: no body");
     p[1] += 0.01f;
     CHECK(!za_climb_step(&cl, p), "ladder: the run starts over after it");
+    // the 40 and 45 limits
+    CHECK(za_limit_period(16666666, 40) == 25000000, "limit 40");
+    CHECK(za_limit_period(16666666, 45) == 22222222, "limit 45");
+    CHECK(za_limit_period(33333333, 40) == 33333333, "limit 40, the game asks for 30");
+    CHECK(za_limit_period(16666666, 60) == 16666666, "limit 60");
+    CHECK(za_limit_period(33333333, 30) == 33333333, "limit 30");
+    CHECK(za_limit_period(16666666, 0) == 16666666, "limit display");
     // NPC gate B
     uint64_t r = za_gate_b_result(0.25f, 0.5f);
     float f; uint32_t b = (uint32_t)r; memcpy(&f, &b, 4);
