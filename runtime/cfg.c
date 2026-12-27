@@ -231,7 +231,8 @@ static void add(char *key, char *value, int line) {
     size_t vl = strlen(value);
     if (vl >= 2 && value[0] == '"' && value[vl - 1] == '"') value[vl - 1] = 0, value++;
     if (!*key) return;
-    if (!is_known(key)) rt_log("cfg: lumen.ini line %d: unknown key '%s'", line, key);
+    if (!is_known(key) && strcmp(key, "OUTPUT_RES_AUTO")) rt_log(   // the launcher's own key
+        "cfg: lumen.ini line %d: unknown key '%s'", line, key);
     if (!*value) return;   // "key =" leaves the setting at its default
     for (int i = 0; i < n_entries; i++)
         if (!strcmp(entries[i].key, key)) {   // a repeated key: the later line wins

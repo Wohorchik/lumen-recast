@@ -311,7 +311,7 @@
 # the gamepad are unchanged. The Controls tab sets both. The default stops just above half because a keyboard sample of
 # 32767 times 0.5 is one short of the 16384 the game's stick-direction bits need, and below that the keyboard stick
 # reads as a partial tilt only.
-# walk_key = lshift
+# walk_key = none
 # walk_scale = 0.51
 # Write the input of this run to a file that replays as a script (docs/controls.md, "Scripted input"). Default: off.
 # input_record = input.txt
