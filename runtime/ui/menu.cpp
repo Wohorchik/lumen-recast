@@ -134,7 +134,12 @@ static void drain_events(ImGuiIO &io) {
     for (int i = 0; i < n; i++) {
         const Ev &e = q[i];
         switch (e.type) {
-        case EV_KEY: io.AddKeyEvent((ImGuiKey)e.a, e.b != 0); if (e.b) g_last_pad = 0; break;
+        case EV_KEY:
+            // ImGui reads io.KeyCtrl from the modifier key, not from the Ctrl key itself
+            if (e.a == ImGuiKey_LeftCtrl) io.AddKeyEvent(ImGuiMod_Ctrl, e.b != 0);
+            io.AddKeyEvent((ImGuiKey)e.a, e.b != 0);
+            if (e.b) g_last_pad = 0;
+            break;
         case EV_POS: io.AddMousePosEvent(e.x, e.y); break;
         case EV_BUTTON: io.AddMouseButtonEvent(e.a, e.b != 0); break;
         case EV_WHEEL: io.AddMouseWheelEvent(e.x, e.y); break;
