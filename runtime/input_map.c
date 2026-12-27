@@ -416,6 +416,15 @@ void input_pad_stick(int32_t x, int32_t y, float dead, int32_t out[2]) {
     out[1] = (int32_t)lrint(fmax(-1, fmin(1, fy * k)) * STICK_MAX);
 }
 
+void input_pad_stick_end(int32_t s[2]) {
+    const double knee = STICK_MAX * 0.80, full = STICK_MAX * 0.92;
+    double m = sqrt((double)s[0] * s[0] + (double)s[1] * s[1]);
+    if (m <= knee) return;
+    double n = fmin(STICK_MAX, knee + (m - knee) * (STICK_MAX - knee) / (full - knee));
+    s[0] = (int32_t)lrint(s[0] * n / m);
+    s[1] = (int32_t)lrint(s[1] * n / m);
+}
+
 float input_pad_deadzone(int stick) {
     const char *own = stick ? "TOTK_RSTICK_DEADZONE" : "TOTK_LSTICK_DEADZONE", *set = cfg_get(own);
     double v = cfg_double(set && *set ? own : "TOTK_STICK_DEADZONE");

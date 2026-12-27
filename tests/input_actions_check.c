@@ -145,6 +145,29 @@ static void sources(void) {
     CHECK(a.sl[0] == 0 && a.sl[1] == 0);
     CHECK(a.sr[0] > 0 && a.sr[0] < 3000);
 
+    // the right stick's far end: full from 92 % out, so a flick that stops short still passes Z-A's 99 % (ZL target
+    // switch); no step on the way, nothing changes below 80 %, and the left stick is left alone
+    s = fresh();
+    s.pad_connected = 1;
+    s.pad_axes[0] = s.pad_axes[2] = 30800;   // 94 %, about 93.5 % after a 0.08 dead zone
+    s.pad_dead[0] = s.pad_dead[1] = 0.08f;
+    a = run(&s, PAD_LAYOUT_XBOX);
+    CHECK(a.sr[0] == 32767 && a.sr[1] == 0);
+    CHECK(a.sl[0] > 0 && a.sl[0] < 30800);
+    s.pad_dead[1] = 0;
+    s.pad_axes[2] = -21800, s.pad_axes[3] = 21800;   // a diagonal at 94 %: same direction, full length
+    a = run(&s, PAD_LAYOUT_XBOX);
+    CHECK(a.sr[0] == -23170 && a.sr[1] == -23170);
+    s.pad_axes[3] = 0;
+    s.pad_axes[2] = 26000;   // 79 %
+    CHECK(run(&s, PAD_LAYOUT_XBOX).sr[0] == 26000);
+    for (int v = 0, was = 0; v <= 32767; v += 50) {
+        s.pad_axes[2] = (int16_t)v;
+        int now = run(&s, PAD_LAYOUT_XBOX).sr[0];
+        CHECK(now >= was && now >= v && now - was <= 100);
+        was = now;
+    }
+
     // keyboard sticks: a diagonal is on the unit circle; up is +y
     s = fresh();
     s.keys_on = 1, s.keys[KEY_W] = 1, s.keys[KEY_D] = 1;

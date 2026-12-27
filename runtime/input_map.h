@@ -135,6 +135,12 @@ void input_mouse_stick(int32_t dx, int32_t dy, double dt_s, float sens, int32_t 
 // 0..0.5): inside the circle the stick reads 0, and the rest of the travel is scaled to start at 0 at the edge, so a
 // drifting stick rests at 0 and full deflection still reaches full. The result stays inside the unit square.
 void input_pad_stick(int32_t x, int32_t y, float dead, int32_t out[2]);
+// The far end of the right stick, after input_pad_stick. With ZL held Z-A takes the next target when the right stick
+// goes from centred to over 99% of its travel within 0.15 s, and a controller that stops short of 99% never got there.
+// From 92% out the stick reads full; from 80% the value rises evenly to it, so the camera's speed has no step; below 80%
+// it is left as it is. The direction does not change. Following PokeZ-ARecomp 664ccac (MIT), whose 10% centre zone is
+// this runtime's gamepad dead zone (input_pad_deadzone, default 8%).
+void input_pad_stick_end(int32_t s[2]);
 // The dead zone of gamepad stick 0 (left) or 1 (right) for input_pad_stick, as a fraction of full deflection:
 // TOTK_LSTICK_DEADZONE or TOTK_RSTICK_DEADZONE when set, else TOTK_STICK_DEADZONE (both sticks), percent clamped to 0..50.
 float input_pad_deadzone(int stick);
