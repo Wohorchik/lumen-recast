@@ -218,11 +218,42 @@ static void *watchdog(void *arg) {
     return arg;
 }
 
+// ---- a thread that waits for a virtual core, changed by another one
+static volatile int release, ran;
+static void holder(RtThread *t) {   // no SVC: keeps core 0 until released
+    (void)t;
+    until(&release);
+}
+static void runs(RtThread *t) {
+    (void)t;
+    ran = 1;
+}
+
+static void check_core_waiter(void) {
+    Guest h, w;
+    release = ran = 0;
+    make(&h, 50, 1, holder);
+    make(&w, 55, 1, runs);
+    run(&h);
+    while (h.t->cur_core != 0) sched_yield();
+    run(&w);
+    while (!core_waiting(w.t)) sched_yield();
+    svc(0x0D, w.t->handle, 40, 0, 0, NULL);
+    CHECK(__atomic_load_n(&h.t->preempt, __ATOMIC_ACQUIRE), "raising a waiter's priority asks the holder for its core");
+    svc(0x0F, w.t->handle, 1, 3, 0, NULL);
+    for (int i = 0; i < 1000 && !ran; i++) plat_sleep_ms(1);
+    CHECK(ran, "a waiter whose new core mask names a free core runs on it");
+    release = 1;
+    join(&h);
+    join(&w);
+}
+
 int main(void) {
     pthread_t dog;
     pthread_create(&dog, NULL, watchdog, NULL);
     setvbuf(stdout, NULL, _IONBF, 0);
     check_set_clear();
+    check_core_waiter();
     printf("%d failure(s)\n", failures);
     return failures != 0;
 }

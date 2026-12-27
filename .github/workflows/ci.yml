@@ -39,6 +39,10 @@ jobs:
         run: |
           clang -O2 -Wall -I runtime tests/input_actions_check.c runtime/input_actions.c runtime/input_map.c -lm -o /tmp/input_actions_check
           /tmp/input_actions_check
+      - name: Guest waits and virtual cores (runtime/kernel.c) on host threads
+        run: |
+          clang -O1 -g -pthread -I runtime tests/kernel_wait_check.c -o /tmp/kernel_wait_check
+          timeout 60 /tmp/kernel_wait_check
       - name: Profile lock (runtime/profile_lock.h) between processes
         run: |
           cc -O2 -Wall -I runtime tests/profile_lock_check.c -o /tmp/profile_lock_check

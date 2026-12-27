@@ -1244,6 +1244,15 @@ static void core_kick(void) {
     }
 }
 
+// A thread's priority or core mask changed (holding G): Horizon reschedules at once. A free core goes to a waiter that
+// may run on it now, and the waiters ask again for the cores of worse holders. Without this a waiter moved to a free core
+// stayed in the list until somebody else took that core and gave it up.
+static void core_rebalance(void) {
+    for (int i = 0; i < NCORE; i++)
+        if (!g_core_owner[i]) core_grant(i);
+    core_kick();
+}
+
 static void core_take(RtThread *t) {
     if (t->cur_core >= 0) return;
     if (!cores_enabled()) {
@@ -2023,7 +2032,10 @@ int kern_svc(Cpu *c, uint32_t imm) {
         }
         lock();
         RtThread *t = h_get((uint32_t)x[0], O_THREAD);
-        if (t) t->prio = (int)x[1];
+        if (t) {
+            t->prio = (int)x[1];
+            core_rebalance();
+        }
         x[0] = t ? R_OK : R_BAD_HANDLE;
         unlock();
         return 1;
@@ -2051,6 +2063,7 @@ int kern_svc(Cpu *c, uint32_t imm) {
                 core_put(t);
                 core_take(t);
             }
+            core_rebalance();
         }
         x[0] = t ? R_OK : R_BAD_HANDLE;
         unlock();
