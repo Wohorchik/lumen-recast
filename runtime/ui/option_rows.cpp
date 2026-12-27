@@ -5,10 +5,12 @@
 // Copyright (c) 2026 Peiikai): the row look, the two panes, the left / right stepping and the hold speed-up. The rows
 // read and write cfg keys instead of a settings struct, take their text from the menu catalog (menu_text), and show
 // the default, "after restart" and environment notes; the text field, radio and on-screen keyboard rows are not ported.
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <string>
 
 #include "imgui.h"
 #include "imgui_internal.h"   // SetKeyOwner, SetFocusID, NavCursorVisible
@@ -39,6 +41,117 @@ static const char *g_disable_note;
 struct Desc { char text[UI_DESC_BYTES]; };
 static Desc g_hover, g_focus, g_first, g_shown;
 
+// ---- search: the query, and the texts collected for the row being matched
+static char g_filter[128];                // trimmed and folded; empty: no filter
+static std::string g_alt, g_alt_desc;     // texts that also match the next row: names, descriptions
+static UiTextId g_section, g_group;       // headings waiting for a matching row
+static const char *g_group_str;           // opt_group_text's title (this frame only)
+static bool g_has_section, g_has_group;
+static int g_drawn;
+
+// Lower case for ASCII, Latin-1 and Cyrillic, and ё as е (the catalog writes ё, players often type е). UTF-8 in and out;
+// every mapping keeps its length. Latin-1 is C3 80..9E, Cyrillic D0 80..AF and D1 91.
+static std::string fold(const char *s) {
+    std::string out(s);
+    for (size_t i = 0; i < out.size(); i++) {
+        unsigned char a = (unsigned char)out[i];
+        if (a >= 'A' && a <= 'Z') { out[i] = (char)(a + 32); continue; }
+        if (a < 0xC0 || i + 1 >= out.size()) continue;
+        unsigned char b = (unsigned char)out[i + 1];
+        if (a == 0xC3 && b >= 0x80 && b <= 0x9E && b != 0x97) b += 0x20;
+        else if (a == 0xD0 && b >= 0x90 && b <= 0x9F) b += 0x20;                  // А..П
+        else if (a == 0xD0 && b >= 0xA0 && b <= 0xAF) a = 0xD1, b -= 0x20;        // Р..Я
+        else if (a == 0xD0 && b == 0x81) b = 0xB5;                                // Ё -> е
+        else if (a == 0xD1 && b == 0x91) a = 0xD0, b = 0xB5;                      // ё -> е
+        out[i] = (char)a, out[++i] = (char)b;
+    }
+    return out;
+}
+
+void opt_set_filter(const char *query) {
+    std::string q = fold(query ? query : "");
+    size_t from = q.find_first_not_of(' ');
+    q = from == std::string::npos ? "" : q.substr(from, q.find_last_not_of(' ') - from + 1);
+    if (strcmp(q.c_str(), g_filter)) g_shown.text[0] = 0;   // the description of a row the old query showed
+    snprintf(g_filter, sizeof g_filter, "%s", q.c_str());
+}
+
+static void alt_add(const char *t) {
+    if (g_filter[0] && t) g_alt += t, g_alt += '\n';
+}
+
+static void desc_add(const char *t) {
+    if (g_filter[0] && t) g_alt_desc += t, g_alt_desc += '\n';
+}
+
+// A catalog text in the menu's language, English and Russian.
+static void alt_add_id(UiTextId id) {
+    if (!g_filter[0]) return;
+    alt_add(menu_text(id));
+    alt_add(ui_text_in("en", id));
+    alt_add(ui_text_in("ru", id));
+}
+
+static void desc_add_id(UiTextId id) {
+    if (!g_filter[0]) return;
+    desc_add(menu_text(id));
+    desc_add(ui_text_in("en", id));
+    desc_add(ui_text_in("ru", id));
+}
+
+void opt_search_ids(UiTextId label, UiTextId desc) { alt_add_id(label), desc_add_id(desc); }
+
+// Whether a word of text starts with w: a description is long, and "тен" (shadows) must not find "стены" (walls).
+// Chinese and Japanese have no spaces, so their words are found anywhere.
+static bool word_starts(const std::string &text, const std::string &w) {
+    for (size_t at = text.find(w); at != std::string::npos; at = text.find(w, at + 1)) {
+        if (!at || (unsigned char)w[0] >= 0xE3) return true;
+        size_t i = at - 1;
+        while (i && ((unsigned char)text[i] & 0xC0) == 0x80) i--;
+        unsigned char c = (unsigned char)text[i];
+        if (c < 0x80 ? !isalnum(c) : c == 0xC2 || c == 0xE2) return true;   // space or punctuation before
+    }
+    return false;
+}
+
+void opt_search_section(UiTextId title) {
+    g_section = title, g_has_section = true, g_has_group = false, g_disable_next = false;
+}
+
+int opt_drawn_count(void) { return g_drawn; }
+
+static void heading(const char *title) {
+    ImGui::Dummy(ImVec2(0, 6 * g_scale));
+    ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1), "%s", title);
+}
+
+// Whether the row passes the filter; when it does, the headings above it are drawn first. Takes the collected texts.
+static bool filter_row(const char *key, const char *label, const char *desc) {
+    if (!g_filter[0]) return true;
+    if (key[0] != '#') alt_add(strncmp(key, "TOTK_", 5) ? key : key + 5);
+    alt_add(label), desc_add(desc);
+    if (g_has_section) alt_add_id(g_section);
+    if (g_has_group && g_group_str) alt_add(g_group_str);
+    else if (g_has_group) alt_add_id(g_group);
+    std::string names = fold(g_alt.c_str()), text = fold(g_alt_desc.c_str());
+    g_alt.clear(), g_alt_desc.clear();
+    for (const char *w = g_filter; *w;) {   // every word, anywhere
+        size_t n = strcspn(w, " ");
+        std::string word(w, n);
+        if (names.find(word) == std::string::npos && !word_starts(text, word)) return false;
+        w += n;
+        w += strspn(w, " ");
+    }
+    if (g_has_section) {
+        ImGui::Dummy(ImVec2(0, 8 * g_scale));
+        ImGui::SeparatorText(menu_text(g_section));
+        g_has_section = false;
+    }
+    if (g_has_group) heading(g_group_str ? g_group_str : menu_text(g_group)), g_has_group = false;
+    return true;
+}
+
+
 // disabled: the note of a row opt_disable_next greyed out, else NULL.
 static void desc_set(Desc &d, const char *desc, const char *key, const CfgMeta *m, const char *disabled) {
     int n = snprintf(d.text, sizeof d.text, "%s", desc);
@@ -65,6 +178,9 @@ void opt_disable_next_text(const char *note) {
 }
 
 void opt_begin(const char *id, float scale) {
+    g_drawn = 0;
+    g_has_section = g_has_group = false;
+    g_alt.clear(), g_alt_desc.clear();
     g_scale = scale;
     g_take_first = g_focus_req;
     g_focus_req = false;
@@ -99,6 +215,7 @@ void opt_end(void) {
     ImGui::PopTextWrapPos();
     ImGui::EndChild();
     ImGui::PopID();
+    opt_set_filter(nullptr);
 }
 
 // What a row shows besides its label.
@@ -116,6 +233,8 @@ static int row_text(const char *key, const char *label, const char *desc, const 
     const CfgMeta *m = cfg_meta(key);
     const char *disabled = g_disable_next ? g_disable_note : NULL;
     g_disable_next = false;
+    if (!filter_row(key, label, desc)) return 0;
+    g_drawn++;
     bool off = disabled || cfg_from_env(key) != 0;
     ImGui::PushID(key);
     ImVec2 p = ImGui::GetCursorScreenPos();
@@ -224,6 +343,7 @@ static int row_text(const char *key, const char *label, const char *desc, const 
 }
 
 static int row(const char *key, UiTextId label, UiTextId desc, const RowView &v) {
+    alt_add_id(label), desc_add_id(desc);
     return row_text(key, menu_text(label), menu_text(desc), v, false);
 }
 
@@ -283,6 +403,10 @@ bool opt_toggle_text(const char *id, const char *label, const char *desc, bool o
 }
 
 void opt_group_text(const char *title) {
+    if (g_filter[0]) {   // drawn above the group's first matching row
+        g_group_str = title, g_has_group = true;
+        return;
+    }
     ImGui::Dummy(ImVec2(0, 6 * g_scale));
     ImGui::PushTextWrapPos(0);
     ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1), "%s", title);
@@ -290,6 +414,7 @@ void opt_group_text(const char *title) {
 }
 
 void opt_text_str(const char *text, bool warn) {
+    if (g_filter[0]) return;
     ImGui::PushTextWrapPos(0);
     if (warn) ImGui::TextColored(ImVec4(0.95f, 0.66f, 0.40f, 1), "%s", text);
     else ImGui::TextUnformatted(text);
@@ -297,16 +422,14 @@ void opt_text_str(const char *text, bool warn) {
 }
 
 void opt_group(UiTextId title) {
-    ImGui::Dummy(ImVec2(0, 6 * g_scale));
-    ImGui::TextColored(ImVec4(0.93f, 0.76f, 0.33f, 1), "%s", menu_text(title));
+    if (g_filter[0]) {
+        g_group = title, g_group_str = nullptr, g_has_group = true;
+        return;
+    }
+    heading(menu_text(title));
 }
 
-void opt_text(UiTextId text, bool warn) {
-    ImGui::PushTextWrapPos(0);
-    if (warn) ImGui::TextColored(ImVec4(0.95f, 0.66f, 0.40f, 1), "%s", menu_text(text));
-    else ImGui::TextUnformatted(menu_text(text));
-    ImGui::PopTextWrapPos();
-}
+void opt_text(UiTextId text, bool warn) { opt_text_str(menu_text(text), warn); }
 
 bool opt_choice_list(const char *key, UiTextId label, const char *const *values, const char *const *names, int n,
                      UiTextId desc, int cur, const char *note) {
@@ -315,6 +438,7 @@ bool opt_choice_list(const char *key, UiTextId label, const char *const *values,
     if (cur < 0)
         for (int i = 0; i < n; i++)
             if (!strcmp(values[i], now)) cur = i;
+    for (int i = 0; i < n; i++) alt_add(names[i]);
     int def = -1;
     for (int i = 0; m && i < n; i++)
         if (!strcmp(values[i], m->def)) def = i;
@@ -345,7 +469,7 @@ bool opt_choice(const char *key, UiTextId label, const UiTextId *names, int n, U
         values[k++] = s;
     }
     if (n > k) n = k;
-    for (int i = 0; i < n; i++) shown[i] = menu_text(names[i]);
+    for (int i = 0; i < n; i++) shown[i] = menu_text(names[i]), alt_add_id(names[i]);
     return opt_choice_list(key, label, values, shown, n, desc, -1, note);
 }
 
@@ -400,6 +524,7 @@ static void bind_columns(float x, float w, float cx[3], float *cw) {
 }
 
 void opt_bind_header(UiTextId c0, UiTextId c1, UiTextId c2) {
+    if (g_filter[0]) return;
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = ImGui::GetContentRegionAvail().x, cx[3], cw, fs = ImGui::GetFontSize() * 0.8f;
     bind_columns(p.x, w, cx, &cw);
@@ -413,8 +538,13 @@ void opt_bind_header(UiTextId c0, UiTextId c1, UiTextId c2) {
     ImGui::Dummy(ImVec2(w, fs * 1.2f));
 }
 
-int opt_bind_row(const char *key, const char *label, UiTextId desc, const char *const cells[3], const bool enabled[3],
+int opt_bind_row(const char *key, UiTextId label_id, UiTextId desc, const char *const cells[3], const bool enabled[3],
                  const char *note) {
+    const char *label = menu_text(label_id);
+    alt_add_id(label_id), desc_add_id(desc);
+    for (int c = 0; c < 3; c++) alt_add(cells[c]);
+    if (!filter_row(key, label, menu_text(desc))) return -1;
+    g_drawn++;
     ImGui::PushID(key);
     ImVec2 p = ImGui::GetCursorScreenPos();
     float fs = ImGui::GetFontSize(), w = ImGui::GetContentRegionAvail().x, h = floorf(fs * 1.9f), cx[3], cw;

@@ -36,6 +36,7 @@ static ImGuiKey key_of(WPARAM vk) {
     case VK_CONTROL: return ImGuiKey_LeftCtrl;
     case 'Q': return ImGuiKey_Q;   // previous tab
     case 'E': return ImGuiKey_E;   // next tab
+    case 'F': return ImGuiKey_F;   // Ctrl+F: the search field
     default: return ImGuiKey_None;
     }
 }
@@ -63,8 +64,8 @@ extern "C" int menu_window_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res)
         if (!menu_is_open() && !menu_kbd_open()) return 0;
         if (ImGuiKey k = key_of(w)) menu_event_key(k, m == WM_KEYDOWN || m == WM_SYSKEYDOWN);
         return 0;   // F11 and the system keys keep working
-    case WM_CHAR:   // text for the on-screen name entry, in the keyboard layout in use (Russian too)
-        if (menu_kbd_open()) menu_event_char((unsigned)w);
+    case WM_CHAR:   // text for the search field and the name entry, in the keyboard layout in use (Russian too)
+        if (menu_is_open() || menu_kbd_open()) menu_event_char((unsigned)w);
         return 0;
     case WM_MOUSEMOVE:
         if (menu_is_open() || menu_kbd_open()) menu_event_mouse_pos((float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l));

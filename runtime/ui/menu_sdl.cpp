@@ -35,6 +35,7 @@ static ImGuiKey key_of(SDL_Scancode sc) {
     case SDL_SCANCODE_LCTRL: case SDL_SCANCODE_RCTRL: return ImGuiKey_LeftCtrl;
     case SDL_SCANCODE_Q: return ImGuiKey_Q;   // previous tab
     case SDL_SCANCODE_E: return ImGuiKey_E;   // next tab
+    case SDL_SCANCODE_F: return ImGuiKey_F;   // Ctrl+F: the search field
     default: return ImGuiKey_None;
     }
 }

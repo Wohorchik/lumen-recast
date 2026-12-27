@@ -486,6 +486,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EXEFS_ON] = "Code patches in use: %d files.",
     [UI_MENU_MODS_REPLACES_BUILTIN] = "Code patches in use: %d files. They replace the port's own patch %s, which "
                                       "stays off while this mod is on.",
+    [UI_MENU_SEARCH_HINT] = "Search settings",
+    [UI_MENU_SEARCH_NONE] = "Nothing found",
+    [UI_MENU_SEARCH_TITLE] = "Search settings",
 };
 
 static const char *const text_ru[UI_TEXT_COUNT] = {
@@ -943,6 +946,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EXEFS_ON] = "Патчи кода в работе: файлов: %d.",
     [UI_MENU_MODS_REPLACES_BUILTIN] = "Патчи кода в работе: файлов: %d. Они заменяют собственный патч порта %s, "
                                       "который выключен, пока этот мод включён.",
+    [UI_MENU_SEARCH_HINT] = "Поиск настроек",
+    [UI_MENU_SEARCH_NONE] = "Ничего не найдено",
+    [UI_MENU_SEARCH_TITLE] = "Поиск настроек",
 };
 
 static const char *const text_pt_br[UI_TEXT_COUNT] = {
@@ -1422,6 +1428,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EXEFS_ON] = "Patches de código em uso: %d arquivos.",
     [UI_MENU_MODS_REPLACES_BUILTIN] = "Patches de código em uso: %d arquivos. Eles substituem o patch do próprio port "
                                       "%s, que fica desligado enquanto este mod está ligado.",
+    [UI_MENU_SEARCH_HINT] = "Buscar opções",
+    [UI_MENU_SEARCH_NONE] = "Nada encontrado",
+    [UI_MENU_SEARCH_TITLE] = "Buscar opções",
 };
 
 // Simplified Chinese: this row covers the software keyboard and the whole menu, so the menu and the overlay read Chinese
@@ -1991,6 +2000,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EXEFS_OTHER] = "它的代码补丁（exefs）是为其他游戏版本制作的。",
     [UI_MENU_MODS_EXEFS_ON] = "正在使用的代码补丁：%d 个文件。",
     [UI_MENU_MODS_REPLACES_BUILTIN] = "正在使用的代码补丁：%d 个文件。它们取代本移植自带的补丁 %s，此模组开启时该补丁保持关闭。",
+    [UI_MENU_SEARCH_HINT] = "搜索设置",
+    [UI_MENU_SEARCH_NONE] = "未找到任何内容",
+    [UI_MENU_SEARCH_TITLE] = "搜索设置",
 };
 
 #define SWKBD_ONLY(name, ...) static const char *const name[UI_TEXT_COUNT] = {SWKBD(__VA_ARGS__)}
