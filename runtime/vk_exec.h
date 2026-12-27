@@ -160,8 +160,8 @@ void vk_hdr_draw(VkExec *ex, const VkPipeInfo *info);
 VkRect2D vk_exec_scissor(const VkExec *ex);
 void vk_exec_noatt_dims(const VkExec *ex, uint32_t *w, uint32_t *h);   // pass size when no attachment is set
 // 1: every target of the current pass (any 1: at least one, and not only the depth target while a colour target is
-// rendered for the first time) was rendered in the previous presented frame (per-frame targets); 0 otherwise, or when
-// the pass has none.
+// still being made) was rendered in the previous presented frame (per-frame targets; TOTK_SKIP_TWO_FRAMES widens this,
+// vk_targets.h); 0 otherwise, or when the pass has none.
 int vk_exec_targets_recent(VkExec *ex, int any);
 // The current pass's targets with their formats, extents and the frames they were last rendered in (diagnostics).
 void vk_exec_targets_describe(VkExec *ex, char *buf, size_t cap);

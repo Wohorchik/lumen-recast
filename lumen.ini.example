@@ -50,6 +50,10 @@
 # Which draws are dropped instead of waiting for their pipeline: strict (only draws into per-frame passes), any (also
 # draws into passes whose target the previous frame rendered) or fullscreen (those and full-screen draws).
 # pipe_skip = fullscreen
+# Fewer stops in new places (experimental): 1 also skips, rather than waits for, draws into targets that one of the last
+# two frames rendered (games that alternate between two sets) and into a newly made scene depth buffer. A target then
+# counts only after four frames, so that pictures made once over a few frames are not left unfinished.
+# skip_two_frames = 0
 # Build shader stage libraries in the background ahead of time, and the threads for it (1 to 16; default: a quarter of
 # the CPU threads).
 # lib_prebuild = 1

@@ -2355,7 +2355,8 @@ static void bind_vertex_buffers(VkExec *ex) {
     B.vb_valid = 1;
 }
 
-// TOTK_PIPE_SKIP: which draws are skipped, rather than waited for, while their shaders or pipeline build.
+// TOTK_PIPE_SKIP: which draws are skipped, rather than waited for, while their shaders or pipeline build. "Rendered in
+// the previous frame" below is wider with TOTK_SKIP_TWO_FRAMES=1 (vk_targets.h).
 // strict (0): only draws whose pass targets were all rendered in the previous presented frame; a pass with a target
 //   that was not counts as one-shot and waits.
 // any (1): also draws in a pass with at least one target rendered in the previous frame (a per-frame depth
