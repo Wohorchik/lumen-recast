@@ -1,7 +1,7 @@
 """Build and run tests/pipe_cache_check.c: a pipeline cache file the driver stopped reading is replaced at boot
 (TOTK_PIPE_CACHE_CHECK), a working one is kept; also under the address sanitizer.
 
-Usage: pipe_cache_check.py   (Linux, clang or CC; the Vulkan and VMA headers; no game files, no GPU)
+Usage: pipe_cache_check.py   (Linux, clang: gcc does not compile runtime/simd_fp.h; the Vulkan and VMA headers; no game files, no GPU)
 """
 import json
 import os
