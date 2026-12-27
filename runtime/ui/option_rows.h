@@ -27,6 +27,18 @@ void opt_focus_key(const char *key);
 void opt_disable_next(UiTextId note);
 void opt_disable_next_text(const char *note);   // note must outlive the frame
 
+// Search over the rows of all pages (menu.cpp), adapted from totk-pc-recomp's dev branch. While a query is set, a row
+// draws only when every word of the query is in one of its texts: anywhere in its label, value names, the group and
+// section headings above it or the setting's name, or at the start of a word of its description (the catalog texts in
+// the menu's language and in English and Russian). Page text that is not a row is left out, and a heading is drawn only
+// above a row that matches. query "" or NULL: every row. opt_end clears it.
+void opt_set_filter(const char *query);
+// The page's next rows belong to this section (a tab's name), drawn as a heading above its first matching row.
+void opt_search_section(UiTextId title);
+int opt_drawn_count(void);   // rows drawn since opt_begin
+// Catalog ids whose text also matches the next row: for a row built from strings (opt_text_row).
+void opt_search_ids(UiTextId a, UiTextId b);
+
 // Page text that is not a row: a group heading in the accent colour, a wrapped paragraph (warn: the warning colour).
 void opt_group(UiTextId title);
 void opt_text(UiTextId text, bool warn = false);
@@ -70,7 +82,7 @@ bool opt_slider(const char *key, UiTextId label, float lo, float hi, UiTextId de
 // (NULL none) follows the description. Returns the cell A / Enter / a click activated (0..2), 10 + the cell Delete,
 // Backspace or X cleared, or -1. opt_focus_key("<key>#<cell>") puts the cursor on a cell.
 void opt_bind_header(UiTextId c0, UiTextId c1, UiTextId c2);
-int opt_bind_row(const char *key, const char *label, UiTextId desc, const char *const cells[3], const bool enabled[3],
+int opt_bind_row(const char *key, UiTextId label, UiTextId desc, const char *const cells[3], const bool enabled[3],
                  const char *note = nullptr);
 
 // lumen.ini is written a moment after the last change (a held slider would rewrite it every frame) and when the menu

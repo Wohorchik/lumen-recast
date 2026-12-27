@@ -173,7 +173,7 @@ static void row_action(int a, const InputMap &m, int layout) {
     char key[32];
     snprintf(key, sizeof key, "BIND_%s", input_action_name(a));
     const char *note = g_note_action == a && plat_now_ns() < g_note_until ? g_note : nullptr;
-    int r = opt_bind_row(key, action_label(a), action_desc(a), cells, enabled, note);
+    int r = opt_bind_row(key, (UiTextId)(UI_BIND_A + a), action_desc(a), cells, enabled, note);
     if (g_cap.action >= 0 || r < 0) return;
     if (r < 3) {
         g_cap.action = a;

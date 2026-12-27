@@ -229,7 +229,10 @@ typedef enum {
     UI_MENU_OV_SCALE_NONE, UI_MENU_OV_SCALE_BILINEAR,
     UI_MENU_OV_SCALE_DOWN,    // FSR is selected but the image is larger than the window: FSR only enlarges
     UI_MENU_MODS_REBUILD, UI_MENU_MODS_REBUILD_DESC,   // restart into the rebuild for unbuilt code patches
-    UI_MENU_LAST_ID = UI_MENU_MODS_REBUILD_DESC,
+    UI_MENU_SEARCH_HINT,     // in the empty search field
+    UI_MENU_SEARCH_NONE,     // no setting matches the query
+    UI_MENU_SEARCH_TITLE,    // caption of the on-screen keyboard of the search
+    UI_MENU_LAST_ID = UI_MENU_SEARCH_TITLE,
     UI_TEXT_COUNT
 } UiTextId;
 

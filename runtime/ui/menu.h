@@ -7,7 +7,7 @@
 // F1, Esc, B or "Continue" close it. While it is open the game gets no input (input_menu, input.h) and keeps running; the
 // cursor is released from the mouse camera. Tabs Screen, Game, Mods, Sound, Controls and Menu (L / R or Q / E switch
 // them) hold option rows (ui/option_rows.h) over the cfg settings and the mods folder (mods.h); the bottom row has
-// "Continue" and "Quit game".
+// "Continue" and "Quit game". A search field beside the title (Ctrl+F, ZL) lists the matching rows of every tab.
 // Test hooks (ui/menu.cpp): TOTK_MENU_TEST=<frame>[:<frames per page>] opens the menu at that presented frame and saves
 // one swapchain shot per tab into TOTK_MENU_TEST_DIR; TOTK_MENU_TEST_SET=<frame>:<key>=<value>[,...][;...] sets settings
 // at given frames without input (SAVE=1 writes lumen.ini).
@@ -37,7 +37,7 @@ void menu_event_mouse_pos(float x, float y);
 void menu_event_mouse_button(int button, int down);   // 0 left, 1 right, 2 middle
 void menu_event_wheel(float dx, float dy);
 void menu_event_focus(int focused);
-void menu_event_char(unsigned unit);          // a typed UTF-16 unit (WM_CHAR), taken by the name entry
+void menu_event_char(unsigned unit);          // a typed UTF-16 unit (WM_CHAR): the search field, the name entry
 int menu_kbd_open(void);                      // the on-screen name entry is up (swkbd)
 
 // The on-screen keyboard of nn::swkbd (swkbd.h): 1 OK (text in out, n units), 0 cancelled, -1 not available (use the
