@@ -82,13 +82,17 @@ static void scene_for(double k, unsigned *w, unsigned *h) {
 
 // The scene's share of the output for a TOTK_DLSS mode; 0 for dlaa (the scene keeps render_scale), while DLSS/DLAA is off
 // (the mode the menu still holds would shrink the scene for the plain upscaler) and where DLSS cannot run (dlss_dll).
+// With scene_upscaler=fsr3 the same modes size the scene for FSR 3.1, which needs none of NVIDIA's libraries.
 static double dlss_share(const char *m) {
     static const struct { const char *name; double k; } dlss[] = {
         {"quality", 2.0 / 3.0}, {"balanced", 0.58}, {"performance", 0.5}, {"ultra_performance", 1.0 / 3.0}};
     static int dll = -1;
+    static int fsr3 = -1;   // read once, as vk_dlaa.c does: the setting takes effect at the next start
+    if (fsr3 < 0) fsr3 = !strcmp(cfg_value("TOTK_SCENE_UPSCALER"), "fsr3");
     if (!cfg_bool("TOTK_DLAA")) return 0;
     for (int i = 0; i < (int)(sizeof dlss / sizeof dlss[0]); i++)
         if (!strcmp(m, dlss[i].name)) {
+            if (fsr3) return dlss[i].k;
             if (dll < 0 && !(dll = dlss_dll())) {
 #ifdef _WIN32
                 rt_log("resolution: DLSS %s needs nvngx_dlss.dll next to lumen.exe, which is missing: the scene follows "
