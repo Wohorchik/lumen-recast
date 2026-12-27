@@ -1348,7 +1348,6 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     p_setf(p, "Jitter.Offset.Y", jy);
     p_setf(p, "Sharpness", 0.0f);
     p_seti(p, "Reset", D.reset);
-    int was_reset = D.reset;   // (frame generation's inputs, below)
     // One bias mask: the reactive one (TOTK_DLSS_REACTIVE, a test) where it ran, else the characters' (mv_pass), else
     // none. The parameter object is reused, so it is cleared explicitly.
     NgxResourceVK rk = mk ? res_image(mk->mask_view, mk->mask, VK_FORMAT_R8_UNORM, w, h, VK_IMAGE_ASPECT_COLOR_BIT, 0)
@@ -1369,6 +1368,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     if (!NGX_OK(r)) return dl_fail("DLSS evaluation", r);
 fsr3_done:
     if (timed) times_mark(cb, T_DL1);   // through the recorder, after NGX's own commands
+    int was_reset = D.reset;   // for frame generation's inputs, below; declared past the FSR 3.1 jump
     D.reset = 0;
     D.last = e, e->used = D.evals + 1;
     full_barrier(cb);
