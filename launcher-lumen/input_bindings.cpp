@@ -1,5 +1,6 @@
 // bind_ lines for the launcher's Controls page (input_bindings.hpp).
 #include "input_bindings.hpp"
+#include "lang.hpp"
 
 #include <cctype>
 #include <cstdio>
@@ -66,32 +67,34 @@ void bind_reset(BindModel *m) {
 }
 
 const char *bind_action_label(int action) {
-    static const char *const names[ACTION_COUNT] = {
-        "A", "B", "X", "Y", "Нажатие левого стика", "Нажатие правого стика", "L", "R", "ZL", "ZR", "+ (меню)", "− (карта)",
-        "Крестовина влево", "Крестовина вверх", "Крестовина вправо", "Крестовина вниз",
-        "Движение влево", "Движение вперёд", "Движение вправо", "Движение назад",
-        "Камера влево", "Камера вверх", "Камера вправо", "Камера вниз", "Встряхнуть"};
+    static const Text names[ACTION_COUNT] = {
+        "A", "B", "X", "Y", {"Нажатие левого стика", "Left stick press"}, {"Нажатие правого стика", "Right stick press"}, "L", "R", "ZL", "ZR", {"+ (меню)",
+                "+ (menu)"}, {"− (карта)",
+                "− (map)"},
+        {"Крестовина влево", "D-pad left"}, {"Крестовина вверх", "D-pad up"}, {"Крестовина вправо", "D-pad right"}, {"Крестовина вниз", "D-pad down"},
+        {"Движение влево", "Move left"}, {"Движение вперёд", "Move forward"}, {"Движение вправо", "Move right"}, {"Движение назад", "Move back"},
+        {"Камера влево", "Camera left"}, {"Камера вверх", "Camera up"}, {"Камера вправо", "Camera right"}, {"Камера вниз", "Camera down"}, {"Встряхнуть", "Shake"}};
     return action >= 0 && action < ACTION_COUNT ? names[action] : "?";
 }
 
 std::string bind_key_label(int key) {
     switch (key) {
     case KEY_NONE: return "—";
-    case KEY_MOUSE_L: return "Левая кнопка мыши";
-    case KEY_MOUSE_R: return "Правая кнопка мыши";
-    case KEY_MOUSE_M: return "Средняя кнопка мыши";
-    case KEY_MOUSE_X1: return "Мышь X1";
-    case KEY_MOUSE_X2: return "Мышь X2";
-    case KEY_SPACE: return "Пробел";
-    case KEY_LSHIFT: return "Левый Shift";
-    case KEY_RSHIFT: return "Правый Shift";
-    case KEY_LCTRL: return "Левый Ctrl";
-    case KEY_RCTRL: return "Правый Ctrl";
-    case KEY_LALT: return "Левый Alt";
-    case KEY_UP: return "Стрелка вверх";
-    case KEY_DOWN: return "Стрелка вниз";
-    case KEY_LEFT: return "Стрелка влево";
-    case KEY_RIGHT: return "Стрелка вправо";
+    case KEY_MOUSE_L: return tr("Левая кнопка мыши", "Left mouse button");
+    case KEY_MOUSE_R: return tr("Правая кнопка мыши", "Right mouse button");
+    case KEY_MOUSE_M: return tr("Средняя кнопка мыши", "Middle mouse button");
+    case KEY_MOUSE_X1: return tr("Мышь X1", "Mouse X1");
+    case KEY_MOUSE_X2: return tr("Мышь X2", "Mouse X2");
+    case KEY_SPACE: return tr("Пробел", "Space");
+    case KEY_LSHIFT: return tr("Левый Shift", "Left Shift");
+    case KEY_RSHIFT: return tr("Правый Shift", "Right Shift");
+    case KEY_LCTRL: return tr("Левый Ctrl", "Left Ctrl");
+    case KEY_RCTRL: return tr("Правый Ctrl", "Right Ctrl");
+    case KEY_LALT: return tr("Левый Alt", "Left Alt");
+    case KEY_UP: return tr("Стрелка вверх", "Up arrow");
+    case KEY_DOWN: return tr("Стрелка вниз", "Down arrow");
+    case KEY_LEFT: return tr("Стрелка влево", "Left arrow");
+    case KEY_RIGHT: return tr("Стрелка вправо", "Right arrow");
     default: break;
     }
     const char *n = input_key_name(key);
@@ -102,11 +105,14 @@ std::string bind_key_label(int key) {
 }
 
 const char *bind_pad_label(int pad) {
-    static const char *const names[PAD_COUNT] = {
-        "—", "Нижняя (A / Крест)", "Правая (B / Круг)", "Левая (X / Квадрат)", "Верхняя (Y / Треугольник)",
-        "Нажатие левого стика", "Нажатие правого стика", "Левый бампер (LB / L1)", "Правый бампер (RB / R1)",
-        "Start / Menu / Options", "Back / View / Create", "Крестовина влево", "Крестовина вверх",
-        "Крестовина вправо", "Крестовина вниз", "Левый курок (LT / L2)", "Правый курок (RT / R2)",
-        "Задняя левая 1", "Задняя правая 1", "Задняя левая 2", "Задняя правая 2"};
+    static const Text names[PAD_COUNT] = {
+        "—", {"Нижняя (A / Крест)", "Bottom (A / Cross)"}, {"Правая (B / Круг)", "Right (B / Circle)"}, {"Левая (X / Квадрат)", "Left (X / Square)"}, {"Верхняя (Y / Треугольник)",
+                "Top (Y / Triangle)"},
+        {"Нажатие левого стика", "Left stick press"}, {"Нажатие правого стика", "Right stick press"}, {"Левый бампер (LB / L1)", "Left bumper (LB / L1)"}, {"Правый бампер (RB / R1)",
+                "Right bumper (RB / R1)"},
+        "Start / Menu / Options", "Back / View / Create", {"Крестовина влево", "D-pad left"}, {"Крестовина вверх", "D-pad up"},
+        {"Крестовина вправо", "D-pad right"}, {"Крестовина вниз", "D-pad down"}, {"Левый курок (LT / L2)", "Left trigger (LT / L2)"}, {"Правый курок (RT / R2)",
+                "Right trigger (RT / R2)"},
+        {"Задняя левая 1", "Back left 1"}, {"Задняя правая 1", "Back right 1"}, {"Задняя левая 2", "Back left 2"}, {"Задняя правая 2", "Back right 2"}};
     return pad >= 0 && pad < PAD_COUNT ? names[pad] : "?";
 }

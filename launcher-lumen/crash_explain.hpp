@@ -7,6 +7,8 @@
 #include <cctype>
 #include <string>
 
+#include "lang.hpp"
+
 namespace explain {
 
 enum Kind {
@@ -93,48 +95,59 @@ inline Kind classify(const Ending &e) {
 inline Text text(Kind k) {
     switch (k) {
     case CUT_OFF:
-        return {"Игра закрылась без объяснения",
-                "Она не успела записать причину: так бывает, когда процесс сняли в диспетчере задач, компьютер "
-                "выключился или Windows сама закрыла игру."};
+        return {tr("Игра закрылась без объяснения", "The game closed without an explanation"),
+                tr("Она не успела записать причину: так бывает, когда процесс сняли в диспетчере задач, компьютер "
+                "выключился или Windows сама закрыла игру.",
+                "It had no time to record the reason: this happens when the process is ended in Task Manager, the computer is switched off or Windows closes the game itself.")};
     case HANG:
-        return {"Игра зависла",
-                "Кадры перестали выходить, и игру закрыли. Если это повторяется на одном и том же месте, соберите "
-                "отчёт и напишите, что вы делали."};
+        return {tr("Игра зависла", "The game froze"),
+                tr("Кадры перестали выходить, и игру закрыли. Если это повторяется на одном и том же месте, соберите "
+                "отчёт и напишите, что вы делали.",
+                "Frames stopped coming and the game was closed. If this keeps happening in the same place, make a report and describe what you were doing.")};
     case DEVICE_LOST:
-        return {"Видеокарта перестала отвечать",
-                "Обновите драйвер видеокарты. Если стоит разгон, уберите его. Помогает и снижение разрешения или "
-                "отключение DLSS."};
+        return {tr("Видеокарта перестала отвечать", "The graphics card stopped responding"),
+                tr("Обновите драйвер видеокарты. Если стоит разгон, уберите его. Помогает и снижение разрешения или "
+                "отключение DLSS.",
+                "Update the graphics driver. If the card is overclocked, remove the overclock. Lowering the resolution or turning DLSS off also helps.")};
     case VRAM:
-        return {"Не хватило видеопамяти",
-                "Закройте программы, которые занимают видеокарту, или снизьте разрешение в настройках перед игрой."};
+        return {tr("Не хватило видеопамяти", "Out of video memory"),
+                tr("Закройте программы, которые занимают видеокарту, или снизьте разрешение в настройках перед игрой.",
+                "Close programs that use the graphics card, or lower the resolution in the settings before playing.")};
     case MEMORY:
-        return {"Не хватило оперативной памяти",
-                "Закройте лишние программы и проверьте, что файл подкачки Windows включён и на диске есть место."};
+        return {tr("Не хватило оперативной памяти", "Out of memory"),
+                tr("Закройте лишние программы и проверьте, что файл подкачки Windows включён и на диске есть место.",
+                "Close other programs and check that the Windows page file is on and the disk has free space.")};
     case GPU_DRIVER:
-        return {"Сбой в драйвере видеокарты",
-                "Обновите драйвер видеокарты. Отключите оверлеи и программы, которые встраиваются в игры."};
+        return {tr("Сбой в драйвере видеокарты", "The graphics driver crashed"),
+                tr("Обновите драйвер видеокарты. Отключите оверлеи и программы, которые встраиваются в игры.",
+                "Update the graphics driver. Turn off overlays and programs that hook into games.")};
     case NO_VULKAN:
-        return {"Не удалось запустить Vulkan",
-                "Обновите драйвер видеокарты. Нужна видеокарта с поддержкой Vulkan."};
+        return {tr("Не удалось запустить Vulkan", "Vulkan could not start"),
+                tr("Обновите драйвер видеокарты. Нужна видеокарта с поддержкой Vulkan.",
+                "Update the graphics driver. A graphics card with Vulkan support is required.")};
     case GAME_FILES:
-        return {"Не читаются файлы игры",
-                "Файлы игры повреждены, перемещены или не той версии. Нажмите «Настройка файлов» и установите "
-                "игру заново. Сохранения останутся."};
+        return {tr("Не читаются файлы игры", "The game files cannot be read"),
+                tr("Файлы игры повреждены, перемещены или не той версии. Нажмите «Установить заново» и соберите "
+                "игру ещё раз. Сохранения останутся.",
+                "The game files are damaged, moved or of the wrong version. Press “Reinstall” and build the game again. Your saves are kept.")};
     case SAVE_ACCESS:
-        return {"Нет доступа к сохранениям",
-                "Игра не смогла прочитать или записать сохранение. Проверьте, есть ли место на диске и не держит ли "
-                "папку profile антивирус или другая программа. Ничего из неё не удаляйте."};
+        return {tr("Нет доступа к сохранениям", "No access to the saves"),
+                tr("Игра не смогла прочитать или записать сохранение. Проверьте, есть ли место на диске и не держит ли "
+                "папку profile антивирус или другая программа. Ничего из неё не удаляйте.",
+                "The game could not read or write a save. Check that the disk has free space and that an antivirus or another program is not holding the profile folder. Do not delete anything from it.")};
     case MISSING_DLL:
-        return {"Не хватает файлов программы",
-                "Windows не нашла нужную библиотеку рядом с игрой. Проверьте, не удалил ли её антивирус, и "
-                "установите игру заново. Сохранения останутся."};
+        return {tr("Не хватает файлов программы", "Program files are missing"),
+                tr("Windows не нашла нужную библиотеку рядом с игрой. Проверьте, не удалил ли её антивирус, и "
+                "установите игру заново. Сохранения останутся.",
+                "Windows did not find a needed library next to the game. Check whether your antivirus removed it and install the game again. Your saves are kept.")};
     case INTERNAL:
     case NONE:
         break;
     }
-    return {"Игра завершилась с ошибкой",
-            "Это похоже на ошибку самого порта. Соберите отчёт и напишите, что вы делали перед вылетом. Если стоят "
-            "моды, отключите их и проверьте, повторится ли сбой."};
+    return {tr("Игра завершилась с ошибкой", "The game ended with an error"),
+            tr("Это похоже на ошибку самого порта. Соберите отчёт и напишите, что вы делали перед вылетом. Если стоят "
+            "моды, отключите их и проверьте, повторится ли сбой.",
+            "This looks like a bug in the port itself. Make a report and describe what you were doing before the crash. If you use mods, turn them off and check whether it happens again.")};
 }
 
 }  // namespace explain

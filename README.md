@@ -45,7 +45,8 @@ Not in the downloadable Preview:
 **Known limits:**
 
 - Windows only.
-- The launcher and the setup screen are in Russian only.
+- The launcher and the setup screen are in Russian and English: they follow the Windows display language (Russian, else
+  English) or the language picked in the settings.
 - Online and local wireless play do not work.
 - Short stutters can happen when the game shows something for the first time and its shaders are not ready yet.
 - Above 60 fps is experimental; battles can slow down, and some scenes are not tested ([docs/za-frame-timing.md](docs/za-frame-timing.md)).

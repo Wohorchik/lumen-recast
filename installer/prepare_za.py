@@ -16,7 +16,7 @@ Every failure also writes a short Russian explanation to logs/prepare-error.txt 
 It is fixed text: never an exception's text, which could quote the player's files or keys.
 
 The Mega Dimension DLC (--dlc, optional) is unpacked by tools/za_dlc.py after the RomFS. Its failure does not fail the
-setup: the game is built without the DLC, and logs/prepare-dlc.txt of --root holds the Russian line for the launcher
+setup: the game is built without the DLC, and logs/prepare-dlc.txt of --root holds the line for the launcher
 (the line also says when the DLC is in place). With --dlc-only only that step runs, on a game folder that is ready,
 and a failure is exit code 4 with the same line in logs/prepare-error.txt too.
 
@@ -69,6 +69,11 @@ SHADER_PAYLOAD = [('prepare_shaders.py', 'tools/prepare_shaders.py'),
                   ('pipeline-keys-starter.bin', 'pipeline-keys-starter.bin')]
 
 
+def tr(ru, en):
+    """The player's text in the launcher's language: it passes LUMEN_UI_LANG (launcher.cpp, prepare_start)."""
+    return en if os.environ.get('LUMEN_UI_LANG') == 'en' else ru
+
+
 def fail(root, code, why):
     """Writes the player's explanation for the launcher and returns the exit code."""
     try:
@@ -97,15 +102,19 @@ def add_dlc(root, dlc, keys, out, work):
         za_dlc.extract(dlc, keys, out, work, log=lambda line: print(f'prepare: {line}', flush=True))
     except za_dlc.DlcError as e:
         print(f'prepare: DLC not added ({e.kind}): {no_secrets(e)}', file=sys.stderr)
-        dlc_note(root, e.player + ' Игра установлена без DLC.')
+        dlc_note(root, e.player + tr(' Игра установлена без DLC.',
+                ' The game was installed without the DLC.'))
         return e.player
     except (SystemExit, Exception) as e:   # NSZ unpacking, disk errors: the game itself is not affected
         print(f'prepare: DLC not added: {no_secrets(e)}', file=sys.stderr)
-        why = ('Не удалось распаковать DLC. Проверьте, что выбран свой дамп DLC Mega Dimension и свой prod.keys. '
-               'Игра установлена без DLC.')
+        why = tr(('Не удалось распаковать DLC. Проверьте, что выбран свой дамп DLC Mega Dimension и свой prod.keys. '
+               'Игра установлена без DLC.'),
+                ('Could not unpack the DLC. Check that you picked your own Mega Dimension DLC dump and your own prod.keys. '
+                'The game was installed without the DLC.'))
         dlc_note(root, why)
         return why
-    dlc_note(root, 'DLC Mega Dimension установлено. На титульном экране игры должно появиться сообщение о готовом DLC.')
+    dlc_note(root, tr('DLC Mega Dimension установлено. На титульном экране игры должно появиться сообщение о готовом DLC.',
+                'The Mega Dimension DLC is installed. The title screen should show a message that the DLC is ready.'))
     return None
 
 
@@ -122,12 +131,16 @@ def pc_problem(folders, need):
             probe.write_bytes(b'x')
             probe.unlink()
         except OSError:
-            return (f'Нельзя записать файлы в папку {folder}. Распакуйте Lumen Recast в обычную папку, '
-                    'не в Program Files.')
+            return tr((f'Нельзя записать файлы в папку {folder}. Распакуйте Lumen Recast в обычную папку, '
+                    'не в Program Files.'),
+                (f'Cannot write files to the folder {folder}. Unpack Lumen Recast into an ordinary folder, '
+                    'not Program Files.'))
         free = shutil.disk_usage(folder).free
         if free < need:
-            return (f'Мало места на диске {folder.anchor}: свободно {free / 2**30:.1f} ГБ, '
-                    f'нужно около {need / 2**30:.0f} ГБ.')
+            return tr((f'Мало места на диске {folder.anchor}: свободно {free / 2**30:.1f} ГБ, '
+                    f'нужно около {need / 2**30:.0f} ГБ.'),
+                (f'Not enough space on drive {folder.anchor}: {free / 2**30:.1f} GB free, '
+                    f'about {need / 2**30:.0f} GB needed.'))
     return None
 
 
@@ -135,12 +148,17 @@ def extract_hint(e):
     """The explanation for a failed extraction."""
     text = str(e).lower()
     if getattr(e, 'errno', None) == 28 or 'no space left' in text or 'gib free' in text:
-        return 'Не хватило места на диске при распаковке. Освободите около 20 ГБ и повторите.'
+        return tr('Не хватило места на диске при распаковке. Освободите около 20 ГБ и повторите.',
+                'Ran out of disk space while unpacking. Free about 20 GB and try again.')
     if any(k in text for k in ('titlekek', 'key_area_key', 'master_key', 'header_key')):
-        return ('В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли '
-                '(прошивка не старее той, что нужна обновлению 2.0.2).')
-    return ('Не удалось распаковать файлы игры. Проверьте, что выбраны сама игра, обновление 2.0.2 и свой '
-            'prod.keys, и что файлы скачаны с консоли целиком.')
+        return tr(('В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли '
+                '(прошивка не старее той, что нужна обновлению 2.0.2).'),
+                ('prod.keys lacks the needed keys. Dump a fresh prod.keys from your console '
+                '(firmware no older than update 2.0.2 requires).'))
+    return tr(('Не удалось распаковать файлы игры. Проверьте, что выбраны сама игра, обновление 2.0.2 и свой '
+            'prod.keys, и что файлы скачаны с консоли целиком.'),
+                ('Could not unpack the game files. Check that you picked the game itself, update 2.0.2 and your own '
+            'prod.keys, and that the files were dumped from the console completely.'))
 
 
 def put_exefs(exefs, game_exefs, expected, move):
@@ -208,6 +226,7 @@ def fetch_ooz(root, out, consent):
     if not consent:
         print('prepare: no download of ooz (the warm-up needs it); the first start skips the shader warm-up', flush=True)
         return
+    print('prepare: fetching ooz', flush=True)   # the launcher's progress line looks for it
     sys.path.insert(0, str(root / 'shader-prep'))
     import ooz_fetch
     try:
@@ -301,7 +320,8 @@ def main(argv=None):
         lock.__enter__()
     except FolderBusy:
         print('prepare: another setup or update is running in this folder', file=sys.stderr)
-        return fail(root, PC_PROBLEM, 'В этой папке уже идёт установка или обновление. Дождитесь её окончания и повторите.')
+        return fail(root, PC_PROBLEM, tr('В этой папке уже идёт установка или обновление. Дождитесь её окончания и повторите.',
+                'A setup or an update is already running in this folder. Wait for it to finish and try again.'))
     except OSError:
         return guarded(a, root)   # a folder that cannot be written: its own check says so
     try:
@@ -317,9 +337,12 @@ def guarded(a, root):
     except OSError as e:
         print(f'prepare: stopped: {no_secrets(e)}', file=sys.stderr)
         if e.errno == errno.ENOSPC:
-            return fail(root, PC_PROBLEM, 'Не хватило места на диске. Освободите место и повторите установку.')
-        return fail(root, PC_PROBLEM, 'Не удалось прочитать или записать файл в папке Lumen Recast. Закройте игру и '
-                    'программы, которые могут держать файлы (антивирус, проводник), и повторите.')
+            return fail(root, PC_PROBLEM, tr('Не хватило места на диске. Освободите место и повторите установку.',
+                'Not enough disk space. Free some and run the setup again.'))
+        return fail(root, PC_PROBLEM, tr('Не удалось прочитать или записать файл в папке Lumen Recast. Закройте игру и '
+                    'программы, которые могут держать файлы (антивирус, проводник), и повторите.',
+                'Could not read or write a file in the Lumen Recast folder. Close the game and '
+                    'programs that may hold files (antivirus, Explorer) and try again.'))
 
 
 def prepare(a, root):
@@ -337,17 +360,21 @@ def prepare(a, root):
     for given in (a.base, a.update, a.keys):
         if given and not given.is_file():
             print(f'prepare: {given}: no such file', file=sys.stderr)
-            return fail(root, MISSING, f'Файл не найден: {given}')
+            return fail(root, MISSING, tr(f'Файл не найден: {given}',
+                f'File not found: {given}'))
     if (a.dlc or a.dlc_only) and not (a.dlc and a.keys):
         print('prepare: --dlc needs --keys (and --dlc-only needs --dlc)', file=sys.stderr)
-        return fail(root, MISSING, 'Для DLC укажите файл DLC Mega Dimension и prod.keys.')
+        return fail(root, MISSING, tr('Для DLC укажите файл DLC Mega Dimension и prod.keys.',
+                'For the DLC, pick the Mega Dimension DLC file and prod.keys.'))
     if a.dlc_only:
         if not a.dlc.is_file():
             print(f'prepare: {a.dlc}: no such file', file=sys.stderr)
-            return fail(root, MISSING, f'Файл не найден: {a.dlc}')
+            return fail(root, MISSING, tr(f'Файл не найден: {a.dlc}',
+                f'File not found: {a.dlc}'))
         if not (out / READY_MARKER).is_file():
             print(f'prepare: {out} is not a ready game folder; run the full setup with --dlc', file=sys.stderr)
-            return fail(root, MISSING, 'Сначала установите игру, потом добавляйте DLC.')
+            return fail(root, MISSING, tr('Сначала установите игру, потом добавляйте DLC.',
+                'Install the game first, then add the DLC.'))
         why = add_dlc(root, a.dlc, a.keys, out, work)
         return fail(root, EXTRACT_FAILED, why) if why else OK
     if not a.check_only:
@@ -359,7 +386,8 @@ def prepare(a, root):
     if exefs is None:
         if not (a.update and a.keys):
             print('prepare: give --exefs, or --update and --keys to extract it', file=sys.stderr)
-            return fail(root, MISSING, 'Не указаны обновление 2.0.2 (--update) и prod.keys (--keys).')
+            return fail(root, MISSING, tr('Не указаны обновление 2.0.2 (--update) и prod.keys (--keys).',
+                'Update 2.0.2 (--update) and prod.keys (--keys) are not given.'))
         try:
             import za_recon
             # an NSZ holds compressed NCZ entries: unpack it to an NSP first, the extractor reads only .nca
@@ -375,11 +403,14 @@ def prepare(a, root):
         msg = str(e)
         print(f'prepare: {msg}', file=sys.stderr)
         if 'does not match' in msg or 'not found' in msg or 'not an' in msg:
-            return fail(root, NOT_2_0_2, 'Это не версия 2.0.2. Нужны Pokémon Legends: Z-A и обновление 2.0.2.')
-        return fail(root, MISSING, 'Файлы игры не читаются. Укажите обновление 2.0.2 ещё раз.')
+            return fail(root, NOT_2_0_2, tr('Это не версия 2.0.2. Нужны Pokémon Legends: Z-A и обновление 2.0.2.',
+                'This is not version 2.0.2. Pokémon Legends: Z-A and update 2.0.2 are needed.'))
+        return fail(root, MISSING, tr('Файлы игры не читаются. Укажите обновление 2.0.2 ещё раз.',
+                'The game files cannot be read. Pick update 2.0.2 again.'))
     except OSError as e:
         print(f'prepare: cannot read the ExeFS: {e}', file=sys.stderr)
-        return fail(root, MISSING, 'Файлы игры не читаются. Укажите обновление 2.0.2 ещё раз.')
+        return fail(root, MISSING, tr('Файлы игры не читаются. Укажите обновление 2.0.2 ещё раз.',
+                'The game files cannot be read. Pick update 2.0.2 again.'))
 
     out.mkdir(parents=True, exist_ok=True)
     (out / READY_MARKER).unlink(missing_ok=True)   # a rerun starts unready until the build succeeds again
@@ -398,7 +429,8 @@ def prepare(a, root):
             if not (a.base and a.update and a.keys and hactool.is_file()):
                 print('prepare: give --romfs, or --base, --update, --keys (and bin/hactool.exe) to extract the RomFS',
                       file=sys.stderr)
-                return fail(root, EXTRACT_FAILED, 'Укажите игру (--base), обновление 2.0.2 (--update) и prod.keys (--keys).')
+                return fail(root, EXTRACT_FAILED, tr('Укажите игру (--base), обновление 2.0.2 (--update) и prod.keys (--keys).',
+                'Give the game (--base), update 2.0.2 (--update) and prod.keys (--keys).'))
             try:
                 import extract_game_romfs
                 import za_recon
@@ -438,7 +470,8 @@ def prepare(a, root):
             print('prepare: lifting the ExeFS to C (about 5 minutes)...', flush=True)
             if subprocess.run(cmd).returncode != 0:
                 print('prepare: recomp/gen.py failed', file=sys.stderr)
-                return fail(root, BUILD_FAILED, 'Не удалось подготовить код игры.')
+                return fail(root, BUILD_FAILED, tr('Не удалось подготовить код игры.',
+                'Could not prepare the game code.'))
             stamp_file.write_text(stamp, encoding='ascii')
 
     try:
@@ -446,8 +479,10 @@ def prepare(a, root):
         copy_shader_payload(root, out)
     except OSError as e:   # the running game holds its DLLs
         print(f'prepare: copying the runtime files failed: {e}', file=sys.stderr)
-        return fail(root, BUILD_FAILED, 'Не удалось записать файлы порта в папку игры. Закройте игру, если она '
-                    'запущена, проверьте свободное место и повторите.')
+        return fail(root, BUILD_FAILED, tr('Не удалось записать файлы порта в папку игры. Закройте игру, если она '
+                    'запущена, проверьте свободное место и повторите.',
+                'Could not write the port files to the game folder. Close the game if it '
+                    'is running, check the free space and try again.'))
     fetch_ooz(root, out, a.ooz_consent)
 
     # ---- build lumen.exe into the game folder
@@ -458,7 +493,8 @@ def prepare(a, root):
            '--deps', str(deps)]
     if subprocess.run(cmd).returncode != 0:
         print('prepare: build_game.py failed', file=sys.stderr)
-        return fail(root, BUILD_FAILED, 'Сборка игры не удалась. Закройте игру, если она запущена, и повторите.')
+        return fail(root, BUILD_FAILED, tr('Сборка игры не удалась. Закройте игру, если она запущена, и повторите.',
+                'Building the game failed. Close the game if it is running and try again.'))
 
     # ---- the button prompt tables (after the build: it does not need them, and a failure here costs only the prompts)
     if not a.no_prompts:
