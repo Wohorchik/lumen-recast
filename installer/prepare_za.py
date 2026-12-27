@@ -382,7 +382,8 @@ def prepare(a, root):
         return fail(root, MISSING, 'Файлы игры не читаются. Укажите обновление 2.0.2 ещё раз.')
 
     out.mkdir(parents=True, exist_ok=True)
-    (out / READY_MARKER).unlink(missing_ok=True)   # a rerun starts unready until the build succeeds again
+    if not a.check_only:
+        (out / READY_MARKER).unlink(missing_ok=True)   # a rerun starts unready until the build succeeds again
     expected = za_check.write_local_expected(exefs, out / 'expected-local.json')
     print(f'prepare: 2.0.2 confirmed; local module hashes in {expected}')
     if a.check_only:
