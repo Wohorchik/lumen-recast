@@ -147,6 +147,7 @@ jobs:
           python tests/ncz_test.py
           python tests/za_dlc_test.py
           python tests/mod_install_test.py
+          python tests/launcher_lang_test.py
 
   launcher-windows:
     name: Windows launcher build and C++ tests

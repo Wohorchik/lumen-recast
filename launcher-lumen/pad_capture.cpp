@@ -5,6 +5,8 @@
 
 #include <SDL3/SDL.h>
 
+#include "lang.hpp"
+
 #define SDL_FN(name) static decltype(&name) p_##name
 SDL_FN(SDL_Init);
 SDL_FN(SDL_Quit);
@@ -53,14 +55,14 @@ bool padcap_start(const std::wstring *dirs, int n, std::string *why) {
         if (!dirs[i].empty()) g_dll = LoadLibraryExW((dirs[i] + L"\\SDL3.dll").c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!g_dll) g_dll = LoadLibraryW(L"SDL3.dll");
     if (!g_dll) {
-        *why = g_why = "нет SDL3.dll рядом с игрой";
+        *why = g_why = tr("нет SDL3.dll рядом с игрой", "no SDL3.dll next to the game");
         return false;
     }
 #define L(name) load(&p_##name, #name)
     if (!(L(SDL_Init) && L(SDL_Quit) && L(SDL_SetHint) && L(SDL_GetError) && L(SDL_GetGamepads) && L(SDL_OpenGamepad) &&
           L(SDL_CloseGamepad) && L(SDL_GamepadConnected) && L(SDL_UpdateGamepads) && L(SDL_GetGamepadButton) &&
           L(SDL_GetGamepadAxis) && L(SDL_GetGamepadName) && L(SDL_GetGamepadButtonLabel) && L(SDL_free))) {
-        *why = g_why = "SDL3.dll другой версии";
+        *why = g_why = tr("SDL3.dll другой версии", "SDL3.dll is a different version");
         return false;
     }
 #undef L
@@ -96,7 +98,7 @@ void padcap_poll(PadView *v) {
     if (!g_pad || !p_SDL_GamepadConnected(g_pad)) return;
     v->connected = true;
     const char *name = p_SDL_GetGamepadName(g_pad);
-    v->name = name ? name : "геймпад";
+    v->name = name ? name : tr("геймпад", "gamepad");
     v->east_a = p_SDL_GetGamepadButtonLabel(g_pad, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
     for (int p = PAD_SOUTH; p < PAD_COUNT; p++)
         if (kButtons[p] != SDL_GAMEPAD_BUTTON_INVALID) v->down[p] = p_SDL_GetGamepadButton(g_pad, kButtons[p]);

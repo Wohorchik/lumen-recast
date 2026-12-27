@@ -34,7 +34,7 @@ int main() {
     check(shown_version("0.3.13+973c626") == "0.3.13" && shown_version("0.4.0") == "0.4.0", "the version without the commit");
     check(!has_key("") && !has_key(" \r\n") && has_key("AAAA\n"), "an empty key file is no key");
 
-    check(why("updates are not configured: no public key (updater/update-pubkey.txt)").text == kNoKey &&
+    check(why("updates are not configured: no public key (updater/update-pubkey.txt)").text == no_key() &&
               why("no public key").page, "no key: said plainly, with the page");
     check(has(why("download failed: <urlopen error [Errno 11001] getaddrinfo failed>").text, "интернет"), "no internet");
     check(!has(why("download failed: HTTP Error 404: Not Found").text, "интернет"), "nothing published yet is not \"no internet\"");

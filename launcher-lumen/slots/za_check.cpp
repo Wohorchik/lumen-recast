@@ -7,6 +7,8 @@
 #include <unordered_set>
 #include <vector>
 
+#include "../lang.hpp"
+
 namespace {
 
 struct Sha {
@@ -181,7 +183,7 @@ ZaCheck za_check_bytes(const unsigned char *data, size_t n) {
     c.size = n;
     c.known_size = std::find(std::begin(kKnownSizes), std::end(kKnownSizes), (uint64_t)n) != std::end(kKnownSizes);
     if (n <= 32 || n > ((size_t)64 << 20)) {
-        c.error = "неподходящий размер файла main";
+        c.error = tr("неподходящий размер файла main", "the main file has the wrong size");
         return c;
     }
     Sha s;
@@ -191,13 +193,15 @@ ZaCheck za_check_bytes(const unsigned char *data, size_t n) {
     unsigned char d[32];
     s.finish(d);
     if (memcmp(d, data + n - 32, 32) != 0) {
-        c.error = "хеш не совпал: это не сохранение Pokémon Legends Z-A или оно повреждено";
+        c.error = tr("хеш не совпал: это не сохранение Pokémon Legends Z-A или оно повреждено",
+                "hash mismatch: this is not a Pokémon Legends Z-A save or it is damaged");
         return c;
     }
     std::vector<unsigned char> body(data, data + n - 32);
     for (size_t i = 0; i < body.size(); i++) body[i] ^= kPad[i % 127];
     if (!walk(body, &c)) {
-        c.error = "структура блоков не похожа на сохранение Pokémon Legends Z-A (повреждено или другая игра)";
+        c.error = tr("структура блоков не похожа на сохранение Pokémon Legends Z-A (повреждено или другая игра)",
+                "the block structure does not look like a Pokémon Legends Z-A save (damaged or another game)");
         return c;
     }
     c.ok = true;
@@ -210,7 +214,7 @@ ZaCheck za_check_main(const std::filesystem::path &main_file) {
     const auto size = std::filesystem::file_size(main_file, ec);
     std::ifstream in(main_file, std::ios::binary);
     if (ec || !in || size > ((uintmax_t)64 << 20)) {
-        c.error = "файл main не читается или слишком большой";
+        c.error = tr("файл main не читается или слишком большой", "the main file cannot be read or is too large");
         return c;
     }
     std::vector<unsigned char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
