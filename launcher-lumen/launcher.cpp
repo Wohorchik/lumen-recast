@@ -653,8 +653,11 @@ static bool launch_game(std::string *err) {
         bool nintendo = !(g.ini.get("prompts", &layout) && layout == "xbox");
         Size sz = auto_output_res(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), nintendo, 1440);
         std::string v = std::to_string(sz.w) + "x" + std::to_string(sz.h);
+        // A window size other than the one written with the last game size was picked in the F1 menu: it stays.
+        std::string win, last;
+        bool picked = g.ini.get("window_size", &win) && !(g.ini.get("output_res", &last) && win == last);
         g.ini.set("output_res", v, "display");
-        g.ini.set("window_size", v, "display");
+        if (!picked) g.ini.set("window_size", v, "display");
         g.ini.set("output_res_auto", "1", "display");
         if (g.ini.dirty() && !g.ini.save(g.ini_path)) {
             *err = "Не удалось записать " + narrow(g.ini_path) + " с авто-размером окна. Снимите защиту с файла.";
