@@ -18,6 +18,7 @@
 #include "nvn_hmap.h"
 #include "nvn_tex.h"
 #include "vk.h"   // vk_sync_issued, vk_sync_fence_wait (69e79dd)
+#include "photo.h"
 #include "platform/platform.h"
 
 // ---------- Descriptor pools
@@ -807,5 +808,6 @@ NVN_API(nvnQueuePresentTexture) {
     o->ticket[idx] = o->presents;
     o->avail[idx] = cfg_bool("TOTK_FRAME_QUEUE") ? slot : slot + period;
     frame_step_present(slot, o->interval);   // frame_rate.c: the real-time step follows the display times
+    photo_present(t, o->crop);
     rt_frame_presented(t, o->presents);
 }

@@ -10,6 +10,7 @@
 #include "host.h"
 #include "kernel.h"
 #include "vk.h"
+#include "photo.h"
 #include "platform/platform.h"
 
 #define R_OK 0u
@@ -231,6 +232,7 @@ static void svc_body(Cpu *c, uint32_t imm, uint64_t pc) {
         rt_log("guest ExitProcess at %s; exiting", ldr_describe(pc, at, sizeof at));
         rt_unknown_report();
         fs_save_flush();
+        photo_flush();
         vk_pipeline_save();
         playtime_save();
         prof_write();

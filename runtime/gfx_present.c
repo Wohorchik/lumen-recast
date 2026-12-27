@@ -23,6 +23,7 @@
 #include "gfx.h"
 #include "gfx_wsys.h"
 #include "nvn_api.h"
+#include "photo.h"
 #include "platform/platform.h"
 #include "report.h"
 #include "ui/menu.h"
@@ -87,6 +88,7 @@ void gfx_window_closed(void) {
                (unsigned long long)((plat_now_ns() - t0) / 1000000));
     }
     fs_save_flush();
+    photo_flush();
     vk_pipeline_save();
     playtime_save();
     prof_write();   // plat_exit runs no atexit handlers
