@@ -469,7 +469,10 @@ def prepare(a, root):
     # The unpacked NSPs are large and only the extraction needed them.
     if work.is_dir():
         for p in work.glob('*.unpacked.nsp'):
-            p.unlink(missing_ok=True)
+            try:
+                p.unlink(missing_ok=True)
+            except OSError as e:   # held by an antivirus scan: the game is built all the same
+                print(f'prepare: could not remove {p.name}: {e}', file=sys.stderr)
     # The marker is written only after a successful build, so an old lumen.exe left in --out never counts as ready.
     (out / READY_MARKER).write_text('ready\n', encoding='utf-8')
     print(f'prepare: ready in {out}')
