@@ -408,7 +408,8 @@ static void load_model() {
     std::string highfps;
     g_game.ini.get("za_highfps", &highfps);
     for (int i = 0; i < kItemCount; i++)
-        if (!strcmp(g_items[i].key, "fps_limit") && highfps != "1" && !g_items[i].loaded.empty() && g_items[i].loaded != "30")
+        if (!strcmp(g_items[i].key, "fps_limit") && highfps != "1" && !g_items[i].loaded.empty() && g_items[i].loaded != "30" &&
+            g_items[i].loaded != "40" && g_items[i].loaded != "45")
             g_items[i].loaded = g_items[i].value = "60";
     // «Авто» is kept as a marker (output_res_auto = 1) next to the size the launcher wrote at the last start.
     std::string auto_mark;
@@ -715,8 +716,11 @@ static bool launch_game(std::string *err) {
         bool nintendo = !(g.ini.get("prompts", &layout) && layout == "xbox");
         Size sz = auto_output_res(GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), nintendo, 1440);
         std::string v = std::to_string(sz.w) + "x" + std::to_string(sz.h);
+        // A window size other than the one written with the last game size was picked in the F1 menu: it stays.
+        std::string win, last;
+        bool picked = g.ini.get("window_size", &win) && !(g.ini.get("output_res", &last) && win == last);
         g.ini.set("output_res", v, "display");
-        g.ini.set("window_size", v, "display");
+        if (!picked) g.ini.set("window_size", v, "display");
         g.ini.set("output_res_auto", "1", "display");
         if (g.ini.dirty() && !g.ini.save(g.ini_path)) {
             *err = tr("Не удалось записать ", "Could not write ") + narrow(g.ini_path) + tr(" с авто-размером окна. Снимите защиту с файла.",

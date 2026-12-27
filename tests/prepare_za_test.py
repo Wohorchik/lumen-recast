@@ -85,6 +85,18 @@ class Tests(unittest.TestCase):
             del sys.modules['extract_exefs']
         self.assertEqual(held(out), EXEFS)
 
+    def test_exefs_of_the_file_picked_now_is_extracted(self):
+        def main():
+            fill(Path(sys.argv[sys.argv.index('--output') + 1]), EXEFS)
+        sys.modules['extract_exefs'] = types.SimpleNamespace(main=main, program_nca=None)
+        try:
+            fill(self.dir / 'update' / 'exefs', {'main': MAIN, 'main.npdm': b'of another version'})
+            with redirect_stdout(io.StringIO()):
+                out = za_recon.extract_exefs('u.nsp', 'prod.keys', self.dir, 'update', True)
+        finally:
+            del sys.modules['extract_exefs']
+        self.assertEqual(held(out), EXEFS)
+
     def test_second_setup_is_refused(self):
         exefs = fill(self.dir / 'exefs', EXEFS)
         with FolderLock(self.dir / 'release'):
