@@ -272,6 +272,7 @@ void plat_aligned_free(void *p);
 _Noreturn void plat_exit(int code);       // ends the process at once: other threads stop, no atexit handlers run
 int plat_setenv(const char *name, const char *value);    // value NULL removes it; 1 on success
 uint32_t plat_process_id(void);
+int plat_process_alive(uint32_t pid);                    // 1 while a process with this id runs
 // CPU time of the process since it started (user and kernel), and wall time since it started, in ns; 0 when unknown.
 uint64_t plat_process_cpu_ns(void);
 uint64_t plat_process_uptime_ns(void);

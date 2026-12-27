@@ -1210,6 +1210,14 @@ int plat_setenv(const char *name, const char *value) { return _putenv_s(name, va
 
 uint32_t plat_process_id(void) { return GetCurrentProcessId(); }
 
+int plat_process_alive(uint32_t pid) {
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;   // another user's process runs too
+    int r = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return r;
+}
+
 static uint64_t ft64(FILETIME f) { return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime; }
 
 uint64_t plat_process_cpu_ns(void) {
