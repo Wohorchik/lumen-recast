@@ -18,17 +18,18 @@ void rt_fatal(const char *f, ...) {
     fputc('\n', stderr);
     exit(2);
 }
+static void keep(const char *f, va_list a);
 void rt_log(const char *f, ...) {
     va_list a;
     va_start(a, f);
-    vfprintf(stdout, f, a);
+    keep(f, a);
     va_end(a);
-    putchar('\n');
+    rt_logf("\n");
 }
 void rt_logf(const char *f, ...) {
     va_list a;
     va_start(a, f);
-    vfprintf(stdout, f, a);
+    keep(f, a);
     va_end(a);
 }
 int rt_knob(const char *name, const char *def) { (void)name; return atoi(def); }
@@ -105,11 +106,11 @@ UNUSED(void plat_thread_join, PlatThread *t)
 UNUSED(PlatFiber *plat_fiber_new, size_t stack, void (*fn)(void *), void *arg)
 UNUSED(void plat_fiber_switch, PlatFiber *to)
 UNUSED(void plat_fiber_free, PlatFiber *f)
-UNUSED(const char *ldr_describe, uint64_t a, char *buf, int n)
+const char *ldr_describe(uint64_t a, char *buf, int n) { snprintf(buf, (size_t)n, "%#llx", (unsigned long long)a); return buf; }
 UNUSED(uint64_t ldr_symbol, const char *name)
-UNUSED(int mem_guest_readable, uint64_t addr, uint64_t n)
-UNUSED(void kern_backtrace, const Cpu *c)
-UNUSED(uintptr_t plat_exe_base, void)
+int mem_guest_readable(uint64_t a, uint64_t n) { (void)a; (void)n; return 1; }
+void kern_backtrace(const Cpu *c) { (void)c; }
+uintptr_t plat_exe_base(void) { return 0; }
 UNUSED(uint32_t plat_thread_id, void)
 UNUSED(uint64_t plat_thread_cpu_ns, uint32_t tid)
 UNUSED(int plat_mem_commit, uint64_t addr, size_t n)
@@ -118,6 +119,27 @@ UNUSED(void perf_main_thread, void)
 UNUSED(void ipc_handle_closed, int kind, void *obj)
 UNUSED(void report_hang, uint64_t ms)
 UNUSED(void report_resume, void)
+
+void plat_thread_stacks(PlatStackFn fn, void *arg) { (void)fn; (void)arg; }
+int plat_module_of(uintptr_t addr, char *name, size_t cap, uintptr_t *base) {
+    (void)addr; (void)name; (void)cap; (void)base;
+    return 0;
+}
+
+// every log line also lands here, for the checks of the hang report
+static char logged[1 << 16];
+static size_t logged_n;
+
+static void keep(const char *f, va_list a) {
+    char line[1024];
+    vsnprintf(line, sizeof line, f, a);
+    fputs(line, stdout);
+    size_t n = strlen(line);
+    if (logged_n + n < sizeof logged) {
+        memcpy(logged + logged_n, line, n);
+        logged_n += n;
+    }
+}
 
 // ---- guest threads on host threads
 static int failures;
@@ -142,6 +164,7 @@ static void *guest_host(void *p) {
 static void make(Guest *g, int prio, uint64_t mask, void (*fn)(RtThread *)) {
     g->t = thr_new(prio, __builtin_ctzll(mask), mask);
     g->fn = fn;
+    g->t->started = 1;
     lock();
     thr_link(g->t);
     unlock();
@@ -248,12 +271,39 @@ static void check_core_waiter(void) {
     join(&w);
 }
 
+// ---- the report a stall or a window close writes
+static void sleeper(RtThread *t) {
+    (void)t;
+    wait_result = (uint32_t)svc(0x18, 0, (uint64_t)(uintptr_t)ev_r, 2, (uint64_t)-1, &wait_index);
+}
+
+static void check_report(void) {
+    Guest w, h;
+    release = 0;
+    make(&w, 44, 1, sleeper);
+    run(&w);
+    while (!in_state(w.t, W_SYNC)) sched_yield();
+    make(&h, 44, 2, holder);
+    run(&h);
+    while (h.t->cur_core != 1) sched_yield();
+    logged_n = 0;
+    kern_exit_snapshot();
+    logged[logged_n] = 0;
+    CHECK(strstr(logged, "sync for ") && strstr(logged, "event, not signalled") && strstr(logged, "running on core 1"),
+          "the snapshot names each thread's state and the events it waits for");
+    release = 1;
+    svc(0x11, ev_w[0], 0, 0, 0, NULL);
+    join(&w);
+    join(&h);
+}
+
 int main(void) {
     pthread_t dog;
     pthread_create(&dog, NULL, watchdog, NULL);
     setvbuf(stdout, NULL, _IONBF, 0);
     check_set_clear();
     check_core_waiter();
+    check_report();
     printf("%d failure(s)\n", failures);
     return failures != 0;
 }

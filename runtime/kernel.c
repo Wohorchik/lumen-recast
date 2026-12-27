@@ -117,6 +117,9 @@ struct RtThread {
     uint32_t dg_svc;           // the thread's latest SVC (TOTK_CORE_DIAG: what an owner in a host call is in)
     struct DgRel { uint64_t kick, host_end, pc, lr; int host, pre, prio; uint32_t h; } dg_rel;   // as a waiter: the
                                                                                                  // owner that released
+    // the hang report
+    uint64_t wait_since;       // the current wait, sleep or host call began here; 0 while running
+    uint64_t away_from;        // in a host call without a core: the caller, as an exe RVA
     // WaitSynchronization while blocked (holding G): the handles, and the index of the one a signal ended the wait with
     uint32_t sync_h[64];
     int sync_n, sync_idx;
@@ -835,7 +838,11 @@ static void dg_sample(RtThread *t) {
 // stall: its handle and priority, whether it holds a core, what it waits on (kind, address or key, tag, the object a
 // sync wait names) and its guest frame chain. A freeze a player hits then leaves in the log where each thread stopped.
 // The watcher is a host thread started at the first present; it reads the threads under G, as the sched report does.
+// Then, unless TOTK_HANG_HOST=0, the host call stack of every thread: a thread stuck in a host call, or a host thread
+// (replay, present, shader translation, driver) that everything waits for, shows where. A stall that lasts HANG_AGAIN_NS
+// is reported once more, so that what moved in between can be told from what did not.
 #define HANG_NS 3000000000ull
+#define HANG_AGAIN_NS 30000000000ull
 static volatile uint64_t g_last_present_ns;
 static int g_hang_host;
 static const char *g_hang_stage[KERN_HANG_LANES];
@@ -995,20 +1002,46 @@ static void cv_trace_publish(uint64_t last, uint64_t now) {
     plat_append_write(cv_trace_file, buf, at);
 }
 
-static int hang_dump(uint64_t stalled_ns) {
+// What the thread is doing, in words; holding G.
+static const char *hang_doing(const RtThread *t, char *buf, size_t n, uint64_t now) {
+    char at[48] = "";
+    if (t->wait_since && now > t->wait_since) snprintf(at, sizeof at, " for %.3f s", (now - t->wait_since) / 1e9);
+    int queued = 0;
+    for (const RtThread *w = g_core_wait; w; w = w->cnext) queued |= w == t;
+    if (!t->started && !t->is_main) snprintf(buf, n, "not started");
+    else if (queued) snprintf(buf, n, "waiting for a core%s", at);
+    else if (t->away_from) snprintf(buf, n, "host call from exe+%#llx%s", (unsigned long long)t->away_from, at);
+    else if (t->wkind > W_NONE && t->wkind < (int)(sizeof wait_kind / sizeof *wait_kind))
+        snprintf(buf, n, "%s%s", wait_kind[t->wkind], at);
+    else if (t->cur_core >= 0) snprintf(buf, n, "running on core %d", t->cur_core);
+    else snprintf(buf, n, "sleeping or in a host call%s", at);
+    return buf;
+}
+
+// Every guest thread under one heading. 0 when G is held elsewhere: nothing was written.
+static int hang_dump(const char *head) {
     char d[160];
-    static char report[1 << 20];   // the watcher thread's alone
-    if (!plat_mutex_trylock(&G)) return 0;   // keep watchdog alive; retry after the next heartbeat
+    static char report[1 << 20];   // one report at a time: the watcher's, or the window thread's at close
+    static PlatMutex one = PLAT_MUTEX_INIT;
+    if (!plat_mutex_trylock(&one)) return 0;
+    if (!plat_mutex_trylock(&G)) {   // keep watchdog alive; retry after the next heartbeat
+        plat_mutex_unlock(&one);
+        return 0;
+    }
     rt_log_hold(report, sizeof report);      // nothing is written under G: a blocked log would stop every guest thread
     int n = 0;
     for (RtThread *t = g_all; t; t = t->all) n += !t->exited;
-    rt_log("hang: no present for %.1f s; %d guest threads:", stalled_ns / 1e9, n);
+    rt_log("%s; %d guest threads; cores held by %#x %#x %#x (0: free):", head, n,
+           g_core_owner[0] ? g_core_owner[0]->handle : 0, g_core_owner[1] ? g_core_owner[1]->handle : 0,
+           g_core_owner[2] ? g_core_owner[2]->handle : 0);
+    uint64_t now = kern_now_ns();
     for (RtThread *t = g_all; t; t = t->all) {
         if (t->exited) continue;
         const Cpu *c = t->cur ? t->cur : t->cpu;
-        rt_logf("  thread %#x prio %d%s core %d host-tid %u %s addr %#llx key %#llx tag %#x obj %#llx svc %#x pc %s\n", t->handle,
-                t->prio, t->is_main ? " (main)" : "", t->cur_core, (unsigned)t->tid,
-                t->wkind >= 0 && t->wkind < (int)(sizeof wait_kind / sizeof *wait_kind) ? wait_kind[t->wkind] : "?",
+        char doing[96];
+        rt_logf("  thread %#x prio %d%s core %d host-tid %u %s; addr %#llx key %#llx tag %#x obj %#llx svc %#x pc %s\n",
+                t->handle, t->prio, t->is_main ? " (main)" : "", t->cur_core, (unsigned)t->tid,
+                hang_doing(t, doing, sizeof doing, now),
                 (unsigned long long)t->waddr, (unsigned long long)t->wkey, t->wtag, (unsigned long long)t->wobj,
                 t->dg_svc, c ? ldr_describe(c->pc, d, sizeof d) : "-");
         if (cv_trace_file && c && t->wkey == cv_trace_key) {
@@ -1025,39 +1058,83 @@ static int hang_dump(uint64_t stalled_ns) {
             rt_logf("    now: [addr] = %#x%s%s\n", av, t->wkind == W_CONDVAR ? (kv ? ", [key] = nonzero" : ", [key] = 0: LOST") : "",
                     t->wkind == W_LOCK && !(av & 0x40000000u) ? " (no waiters bit: LOST)" : "");
         }
+        if (t->wkind == W_LOCK && mem_guest_readable(t->waddr, 4)) {
+            uint32_t owner = __atomic_load_n((const uint32_t *)(uintptr_t)t->waddr, __ATOMIC_SEQ_CST) & ~WAITERS_BIT;
+            if (!h_peek(owner, O_THREAD)) rt_logf("    lock owner %#x names no thread: LOST\n", owner);
+        }
+        if (t->wkind == W_SYNC)
+            for (int i = 0; i < t->sync_n; i++) {
+                int bad = 0, set = sig_obj(t->sync_h[i], &bad);
+                unsigned k = t->sync_h[i] - 0x1000;
+                rt_logf("    waits for %#x: %s\n", t->sync_h[i],
+                        bad ? "no such object" : k < MAX_H && g_h[k].type == O_THREAD ? set ? "thread, exited" : "thread"
+                        : set ? "event, signalled" : "event, not signalled");
+            }
         if (c) kern_backtrace(c);
     }
     cv_trace_dump();
     unlock();
     rt_log_release();
     fiber_dump(32);
+    plat_mutex_unlock(&one);
     return 1;
+}
+
+static void hang_stack(uint32_t tid, const char *name, const uint64_t *pc, int n, void *arg) {
+    (void)arg;
+    rt_logf("  host-tid %u %s:", tid, name[0] ? name : "-");
+    for (int i = 0; i < n; i++) {
+        char mod[64];
+        uintptr_t base = 0;
+        if (plat_module_of((uintptr_t)pc[i], mod, sizeof mod, &base))
+            rt_logf(" %s+%#llx", mod, (unsigned long long)(pc[i] - base));
+        else rt_logf(" %#llx", (unsigned long long)pc[i]);
+    }
+    rt_logf("\n");
+}
+
+// Not under G: a thread stuck while it holds G is one of those to show.
+static void hang_stacks(void) {
+    rt_log("hang: host stacks of every thread, innermost first (exe offsets: totk.map):");
+    plat_thread_stacks(hang_stack, NULL);
+    rt_log("hang: end of host stacks");
+}
+
+// The window is closed (gfx_present.c): a game that stopped responding while it kept presenting leaves no stall for the
+// watcher, and the player closes it. The guest threads of that moment go to the log.
+void kern_exit_snapshot(void) {
+    if (!hang_dump("exit: guest threads when the window was closed")) rt_log("exit: G busy; no guest snapshot");
 }
 
 static void hang_watch(void *arg) {
     (void)arg;
-    uint64_t dumped_for = 0;   // the present time of the stall already dumped
-    uint64_t host_dumped_for = 0, busy_for = 0;
+    uint64_t stall = 0;   // the present time of the stall being reported
+    int reports = 0;      // guest snapshots written for it
+    int busy = 0, stacks = 0;
     for (;;) {
         plat_sleep_ms(500);
         uint64_t last = __atomic_load_n(&g_last_present_ns, __ATOMIC_RELAXED), now = kern_now_ns();
         cv_trace_publish(last, now);
-        if (last && now >= last && now - last > HANG_NS) {
-            report_hang((now - last) / 1000000u);   // status.json and trace.bin for the launcher (report.h)
-            int host = __atomic_load_n(&g_hang_host, __ATOMIC_RELAXED);
-            if (host && host_dumped_for != last) {
-                hang_host_dump(last, now);
-                host_dumped_for = last;
-            }
-            if (dumped_for != last) {
-                if (hang_dump(now - last)) dumped_for = last;
-                else if (host && busy_for != last) {
-                    rt_log("hang: G busy; guest snapshot deferred");
-                    busy_for = last;
-                }
-            }
-        } else {
+        if (!last || now < last || now - last <= HANG_NS) {
             report_resume();
+            continue;
+        }
+        report_hang((now - last) / 1000000u);   // status.json and trace.bin for the launcher (report.h)
+        int host = __atomic_load_n(&g_hang_host, __ATOMIC_RELAXED);
+        if (stall != last) {
+            stall = last;
+            reports = busy = stacks = 0;
+            if (host) hang_host_dump(last, now);
+        }
+        if (reports == 2 || (reports == 1 && now - last <= HANG_AGAIN_NS)) continue;
+        char head[80];
+        snprintf(head, sizeof head, "hang: no present for %.1f s", (now - last) / 1e9);
+        if (hang_dump(head)) {
+            reports++;
+            if (host) hang_stacks();
+        } else {
+            if (!busy++) rt_log("hang: G busy; guest snapshot deferred");
+            if (host && busy == 8 && !stacks++) hang_stacks();   // G held for 4 s: who holds it
         }
     }
 }
@@ -1067,7 +1144,7 @@ void kern_hang_present(void) {
     uint64_t was = __atomic_exchange_n(&g_last_present_ns, kern_now_ns(), __ATOMIC_RELAXED);
     if (!was) {
         const char *host = getenv("TOTK_HANG_HOST");
-        __atomic_store_n(&g_hang_host, host && !strcmp(host, "1"), __ATOMIC_RELAXED);
+        __atomic_store_n(&g_hang_host, !host || strcmp(host, "0"), __ATOMIC_RELAXED);
         if (!plat_thread_spawn(hang_watch, NULL, "hang watch", 0))
             rt_log("hang: cannot start the watcher thread");
     }
@@ -1322,8 +1399,10 @@ static uint32_t block(RtThread *t, int kind, int64_t ns) {
     core_put(t);
     acct(t, st_of(kind));
     t->nblk++;
+    t->wait_since = kern_now_ns();
     uint32_t r = block_inner(t, kind, ns);
     core_take(t);
+    t->wait_since = 0;
     return r;
 }
 
@@ -1334,8 +1413,9 @@ static int core_away_t(RtThread *t) {
     lock();
     core_put(t);
     acct(t, S_HOST);
-    if (rt_trace & RT_TRACE_SCHED)   // the caller as an exe RVA (totk.map)
-        t->wobj = (uintptr_t)__builtin_return_address(0) - plat_exe_base();
+    t->wait_since = kern_now_ns();
+    t->away_from = (uintptr_t)__builtin_return_address(0) - plat_exe_base();   // totk.map
+    if (rt_trace & RT_TRACE_SCHED) t->wobj = t->away_from;
     unlock();
     return 1;
 }
@@ -1344,6 +1424,7 @@ static void core_back_t(RtThread *t, int *away) {
     if (!*away || !t) return;
     lock();
     core_take(t);
+    t->wait_since = t->away_from = 0;
     unlock();
     *away = 0;
 }
@@ -1991,6 +2072,7 @@ int kern_svc(Cpu *c, uint32_t imm) {
             acct(t, S_SLEEP);
             t->wobj = (uint64_t)ns;
             t->nblk++;
+            t->wait_since = kern_now_ns();
             unlock();
             uint64_t t0 = kern_now_ns();
             sleep_ns(t, ns);
@@ -2000,6 +2082,7 @@ int kern_svc(Cpu *c, uint32_t imm) {
             t->sl_req += (uint64_t)ns;
             t->sl_act += took;
             core_take(t);
+            t->wait_since = 0;
             unlock();
             return 1;
         }
