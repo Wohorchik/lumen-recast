@@ -709,6 +709,9 @@ static void tab_screen(float scale) {
     static const char *const aniso[] = {"game", "2", "4", "8", "16"};
     const char *aniso_names[] = {menu_text(UI_MENU_ANISO_GAME), "2x", "4x", "8x", "16x"};
     opt_choice_list("TOTK_ANISO", UI_MENU_ANISO, aniso, aniso_names, 5, UI_MENU_ANISO_DESC);
+    static const char *const city[] = {"1", "1.5", "2", "3"};
+    const char *city_names[] = {"1x", "1.5x", "2x", "3x"};
+    opt_choice_list("TOTK_BUILDING_DISTANCE", UI_MENU_BUILDING_DIST, city, city_names, 4, UI_MENU_BUILDING_DIST_DESC);
     static const char *const dist[] = {"1", "2", "3", "4"};
     const char *dist_names[] = {"1x", "2x", "3x", "4x"};
     opt_choice_list("TOTK_PROP_DISTANCE", UI_MENU_PROP_DIST, dist, dist_names, 4, UI_MENU_PROP_DIST_DESC);

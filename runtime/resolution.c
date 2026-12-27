@@ -195,10 +195,13 @@ void za_drs_init(void);   // (za_drs.c: TOTK_ZA_NODRS pins the game's dynamic re
 
 void za_props_init(void);   // (za_props.c: TOTK_PROP_DISTANCE)
 
+void za_blocks_init(void);   // (za_blocks.c: TOTK_BUILDING_DISTANCE)
+
 void res_init(void) {
     za_res_init();
     za_drs_init();
     za_props_init();
+    za_blocks_init();
     decide();
     unsigned zw, zh;
     if (za_res_screen(&zw, &zh)) rt_log("resolution: the game is asked for a %ux%u screen (TOTK_ZA_RES / TOTK_ULTRAWIDE)", zw, zh);

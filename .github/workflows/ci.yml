@@ -43,6 +43,10 @@ jobs:
         run: |
           cc -O2 -Wall -I runtime tests/profile_lock_check.c -o /tmp/profile_lock_check
           cd /tmp && ./profile_lock_check
+      - name: Z-A building distance (runtime/za_blocks.c) on made-up groups
+        run: |
+          clang -O2 -Wall -Wno-bitwise-instead-of-logical -I runtime tests/za_blocks_check.c -o /tmp/za_blocks_check
+          /tmp/za_blocks_check
 
   gpu-portability:
     name: GPU portability checks (no GPU)
