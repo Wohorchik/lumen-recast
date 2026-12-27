@@ -5,8 +5,10 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 
+#include "report_category.h"
 #include "report_ring.h"
 
 static int fails;
@@ -43,6 +45,13 @@ static void *reader(void *arg) {
 
 int main(void) {
     CHECK(sizeof(RptEvent) == 32, "records are 32 bytes");
+    CHECK(!strcmp(report_fatal_category("vk: out of memory for a texture"), "OUT_OF_MEMORY") &&
+              !strcmp(report_fatal_category("memory: commit %s %#llx+%#llx failed"), "OUT_OF_MEMORY") &&
+              !strcmp(report_fatal_category("nvn: %s allocation (%zu bytes)"), "OUT_OF_MEMORY"),
+          "failed allocations are out of memory");
+    CHECK(!strcmp(report_fatal_category("fs: cannot complete an interrupted save commit"), "FATAL") &&
+              !strcmp(report_fatal_category("vk: counter report at %#llx is in no memory pool"), "FATAL"),
+          "a save commit and a missing pool are not");
 
     ring_reset();
     for (uint32_t i = 0; i < 10; i++) ring_record(7, 1, 100 + i, i, i, 5);

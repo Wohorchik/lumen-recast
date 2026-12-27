@@ -110,6 +110,8 @@ static struct {
 // Intel's Windows driver (101.7085, Iris Xe) faults in it (igvk64.dll, reading 0x170) when the first autosave meets the
 // boot's pipeline builds (#681). Nothing is taken while it is held.
 static PlatMutex cache_use = PLAT_MUTEX_INIT;
+static PlatMutex save_lock = PLAT_MUTEX_INIT;   // one cache save at a time; shutdown takes it to destroy the cache
+static int cache_save(int wait);
 
 // ---- driver compiler crashes during play (TOTK_PIPE_CRASH_GUARD: on by default, 0 turns it off)
 // The driver's shader compiler can crash inside vkCreateGraphicsPipelines on one pipeline: NVIDIA 621.01 on an RTX 5060 Ti
@@ -355,6 +357,8 @@ static void cache_path_init(void) {
 // counted as new, and each autosave rewrote it for a few new pipelines.
 static size_t saved_size;
 
+static int cache_loaded;   // P.cache holds a file's entries (cache_check asks whether the driver still reads them)
+
 // Cache data whose header names another device or driver is dropped before Vulkan sees it.
 static void cache_load(VkCtx *c) {
     cache_path_init();
@@ -384,6 +388,7 @@ static void cache_load(VkCtx *c) {
         if (vkCreatePipelineCache(c->device, &ci, NULL, &P.cache) != VK_SUCCESS) P.cache = VK_NULL_HANDLE;
     }
     free(data);
+    cache_loaded = P.cache && ci.initialDataSize;
     size_t now = 0;   // the driver's own size for the loaded data, which need not equal the file's
     if (P.cache && ci.initialDataSize && vkGetPipelineCacheData(c->device, P.cache, &now, NULL) == VK_SUCCESS)
         saved_size = now;
@@ -1666,7 +1671,9 @@ static uint32_t vs_union_missing(const VkPipeState *s, GfxShaderIo fin[32]) {
     return missing;
 }
 
-static VkPipeline create_graphics(const VkPipeState *s, const GKey *k, const Layout *l, uint32_t fs_off) {
+// fb: what the driver says about this creation (cache_check), or NULL.
+static VkPipeline create_graphics(const VkPipeState *s, const GKey *k, const Layout *l, uint32_t fs_off,
+                                  VkPipelineCreationFeedback *fb) {
     VkShaderModule vm = VK_NULL_HANDLE, fm = VK_NULL_HANDLE;
     uint64_t vw, fw;
     const uint32_t *vcode = gfx_shader_spirv(s->vs, &vw);
@@ -1782,6 +1789,9 @@ static VkPipeline create_graphics(const VkPipeState *s, const GKey *k, const Lay
                                        .pDynamicState = &dy, .layout = l->layout};
     if (k->fbl & 1) pi.flags |= VK_PIPELINE_CREATE_COLOR_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
     if (k->fbl & 2) pi.flags |= VK_PIPELINE_CREATE_DEPTH_STENCIL_ATTACHMENT_FEEDBACK_LOOP_BIT_EXT;
+    VkPipelineCreationFeedbackCreateInfo fbi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CREATION_FEEDBACK_CREATE_INFO,
+                                                .pPipelineCreationFeedback = fb};
+    if (fb) fbi.pNext = pi.pNext, pi.pNext = &fbi;
     if (!drv_enter(DC_PIPE, s->vs, s->fs)) goto out;   // the driver crashed on it before
     uint64_t p0 = perf_begin();
     plat_mutex_lock_shared(&cache_use);
@@ -2502,7 +2512,7 @@ static void pipe_worker(void *arg) {
             }
         }
         plat_mutex_unlock(&P.lock);
-        VkPipeline pipe = create_graphics(&j->s, &j->k, j->l, j->fs_off);
+        VkPipeline pipe = create_graphics(&j->s, &j->k, j->l, j->fs_off, NULL);
         plat_mutex_lock(&P.lock);
         t_job = NULL;
         job_end(j, pipe, lowrun);
@@ -2610,30 +2620,41 @@ static void promote(Pipe *p) {
     }
 }
 
-// Enters a missing pipeline: built here (mode 0), or queued for a draw (1) or for the prebuild (2). Failures are
-// entered too. *queued: 1 when a job owns it. Caller holds P.lock.
-static Pipe *pipe_miss(const VkPipeState *s, const GKey *k, uint64_t h, int mode, int *queued) {
-    *queued = 0;
+// The layout a pipeline of s uses: NULL with *out and *span_out set, or why there is none (lack holds it then).
+// Caller holds P.lock.
+static const char *graphics_layout(const VkPipeState *s, const GKey *k, Bindings *B, Layout **out, uint32_t *span_out,
+                                   char *lack, size_t n_lack) {
     const char *why = NULL;
-    Bindings B = {0};
     Layout *l = NULL;
     uint32_t span = binding_span(s->vs);
     if (gfx_shader_stage(s->vs) != GFX_STAGE_VS || (s->fs && gfx_shader_stage(s->fs) != GFX_STAGE_FS)) why = "stage mismatch";
     else if (k->topo_class == 3) why = "patches need tessellation stages, which are not translated";
     else if (P.indep) {
         Bindings F = {0};
-        if (!add_stage(&B, s->vs, 0) || (s->fs && !add_stage(&F, s->fs, 0))) why = "too many bindings";
-        else if (!(l = layout_pair(&B, &F))) why = "descriptor layout creation failed";
+        if (!add_stage(B, s->vs, 0) || (s->fs && !add_stage(&F, s->fs, 0))) why = "too many bindings";
+        else if (!(l = layout_pair(B, &F))) why = "descriptor layout creation failed";
         span = 1;
-    } else if (!add_stage(&B, s->vs, 0) || (s->fs && !add_stage(&B, s->fs, span - 1))) why = "too many bindings";
-    else if (!(l = layout_get(&B))) why = "descriptor layout creation failed";
+    } else if (!add_stage(B, s->vs, 0) || (s->fs && !add_stage(B, s->fs, span - 1))) why = "too many bindings";
+    else if (!(l = layout_get(B))) why = "descriptor layout creation failed";
+    if (!why && !layout_covers(s, l, span - 1, lack, n_lack)) why = lack, l = NULL;
+    *out = l, *span_out = span;
+    return why;
+}
+
+// Enters a missing pipeline: built here (mode 0), or queued for a draw (1) or for the prebuild (2). Failures are
+// entered too. *queued: 1 when a job owns it. Caller holds P.lock.
+static Pipe *pipe_miss(const VkPipeState *s, const GKey *k, uint64_t h, int mode, int *queued) {
+    *queued = 0;
+    Bindings B = {0};
+    Layout *l = NULL;
+    uint32_t span;
     char lack[128];
-    if (!why && !layout_covers(s, l, span - 1, lack, sizeof lack)) why = lack, l = NULL;
+    const char *why = graphics_layout(s, k, &B, &l, &span, lack, sizeof lack);
     VkPipeline pipe = VK_NULL_HANDLE;
     Job *j = NULL;
     if (!why && mode && workers_start() && (j = calloc(1, sizeof *j))) {
         *j = (Job){.l = l, .fs_off = span - 1, .low = mode == 2, .prebuild = mode == 2, .worker = -1, .s = *s, .k = *k};
-    } else if (!why && !(pipe = create_graphics(s, k, l, span - 1))) {
+    } else if (!why && !(pipe = create_graphics(s, k, l, span - 1, NULL))) {
         why = "pipeline creation failed";
     }
     if (why) {
@@ -2841,7 +2862,7 @@ static void warm_builder(void *arg) {
         j->next = j->prev = NULL;
         j->low = 0;                    // not on a pool thread: promote() has nothing to raise
         plat_mutex_unlock(&P.lock);
-        VkPipeline pipe = create_graphics(&j->s, &j->k, j->l, j->fs_off);
+        VkPipeline pipe = create_graphics(&j->s, &j->k, j->l, j->fs_off, NULL);
         plat_mutex_lock(&P.lock);
         if (pipe || !j->p->fast) j->p->info.pipeline = pipe;   // a failed optimised build keeps the fast-linked one
         if (pipe && j->p->fast) P.g.swaps++;
@@ -2864,6 +2885,89 @@ static void warm_builder(void *arg) {
 }
 
 static void lb_start(const uint32_t pr_hist[16], const uint32_t fs_hist[4]);
+
+// ---- a cache file the driver no longer reads (TOTK_PIPE_CACHE_CHECK: on by default, 0 turns it off)
+// A cache file can pass cache_load's header check and still miss: NVIDIA's driver compresses the entries with a
+// dictionary and a process reads those of one dictionary only, the one of the driver's own disk cache or, when that has
+// none, the file's. What misses is not stored either, so the file does not grow, cache_save skips it (saved_size) and
+// every start compiles the same pipelines again. Found and measured by mkw-recomp 426f211 and 1b0d12a (MIT): 187 s
+// starts with such a file, 33 s after it was replaced, RTX 4050.
+// The prewarm's records are what the file should hold, so before it builds them a sample spread over the whole key file
+// (a dead file may still serve its oldest entries) is built with creation feedback. Under two fifths of hits (mkw's
+// limit: its dead files hit 11-30%, useful AMD ones 53% and 75%): P.cache is replaced by an empty one, the prewarm
+// fills it, the file is written right after and pipeline-cache.bin.rebuilt marks it. A marked file is not replaced
+// again before a sample hit three quarters, so a driver that never reports hits costs one rebuild, not one per start.
+#define CHECK_SAMPLE 64
+#define CHECK_MIN 16                   // fewer answers than this say nothing
+
+static void rebuilt_path(char *out, size_t n) { snprintf(out, n, "%s.rebuilt", P.cache_path); }
+
+// 1: P.cache was replaced by an empty one. r, sh, ids: as in vk_pipeline_prewarm, which alone calls this, with no
+// pipeline building.
+static int cache_check(const KeyRec *r, size_t n, const uint8_t (*ids)[32], size_t u, const GfxShader *const *sh) {
+    if (!cache_loaded || !cfg_bool("TOTK_PIPE_CACHE_CHECK")) return 0;
+    double t0 = now_ms();
+    size_t want = n < CHECK_SAMPLE ? n : CHECK_SAMPLE;
+    uint32_t asked = 0, hits = 0;
+    for (size_t x = 0; x < want; x++) {
+        const KeyRec *q = &r[x * n / want];
+        const uint8_t (*v)[32] = bsearch(q->vs, ids, u, 32, id_cmp);
+        const uint8_t (*f)[32] = q->has_fs ? bsearch(q->fs, ids, u, 32, id_cmp) : NULL;
+        VkPipeState s = q->s;
+        s.vs = v ? sh[v - ids] : NULL, s.fs = f ? sh[f - ids] : NULL;
+        if (!s.vs || (q->has_fs && !s.fs)) continue;
+        GKey k;
+        gkey_fill(&s, &k);
+        Bindings B = {0};
+        Layout *l = NULL;
+        uint32_t span;
+        char lack[128];
+        plat_mutex_lock(&P.lock);
+        const char *why = graphics_layout(&s, &k, &B, &l, &span, lack, sizeof lack);
+        plat_mutex_unlock(&P.lock);
+        if (why) continue;   // the prewarm reports it
+        VkPipelineCreationFeedback fb = {0};
+        VkPipeline pipe = create_graphics(&s, &k, l, span - 1, &fb);
+        if (!pipe) continue;
+        vkDestroyPipeline(P.device, pipe, NULL);
+        if (!(fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)) continue;
+        asked++;
+        hits += !!(fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT);
+    }
+    rt_log("vk_pipeline: cache check: %u of %u sampled pipelines found in the cache file, %.0f ms", hits, asked,
+           now_ms() - t0);
+    if (asked < CHECK_MIN) return 0;
+    char mark[sizeof P.cache_path + 16];
+    rebuilt_path(mark, sizeof mark);
+    if (hits * 4 >= asked * 3) remove(mark);
+    if (hits * 5 >= asked * 2) return 0;
+    FILE *f = fopen(mark, "rb");
+    if (f) {
+        fclose(f);
+        rt_log("vk_pipeline: the driver does not read the cache file, but it was rebuilt for that already: kept");
+        return 0;
+    }
+    VkPipelineCacheCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    VkPipelineCache fresh = VK_NULL_HANDLE;
+    if (vkCreatePipelineCache(P.device, &ci, NULL, &fresh) != VK_SUCCESS) return 0;
+    plat_mutex_lock(&save_lock);   // an exit save may be reading P.cache
+    plat_mutex_lock(&cache_use);
+    vkDestroyPipelineCache(P.device, P.cache, NULL);
+    P.cache = fresh;
+    cache_loaded = 0, saved_size = 0;
+    plat_mutex_unlock(&cache_use);
+    plat_mutex_unlock(&save_lock);
+    rt_log("vk_pipeline: the driver does not read the cache file any more: a new one is built and replaces it");
+    return 1;
+}
+
+// After the prewarm filled the cache cache_check emptied: write it, then mark the file as rebuilt.
+static void cache_rebuilt(void) {
+    if (!cache_save(1)) return;   // not written: the next start checks the old file again
+    char mark[sizeof P.cache_path + 16];
+    rebuilt_path(mark, sizeof mark);
+    if (!plat_file_write_atomic(mark, "1\n", 2)) rt_log("vk_pipeline: cannot write %s", mark);
+}
 
 void vk_pipeline_prewarm(void) {
     const char *gpu = rt_config()->gpu;
@@ -2916,6 +3020,7 @@ void vk_pipeline_prewarm(void) {
         rt_log("vk_pipeline: vertex output unions: %u vertex shaders, %.2f locations each; %llu pairs read %.2f each",
                VO.n, VO.n ? (double)uni / VO.n : 0.0, (unsigned long long)pairs, pairs ? (double)pair / pairs : 0.0);
     }
+    int fresh = cache_check(r, n, (const uint8_t(*)[32])ids, u, sh);
     uint32_t queued = 0, dropped = 0, known = 0;
     plat_mutex_lock(&P.lock);
     K.t0 = t1;
@@ -2959,6 +3064,7 @@ void vk_pipeline_prewarm(void) {
     free(K.file);
     K.file = NULL;
     plat_mutex_unlock(&P.lock);
+    if (fresh) cache_rebuilt();
     lb_start(pr_hist, fs_hist);
 }
 
@@ -3793,10 +3899,9 @@ void vk_pipeline_stats(VkPipeStats *s) {
     plat_mutex_unlock_shared(&P.lock);
 }
 
-static PlatMutex save_lock = PLAT_MUTEX_INIT;   // one cache save at a time; shutdown takes it to destroy the cache
-
-// One cache save; wait: queue for cache_use (the exit saves) rather than try for it (the autosave).
-static void cache_save(int wait) {
+// One cache save; wait: queue for cache_use (the exit saves) rather than try for it (the autosave). 1: the file holds
+// the cache.
+static int cache_save(int wait) {
     if (P.ready) keys_flush();
     if (P.ready && P.gpl) {
         rt_log("vk_pipeline: gpl: %llu fast links (%llu by workers; avg %.2f ms, max %.2f ms, %llu failed), %llu draws "
@@ -3824,14 +3929,14 @@ static void cache_save(int wait) {
     gfx_shader_record_flush(1);
     // translations still to be stored (the process ends after this); what is left over is translated again next run
     if (wait && !gfx_shader_write_drain(3000)) rt_log("vk_pipeline: exit does not wait longer for the shader cache writer");
-    if (!P.ready || !P.cache || !P.cache_path[0]) return;
+    if (!P.ready || !P.cache || !P.cache_path[0]) return 0;
     // Not under P.lock: holding it through the copy and the file write (about 60 ms on the 1.4.3 fight) stopped every
     // pipeline lookup of the replay, a freeze at each 20 s autosave. Only the copy takes cache_use, so no pipeline is
     // being built into P.cache while the driver reads it.
     plat_mutex_lock(&save_lock);
     if (!P.cache) {
         plat_mutex_unlock(&save_lock);
-        return;
+        return 0;
     }
     uint64_t t0 = qpc();
     if (wait) {
@@ -3845,7 +3950,7 @@ static void cache_save(int wait) {
         if (!got) {
             rt_log("vk_pipeline: cache save put off, pipelines were being built for %.0f ms", ms_since(t0));
             plat_mutex_unlock(&save_lock);
-            return;
+            return 0;
         }
     }
     uint64_t t1 = qpc();
@@ -3857,7 +3962,7 @@ static void cache_save(int wait) {
         rt_log("vk_pipeline: cache %s skipped: %.1f MB, not grown since the last write", wait ? "save" : "autosave",
                (double)size / 1e6);
         plat_mutex_unlock(&save_lock);
-        return;
+        return 1;
     }
     ok = ok && (data = malloc(size)) && vkGetPipelineCacheData(P.device, P.cache, &size, data) == VK_SUCCESS;
     plat_mutex_unlock(&cache_use);
@@ -3865,10 +3970,11 @@ static void cache_save(int wait) {
     // this save; the wait is how long the save waited for builds in flight.
     rt_log("vk_pipeline: cache %s: %.1f MB copied in %.1f ms, after %.1f ms waiting for builds", wait ? "save" : "autosave",
            (double)size / 1e6, ms_since(t1), (double)(t1 - t0) / 1e6);
-    if (ok && !plat_file_write_atomic(P.cache_path, data, size)) rt_log("vk_pipeline: cannot write %s", P.cache_path);
+    if (ok && !(ok = plat_file_write_atomic(P.cache_path, data, size))) rt_log("vk_pipeline: cannot write %s", P.cache_path);
     else if (ok) saved_size = size;
     free(data);
     plat_mutex_unlock(&save_lock);
+    return ok;
 }
 
 void vk_pipeline_save(void) { cache_save(1); }

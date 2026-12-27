@@ -103,6 +103,8 @@ def test_config_summary(base: Path):
     assert summary == {'FPS_LIMIT': '60', 'WINDOW_SIZE': '1280x720'}, summary
     summary2 = rc.config_summary(root / 'lumen.ini', {'MOD_DIR'})
     assert summary2 == {'MOD_DIR': '<path>'}, summary2
+    keys = rc.allowed_config_keys(rc.default_cfg_c())   # without --cfg-c: every key of runtime/cfg.c, not a few
+    assert {'FPS_LIMIT', 'BIND_A', 'ASPECT'} <= keys and len(keys) > 100, len(keys)
     print('config summary ok')
 
 

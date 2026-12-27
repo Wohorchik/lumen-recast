@@ -17,6 +17,7 @@ void input_actions_resolve(const InputMap *map, const InputPhysicalState *src, i
         // SDL's y grows downwards, the Switch's upwards
         input_pad_stick(src->pad_axes[0], -(int32_t)src->pad_axes[1], src->pad_dead[0], out->sl);
         input_pad_stick(src->pad_axes[2], -(int32_t)src->pad_axes[3], src->pad_dead[1], out->sr);
+        input_pad_stick_end(out->sr);
     }
     if (!src->keys_on) return;
     out->buttons |= input_map_buttons_in(map, src->keys);

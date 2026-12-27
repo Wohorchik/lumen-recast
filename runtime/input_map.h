@@ -87,6 +87,10 @@ void input_map_configure(void);
 // layout with the Xbox prompts, maps the buttons as "nintendo". Anything else ("auto", NULL) picks Nintendo when the
 // pad's east button is labelled A (a Switch Pro Controller, a GuliKit) and Xbox otherwise.
 int input_pad_layout_pick(const char *setting, int east_labelled_a);
+// The gamepad's pause behind other programs (input.c pad_pause_apply). While paused, all n inputs of down are cleared. An
+// input still down when the pause ends stays cleared until it has been released once. held is the caller's memory of
+// those, all 0 at the start.
+void input_pad_pause_gate(int paused, uint8_t *down, uint8_t *held, int n);
 // Whether Z-A's move diamonds with A at the bottom (romfs-places-xbox) fit this pad_layout and the pad there at start.
 int input_places_wanted(const char *pad_layout, int auto_prompts);
 
@@ -131,6 +135,12 @@ void input_mouse_stick(int32_t dx, int32_t dy, double dt_s, float sens, int32_t 
 // 0..0.5): inside the circle the stick reads 0, and the rest of the travel is scaled to start at 0 at the edge, so a
 // drifting stick rests at 0 and full deflection still reaches full. The result stays inside the unit square.
 void input_pad_stick(int32_t x, int32_t y, float dead, int32_t out[2]);
+// The far end of the right stick, after input_pad_stick. With ZL held Z-A takes the next target when the right stick
+// goes from centred to over 99% of its travel within 0.15 s, and a controller that stops short of 99% never got there.
+// From 92% out the stick reads full; from 80% the value rises evenly to it, so the camera's speed has no step; below 80%
+// it is left as it is. The direction does not change. Following PokeZ-ARecomp 664ccac (MIT), whose 10% centre zone is
+// this runtime's gamepad dead zone (input_pad_deadzone, default 8%).
+void input_pad_stick_end(int32_t s[2]);
 // The dead zone of gamepad stick 0 (left) or 1 (right) for input_pad_stick, as a fraction of full deflection:
 // TOTK_LSTICK_DEADZONE or TOTK_RSTICK_DEADZONE when set, else TOTK_STICK_DEADZONE (both sticks), percent clamped to 0..50.
 float input_pad_deadzone(int stick);

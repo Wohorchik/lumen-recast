@@ -1,7 +1,7 @@
 """Build and run tests/compute_build_check.c: a compute pipeline build with and without TOTK_COMPUTE_UNLOCKED (one build
 per shader, a failed build, lookups and the exit save meanwhile) and the "stall:" log lines, also under the sanitizers.
 
-Usage: compute_build_check.py   (Linux, clang or CC; the Vulkan and VMA headers; no game files, no GPU)
+Usage: compute_build_check.py   (Linux, clang: gcc does not compile runtime/simd_fp.h; the Vulkan and VMA headers; no game files, no GPU)
 """
 import json
 import os

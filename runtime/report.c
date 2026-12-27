@@ -7,6 +7,7 @@
 #include "mods.h"
 #include "platform/platform.h"
 #include "report.h"
+#include "report_category.h"
 #include "report_ring.h"
 
 #ifdef _WIN32
@@ -139,11 +140,10 @@ void report_clean_exit(void) {
 
 void report_fatal(const char *message) {
     if (!g_on) return;
-    const char *cat = "FATAL";
-    if (message && (strstr(message, "allocation") || strstr(message, "commit") || strstr(message, "memory")))
-        cat = "OUT_OF_MEMORY";
     report_event(RPT_EV_FATAL, 70, 0, 0);
-    report_set_state("fatal", cat, 70, NULL, 0);
+    // A lost device ends in rt_fatal too: the status keeps the cause.
+    if (strcmp(g_state, "device_lost") != 0)
+        report_set_state("fatal", report_fatal_category(message), 70, NULL, 0);
     trace_write();
 }
 

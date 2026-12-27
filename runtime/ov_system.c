@@ -624,6 +624,16 @@ static void ov_current_time(Cpu *c) {
     ret_x(c, 0);
 }
 
+// std::chrono::system_clock::now() of the SDK's libc++: microseconds since 1970 in x0, from the host clock. The SDK's
+// own code reads the time service's shared memory, which the host does not have, and got 0. Z-A stamps each Mega
+// Dimension donut with this time in milliseconds and reads a slot stamped 0 as empty: a new donut did not show in the
+// bag and the next one overwrote it. (PokeZ-ARecomp 36e14c5, MIT, Hexveil404; the same cause in LZA-Recomp 4f752b6.)
+static void ov_system_clock_now(Cpu *c) {
+    static volatile int32_t logged;
+    if (!plat_xchg32(&logged, 1)) rt_log("time: std::chrono::system_clock::now answers from the host clock");
+    ret_x(c, plat_unix_time_ns() / 1000u);
+}
+
 // time_point StandardSteadyClock::now(): the int64 seconds in x0 only. The SDK caller (sdk+0x3d1d88) reads x0;
 // returning the 0x18-byte struct through x8 would write through a stale pointer (time_host.c).
 static void ov_steady_now(Cpu *c) { ret_x(c, (uint64_t)steady_now().value); }
@@ -917,6 +927,7 @@ HOST_OVERRIDE("_ZN2nn4time13IsInitializedEv", ov_time_ready);
 HOST_OVERRIDE("_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_current_time);
 HOST_OVERRIDE("_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_current_time);
 HOST_OVERRIDE("_ZN2nn4time19StandardSteadyClock3nowEv", ov_steady_now);
+HOST_OVERRIDE("_ZNSt3__16chrono12system_clock3nowEv", ov_system_clock_now);
 HOST_OVERRIDE("_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeE",
               ov_to_calendar);
 HOST_OVERRIDE("_ZN2nn4time19ToCalendarTimeInUtcERKNS0_9PosixTimeE", ov_to_calendar_utc);

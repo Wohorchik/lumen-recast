@@ -310,6 +310,14 @@ int input_pad_layout_pick(const char *setting, int east_labelled_a) {
     return east_labelled_a ? PAD_LAYOUT_NINTENDO : PAD_LAYOUT_XBOX;
 }
 
+void input_pad_pause_gate(int paused, uint8_t *down, uint8_t *held, int n) {
+    for (int i = 0; i < n; i++) {
+        if (paused) held[i] = down[i] != 0, down[i] = 0;
+        else if (!down[i]) held[i] = 0;
+        else if (held[i]) down[i] = 0;
+    }
+}
+
 int input_places_wanted(const char *pad_layout, int auto_prompts) {
     // auto_prompts: the pad there at start (input_prompts_resolve), PROMPTS_NINTENDO for one with Nintendo labels, which
     // auto plays by position, so its diamond is the game's own. Without a pad auto counts as Xbox.
@@ -406,6 +414,15 @@ void input_pad_stick(int32_t x, int32_t y, float dead, int32_t out[2]) {
     double k = ((m > 1 ? 1 : m) - dead) / (1 - dead) / m;   // past the edge (a square gate's corner) the length is 1
     out[0] = (int32_t)lrint(fmax(-1, fmin(1, fx * k)) * STICK_MAX);
     out[1] = (int32_t)lrint(fmax(-1, fmin(1, fy * k)) * STICK_MAX);
+}
+
+void input_pad_stick_end(int32_t s[2]) {
+    const double knee = STICK_MAX * 0.80, full = STICK_MAX * 0.92;
+    double m = sqrt((double)s[0] * s[0] + (double)s[1] * s[1]);
+    if (m <= knee) return;
+    double n = fmin(STICK_MAX, knee + (m - knee) * (STICK_MAX - knee) / (full - knee));
+    s[0] = (int32_t)lrint(s[0] * n / m);
+    s[1] = (int32_t)lrint(s[1] * n / m);
 }
 
 float input_pad_deadzone(int stick) {

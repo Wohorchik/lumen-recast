@@ -27,6 +27,7 @@
 #include "tex.h"
 #include "vk.h"
 #include "vk_exec.h"
+#include "vk_targets.h"
 #include "vk_dlaa.h"
 
 #define WEAK __attribute__((weak))
@@ -494,13 +495,23 @@ static void free_views(void *arg) {   // completion thread, once the submission 
 }
 
 // ---- target history
-// The presented frame (gfx_counters.frames + 1; 0: never) each target subresource was last rendered into, and the one
-// before. prepare_draw lets a draw into a target the previous frame did not render (a one-shot draw: a volume or LUT
-// generated once) wait for its shaders and pipeline instead of skipping it. Per subresource, not per image: a volume
-// may be generated a few slices per frame. Direct-mapped: a slot another subresource took reads as not rendered, so a
-// collision makes a draw wait rather than skip.
-typedef struct { VkImage image; uint32_t level, layer; uint64_t last, prev; } TargetFrames;
+// The presented frames (gfx_counters.frames + 1) that rendered each target subresource (vk_targets.h). prepare_draw
+// lets a draw into a target that is not per-frame (a one-shot draw: a volume or LUT generated once) wait for its
+// shaders and pipeline instead of skipping it. Per subresource, not per image: a volume may be generated a few slices
+// per frame. Direct-mapped: a slot another subresource took reads as not rendered, so a collision makes a draw wait
+// rather than skip.
+typedef struct { VkImage image; uint32_t level, layer; TargetHist h; } TargetFrames;
 static TargetFrames tfr[1024];
+
+// TOTK_SKIP_TWO_FRAMES (vk_targets.h)
+static int two_frames(void) {
+    static int on = -1;
+    if (on < 0) {
+        on = !strcmp(cfg_value("TOTK_SKIP_TWO_FRAMES"), "1");
+        if (on) rt_log("vk_exec: draws into targets of the last two frames are skipped while their pipeline builds (TOTK_SKIP_TWO_FRAMES=1)");
+    }
+    return on;
+}
 
 static TargetFrames *tfr_slot(const VkExecTarget *t) {
     uint64_t h = ((uint64_t)(uintptr_t)t->image ^ (uint64_t)t->level << 56 ^ (uint64_t)t->base_layer << 40) *
@@ -514,37 +525,69 @@ static int tfr_match(const TargetFrames *e, const VkExecTarget *t) {
 
 static void tfr_note(const VkExecTarget *t, uint64_t stamp) {
     TargetFrames *e = tfr_slot(t);
-    if (!tfr_match(e, t)) *e = (TargetFrames){t->image, t->level, t->base_layer, 0, 0};
-    if (e->last != stamp) e->prev = e->last, e->last = stamp;
+    if (!tfr_match(e, t)) *e = (TargetFrames){t->image, t->level, t->base_layer, {0}};
+    target_hist_note(&e->h, stamp);
 }
 
 static int tfr_recent(const VkExecTarget *t, uint64_t stamp) {
     const TargetFrames *e = tfr_slot(t);
-    return tfr_match(e, t) && (e->last == stamp ? e->prev : e->last) == stamp - 1;
+    return tfr_match(e, t) && target_hist_recent(&e->h, stamp, two_frames());
 }
 
-// No frame before the current one rendered the target (a slot another subresource took reads the same).
-static int tfr_first(const VkExecTarget *t, uint64_t stamp) {
+// Still being made (a slot another subresource took reads the same).
+static int tfr_new(const VkExecTarget *t, uint64_t stamp) {
     const TargetFrames *e = tfr_slot(t);
-    return !tfr_match(e, t) || !(e->last == stamp ? e->prev : e->last);
+    return !tfr_match(e, t) || target_hist_new(&e->h, stamp, two_frames());
 }
 
-// With any, a recent depth target alone does not make the pass per-frame when a colour target is rendered for the
-// first time: the game's item icon capture (an inventory or Fuse icon) draws into a new colour target with the
-// per-frame depth buffer, once. Its draws skipped there stay missing from the icon until the item is captured again.
+// TOTK_SKIP_TWO_FRAMES: the same history by format and extent for depth targets with a stencil. A game may make its
+// scene depth buffer anew during play, and the new image has no history although every frame renders one like it
+// (xc2-recomp b77205f, MIT). Shadow maps have no stencil, and volumes and copies of the picture no depth at all.
+typedef struct { VkFormat format; uint32_t w, h; TargetHist hist; } DepthShape;
+static DepthShape shapes[8];   // the one rendered longest ago makes room
+
+static DepthShape *shape_find(const VkExecTarget *d) {
+    for (size_t i = 0; i < sizeof shapes / sizeof *shapes; i++)
+        if (shapes[i].hist.last && shapes[i].format == d->format && shapes[i].w == d->width && shapes[i].h == d->height)
+            return &shapes[i];
+    return NULL;
+}
+
+static void shape_note(const VkExecTarget *d, uint64_t stamp) {
+    if (!(d->aspect & VK_IMAGE_ASPECT_STENCIL_BIT)) return;
+    DepthShape *s = shape_find(d);
+    if (!s) {
+        s = &shapes[0];
+        for (size_t i = 1; i < sizeof shapes / sizeof *shapes; i++)
+            if (shapes[i].hist.last < s->hist.last) s = &shapes[i];
+        *s = (DepthShape){d->format, d->width, d->height, {0}};
+    }
+    target_hist_note(&s->hist, stamp);
+}
+
+static int shape_recent(const VkExecTarget *d, uint64_t stamp) {
+    if (!two_frames() || !d->image || !(d->aspect & VK_IMAGE_ASPECT_STENCIL_BIT)) return 0;
+    const DepthShape *s = shape_find(d);
+    return s && target_hist_recent(&s->hist, stamp, 1);
+}
+
+// With any, a recent depth target alone does not make the pass per-frame when a colour target is still being made: the
+// game's item icon capture (an inventory or Fuse icon) draws into a new colour target with the per-frame depth buffer,
+// once. Its draws skipped there stay missing from the icon until the item is captured again.
 int vk_exec_targets_recent(VkExec *ex, int any) {
     vk_exec_resolve_targets(ex);
     uint64_t stamp = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED) + 1;
-    int n = 0, color = 0, depth = 0, color_first = 0;
+    int n = 0, color = 0, depth = 0, color_new = 0;
     for (int i = 0; i < 9; i++) {
         const VkExecTarget *t = i < 8 ? &ex->color[i] : &ex->depth;
         if (!t->image) continue;
         n++;
         if (tfr_recent(t, stamp)) *(i < 8 ? &color : &depth) = 1;
         else if (!any) return 0;
-        else if (i < 8 && tfr_first(t, stamp)) color_first = 1;
+        else if (i < 8 && tfr_new(t, stamp)) color_new = 1;
     }
-    return any ? color || (depth && !color_first) : n > 0;
+    if (!any) return n > 0;
+    return color || ((depth || shape_recent(&ex->depth, stamp)) && !color_new);
 }
 
 // One line naming each target of the current pass: format, extent, layer and the two frames it was last rendered in
@@ -560,7 +603,7 @@ void vk_exec_targets_describe(VkExec *ex, char *buf, size_t cap) {
         int m = tfr_match(e, t);
         int w = snprintf(buf + n, cap - n, "%s%c%d fmt %d %ux%u L%u seen %llu/%llu", n ? "; " : "", i < 8 ? 'c' : 'd',
                          i < 8 ? i : 0, (int)t->format, t->width, t->height, t->base_layer,
-                         (unsigned long long)(m ? e->last : 0), (unsigned long long)(m ? e->prev : 0));
+                         (unsigned long long)(m ? e->h.last : 0), (unsigned long long)(m ? e->h.prev : 0));
         if (w < 0) break;
         n += (size_t)w;
     }
@@ -709,7 +752,7 @@ void vk_exec_pass_end(VkExec *ex) {
     uint64_t stamp = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED) + 1;
     for (int i = 0; i < 8; i++)
         if (ex->color[i].image) vk_texture_gpu_written(ex->color[i].tex), tfr_note(&ex->color[i], stamp);
-    if (ex->depth.image) vk_texture_gpu_written(ex->depth.tex), tfr_note(&ex->depth, stamp);
+    if (ex->depth.image) vk_texture_gpu_written(ex->depth.tex), tfr_note(&ex->depth, stamp), shape_note(&ex->depth, stamp);
 }
 
 VkCommandBuffer vk_exec_inline_begin(int *reopen) {

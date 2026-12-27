@@ -10,6 +10,7 @@
 
 #include "host.h"
 #include "ov_gift.h"
+#include "photo.h"
 
 #define R_FS_TARGET_NOT_FOUND (2u | 1002u << 9)        // nn::fs ResultTargetNotFound
 #define R_ACCOUNT_NO_NETWORK_ACCOUNT (124u | 3u << 9)  // (guess) no linked Nintendo Account
@@ -68,10 +69,10 @@ static void ov_nsa_token_cache(Cpu *c) {
 // ==== nifm: offline.
 static void ov_nifm_fail(Cpu *c) { GIFT_TRACE(c, "nifm/bcat-sync call (fails)"); ret_x(c, R_NIFM_NOT_CONNECTED); }
 
-// ==== album: Result SaveCurrentScreenshot(AlbumReportOption): the host's capture goes through the window, not caps.
+// ==== album: Result SaveCurrentScreenshot(AlbumReportOption): the host's capture goes through the window, not caps, so
+// the next presented picture is saved as a PNG (photo.c).
 static void ov_album_save(Cpu *c) {
-    static volatile int32_t logged;
-    once_log(&logged, "album: SaveCurrentScreenshot ignored (no screenshot is stored)");
+    photo_request();
     ret_x(c, 0);
 }
 

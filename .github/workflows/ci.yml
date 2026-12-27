@@ -43,6 +43,10 @@ jobs:
         run: |
           cc -O2 -Wall -I runtime tests/profile_lock_check.c -o /tmp/profile_lock_check
           cd /tmp && ./profile_lock_check
+      - name: Z-A building distance (runtime/za_blocks.c) on made-up groups
+        run: |
+          clang -O2 -Wall -Wno-bitwise-instead-of-logical -I runtime tests/za_blocks_check.c -o /tmp/za_blocks_check
+          /tmp/za_blocks_check
 
   gpu-portability:
     name: GPU portability checks (no GPU)
@@ -69,8 +73,14 @@ jobs:
           python tests/spirv_layers_test.py
       - name: Shader record files
         run: python tests/shader_records_test.py --vma /usr/include
+      - name: Which render targets skip_two_frames may skip (runtime/vk_targets.h)
+        run: |
+          CC=gcc python tests/vk_targets_check.py
+          CC=clang python tests/vk_targets_check.py
       - name: Compute pipeline builds and stall lines
         run: CC=clang python tests/compute_build_check.py
+      - name: Pipeline cache file check
+        run: CC=clang python tests/pipe_cache_check.py
 
   python-312:
     name: Python 3.12 tests
@@ -112,6 +122,7 @@ jobs:
           python tests/excl_mt.py
           python tests/spin_waits_test.py
           python tests/za_timing_check.py
+          python tests/freeze_check.py
           python tests/unknown_check.py --cc clang
           python tests/trpfd_merge_check.py --clang clang
           python tests/verify_za_fps_sites_test.py
@@ -174,6 +185,10 @@ jobs:
           & $clang -std=c++17 -static tests/test_cmdline.cpp -lshell32 -o "$env:RUNNER_TEMP/test_cmdline.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & "$env:RUNNER_TEMP/test_cmdline.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $clang -std=c++17 -static -Wall tests/test_crash_explain.cpp -o "$env:RUNNER_TEMP/test_crash_explain.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:RUNNER_TEMP/test_crash_explain.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $clang -std=c++17 -static -Wall tests/test_update_result.cpp -o "$env:RUNNER_TEMP/test_update_result.exe"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
