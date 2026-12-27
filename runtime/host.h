@@ -255,6 +255,7 @@ int kern_core_diag_on(void);                               // TOTK_CORE_DIAG
 enum { KERN_HANG_REPLAY, KERN_HANG_PRESENT, KERN_HANG_WSI, KERN_HANG_LANES };
 void kern_hang_stage(unsigned lane, const char *stage);
 void kern_hang_vk_present(int result, int accepted);
+void kern_exit_snapshot(void);                             // window close: every guest thread once
 void kern_hang_present(void);                              // perf_present: no present for 3 s logs every guest thread
 void kern_core_diag_frame(uint64_t frame, uint64_t interval_ns);   // perf_present, every present (also logs the
                                                            // asynchronous preemption counters)

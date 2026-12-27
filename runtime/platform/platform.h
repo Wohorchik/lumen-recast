@@ -52,6 +52,12 @@ int plat_intr_stop(PlatIntr *t, uint64_t *rip, uint64_t *rsp);
 // on where it stopped).
 int plat_intr_resume(PlatIntr *t, uint64_t to);
 
+// The host call stack of every other thread of the process (kernel.c's hang report): its id, its name ("" when it has
+// none) and the addresses in it, innermost first. Each thread is stopped only while its registers and stack are copied,
+// which takes no lock, and unwound afterwards. No thread is reported on Linux.
+typedef void (*PlatStackFn)(uint32_t tid, const char *name, const uint64_t *pc, int n, void *arg);
+void plat_thread_stacks(PlatStackFn fn, void *arg);
+
 // Fibers: execution contexts with stacks of their own that threads switch between; a fiber may resume on another
 // thread. Each switch keeps the callee-saved registers and the floating-point control state.
 typedef struct PlatFiber PlatFiber;

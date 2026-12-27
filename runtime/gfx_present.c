@@ -77,6 +77,7 @@ void gfx_window_focus_changed(int in) {
 void gfx_window_closed(void) {
     int restart = plat_cas32(&g_restart, 0, 0) != 0;
     rt_log("gfx: window closed; %s", restart ? "restarting" : "exiting");
+    kern_exit_snapshot();
     // A save the game is still writing (a file open, or changes not committed yet) gets up to 5 s to reach its
     // Commit: the process ends below, and an unfinished save would be lost. The window is gone already, so the wait
     // is not seen; the previous save stays whole either way.
