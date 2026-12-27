@@ -277,6 +277,15 @@ def test_missing_status_and_list_only(base: Path):
     print('missing status and list-only ok')
 
 
+def test_long_log_is_packed(base: Path):
+    root, session = make_install(base)
+    (root / 'logs' / 'totk.log').write_bytes(b'line\n' * (rc.LIMITS['log'] // 5 + 100))
+    listing = rc.build(session, root, 'standard', Path('unused.zip'), None, [], True)
+    assert listing['files']
+    assert len(rc.read_tail(root / 'logs' / 'totk.log', rc.LIMITS['log'])) == rc.LIMITS['log']
+    print('long log ok')
+
+
 def test_prune(base: Path):
     reports = base / 'reports'
     reports.mkdir(parents=True)
@@ -310,5 +319,6 @@ if __name__ == '__main__':
         test_linked_dump_refused(base / 'k')
         test_missing_status_and_list_only(base / 'f')
         test_prune(base / 'g')
+        test_long_log_is_packed(base / 'l')
         os.chdir(ROOT)   # Windows cannot remove the folder it is standing in
     print('report_collect tests ok')
