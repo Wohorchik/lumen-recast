@@ -34,6 +34,7 @@
 #include "platform/platform.h"
 
 enum { STICK_MAX = 32767, STICK_DIR = 16384 };
+#define TEST_PAD_NAME "TotK test gamepad"   // TOTK_TEST_PAD
 
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static PlatMutex sdl_lock = PLAT_MUTEX_INIT;    // every SDL gamepad call after start(); pad_main holds it through SDL_UpdateGamepads
@@ -476,7 +477,7 @@ static void test_pad_attach(void) {
     d.type = SDL_JOYSTICK_TYPE_GAMEPAD;
     d.naxes = SDL_GAMEPAD_AXIS_COUNT;
     d.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
-    d.name = "TotK test gamepad";
+    d.name = TEST_PAD_NAME;
     SDL_JoystickID id = SDL_AttachVirtualJoystick(&d);
     joy = id ? SDL_OpenJoystick(id) : NULL;
     if (!joy) {
@@ -491,6 +492,25 @@ static void test_pad_attach(void) {
     SDL_SetJoystickVirtualAxis(joy, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
     SDL_SetJoystickVirtualAxis(joy, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, SDL_JOYSTICK_AXIS_MIN);
     rt_log("input: test gamepad attached, sticks at %d,%d %d,%d", v[0], v[1], v[2], v[3]);
+}
+
+// Another program's window in front (TOTK_PAD_BACKGROUND = 0, the default): the gamepad stays connected, but is published
+// with nothing pressed and the sticks centred, and its sensors are not fed. The game window is not SDL's on Windows, so
+// SDL never drops the events for focus there (input_gamepad_sdl.c gp_hints). What is still held when the game is back in
+// front does nothing until it is released. Rumble goes on. The virtual gamepad of a test run (TOTK_TEST_PAD) keeps
+// playing: those runs have no focus by design. Following totk-pc-recomp 37eaa60 (MIT). Gamepad thread only.
+static volatile int32_t pad_paused;   // read by the motion thread
+
+static void pad_pause_apply(PadNow *n) {
+    static int background;
+    static unsigned seen = ~0u;
+    static uint8_t held[PAD_COUNT];
+    unsigned ver = cfg_version();
+    if (ver != seen) seen = ver, background = cfg_bool("TOTK_PAD_BACKGROUND");
+    int paused = !background && ikb_other_program() && !(n->ok && !strcmp(n->prof.name, TEST_PAD_NAME));
+    plat_xchg32(&pad_paused, paused);
+    input_pad_pause_gate(paused, n->pd, held, PAD_COUNT);
+    if (paused) memset(n->ax, 0, sizeof n->ax);
 }
 
 static void pad_main(void *arg);
@@ -509,6 +529,7 @@ static void start(void) {
         plat_mutex_lock(&sdl_lock);   // the gamepad thread does not run yet; taken for the rule
         gp_poll(&n, plat_now_ns() / 1000000u);
         plat_mutex_unlock(&sdl_lock);
+        pad_pause_apply(&n);
         plat_mutex_lock(&snap_lock);
         pad_now = n;
         plat_mutex_unlock(&snap_lock);
@@ -564,6 +585,7 @@ static void pad_main(void *arg) {
         gp_poll(&n, plat_now_ns() / 1000000u);
         if (req && n.ok && gen == n.generation) gp_rumble(lo, hi, ms, trig);
         plat_mutex_unlock(&sdl_lock);
+        pad_pause_apply(&n);
         plat_mutex_lock(&snap_lock);
         pad_now = n;
         plat_mutex_unlock(&snap_lock);
@@ -894,7 +916,7 @@ static void motion_main(void *arg) {
         plat_mutex_lock(&sdl_lock);   // the gamepad thread updates the devices
         int have = gp_motion_read(a, g, &gen);
         plat_mutex_unlock(&sdl_lock);
-        if (!have || !input_motion_enabled()) continue;
+        if (!have || pad_paused || !input_motion_enabled()) continue;
         // Another pad: its orientation starts over instead of going on from the old pad's
         if (gen != fed_gen) fed_gen = gen, motion_restart(motion_global());
         double acc[3], gyro[3];

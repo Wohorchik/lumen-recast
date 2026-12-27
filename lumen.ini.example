@@ -272,6 +272,9 @@
 # audio_channels = stereo
 
 [input]
+# 1 = the gamepad goes on playing while another program's window is in front (Windows). 0: it waits; a button still held
+# when the game is back does nothing until it is released.
+# pad_background = 0
 # Gamepad motion controls (0 = off) and vibration (0 = off).
 # motion = 1
 # rumble = 1

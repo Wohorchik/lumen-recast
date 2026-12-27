@@ -222,6 +222,7 @@ void input_sdl_event(const SDL_Event *e) {
 
 // ---- input_wsys.h
 int ikb_foreground(void) { return focused != 0; }
+int ikb_other_program(void) { return 0; }   // the gamepad plays behind other windows here (TOTK_PAD_BACKGROUND is Windows)
 int ikb_down(int key) { return key > 0 && key < KEY_COUNT && key_held[key]; }
 int ikb_escape(void) { return esc_held != 0; }
 int ikb_captured(void) { return captured != 0; }

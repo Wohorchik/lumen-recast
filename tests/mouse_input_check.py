@@ -21,6 +21,8 @@ int ikb_down(int key) { (void)key; abort(); }
 int ikb_escape(void) { abort(); }
 void ikb_menu_closed(void) { abort(); }
 int cfg_bool(const char *key) { (void)key; abort(); }
+void input_pad_pause_gate(int p,uint8_t *d,uint8_t *h,int n) { (void)p;(void)d;(void)h;(void)n; abort(); }
+int ikb_other_program(void) { abort(); }
 int input_menu_gate(int *h,int open,uint64_t *b,int32_t s[4]) { (void)h;(void)open;(void)b;(void)s;abort(); }
 int input_overlay_gate(int *h,uint64_t *b) { (void)h;(void)b;abort(); }
 int menu_is_open(void) { abort(); }

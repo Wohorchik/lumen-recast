@@ -267,6 +267,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                     "has six or more channels. Applies after a restart.",
     [UI_MENU_CHANNELS_AUTO] = "Automatic", [UI_MENU_CHANNELS_STEREO] = "Stereo", [UI_MENU_CHANNELS_51] = "5.1 surround",
 
+    [UI_MENU_PAD_BACKGROUND] = "Gamepad in the background",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "The gamepad goes on playing while another program's window is in front.",
     [UI_MENU_MOTION] = "Motion controls", [UI_MENU_MOTION_DESC] = "Aiming with the controller's gyroscope.",
     [UI_MENU_RUMBLE_STRENGTH] = "Vibration strength",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "How strong the controller vibrates.",
@@ -714,6 +716,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                     "настроено шесть каналов или больше. Применяется после перезапуска.",
     [UI_MENU_CHANNELS_AUTO] = "Автоматически", [UI_MENU_CHANNELS_STEREO] = "Стерео", [UI_MENU_CHANNELS_51] = "Объёмный 5.1",
 
+    [UI_MENU_PAD_BACKGROUND] = "Геймпад в фоне",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "Геймпад управляет игрой и тогда, когда впереди окно другой программы.",
     [UI_MENU_MOTION] = "Управление движением", [UI_MENU_MOTION_DESC] = "Прицеливание гироскопом контроллера.",
     [UI_MENU_RUMBLE_STRENGTH] = "Сила вибрации",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "Насколько сильно вибрирует контроллер.",
@@ -1084,6 +1088,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                     "alto-falantes do Windows tem seis canais ou mais. Vale após reiniciar.",
     [UI_MENU_CHANNELS_AUTO] = "Automático", [UI_MENU_CHANNELS_STEREO] = "Estéreo", [UI_MENU_CHANNELS_51] = "Surround 5.1",
 
+    [UI_MENU_PAD_BACKGROUND] = "Controle em segundo plano",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "O controle continua jogando com a janela de outro programa na frente.",
     [UI_MENU_MOTION] = "Controles de movimento", [UI_MENU_MOTION_DESC] = "Mirar com o giroscópio do controle.",
     [UI_MENU_RUMBLE_STRENGTH] = "Intensidade da vibração",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "Quão forte o controle vibra.",
@@ -1597,6 +1603,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_AUDIO_CHANNELS] = "扬声器",
     [UI_MENU_AUDIO_CHANNELS_DESC] = "立体声或 5.1 环绕声输出。选择自动时，若 Windows 扬声器设置有六个或更多声道则使用 5.1。重启后生效。",
     [UI_MENU_CHANNELS_AUTO] = "自动", [UI_MENU_CHANNELS_STEREO] = "立体声", [UI_MENU_CHANNELS_51] = "5.1 环绕声",
+    [UI_MENU_PAD_BACKGROUND] = "后台使用手柄",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "其他程序的窗口在前面时，手柄仍然控制游戏。",
     [UI_MENU_MOTION] = "体感操作",
     [UI_MENU_MOTION_DESC] = "用手柄的陀螺仪瞄准。",
     [UI_MENU_RUMBLE_STRENGTH] = "振动强度",

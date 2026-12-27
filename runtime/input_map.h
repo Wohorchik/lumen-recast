@@ -87,6 +87,10 @@ void input_map_configure(void);
 // layout with the Xbox prompts, maps the buttons as "nintendo". Anything else ("auto", NULL) picks Nintendo when the
 // pad's east button is labelled A (a Switch Pro Controller, a GuliKit) and Xbox otherwise.
 int input_pad_layout_pick(const char *setting, int east_labelled_a);
+// The gamepad's pause behind other programs (input.c pad_pause_apply). While paused, all n inputs of down are cleared. An
+// input still down when the pause ends stays cleared until it has been released once. held is the caller's memory of
+// those, all 0 at the start.
+void input_pad_pause_gate(int paused, uint8_t *down, uint8_t *held, int n);
 // Whether Z-A's move diamonds with A at the bottom (romfs-places-xbox) fit this pad_layout and the pad there at start.
 int input_places_wanted(const char *pad_layout, int auto_prompts);
 

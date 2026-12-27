@@ -342,7 +342,24 @@ static void prompt_styles(void) {
     CHECK(same(input_prompts_style(PROMPTS_AUTO, X, GP_FAMILY_NONE, 0), NULL));
 }
 
+static void pad_pause(void) {
+    uint8_t down[2] = {1, 0}, held[2] = {0};
+    input_pad_pause_gate(0, down, held, 2);
+    CHECK(down[0]);   // in front: a button counts
+    input_pad_pause_gate(1, down, held, 2);
+    CHECK(!down[0] && !down[1]);   // behind another program: nothing is pressed
+    down[0] = down[1] = 1;
+    input_pad_pause_gate(0, down, held, 2);
+    CHECK(!down[0] && down[1]);   // held through the pause's end does nothing, a new press counts
+    down[0] = 0;
+    input_pad_pause_gate(0, down, held, 2);
+    down[0] = 1;
+    input_pad_pause_gate(0, down, held, 2);
+    CHECK(down[0]);   // and counts again after a release
+}
+
 int main(void) {
+    pad_pause();
     defaults_and_layouts();
     sources();
     copies_and_edits();
