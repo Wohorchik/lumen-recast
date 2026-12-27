@@ -385,8 +385,9 @@ def runtime_sources(skip=()):
 
 def install_stamp(out, runtime_lib):
     """Write obj/runtime/inputs.sha256, one hash over the runtime library, the INSTALL_SIDE sources and every runtime
-    header, and return its path. The release zip dates every file 1980-01-01 (make_release.py write_zip), so a new
-    release extracted over an old Setup folder has sources and a library older than the objects and the lumen.exe the
+    header, and return its path. Release zips up to 0.3.13 dated every file 1980-01-01, and a zip's dates are those of
+    its build, not of the unpacking (make_release.py write_zip), so a new release extracted over an old Setup folder
+    can have sources and a library older than the objects and the lumen.exe the
     last install left there. Ninja compares mtimes only: it kept the old install-side objects and linked them with the
     new library (undefined symbols), or skipped the link and kept the old lumen.exe. The install-side objects and the
     link depend on this file, which is rewritten only when the hash changes, so new contents rebuild them whatever the
