@@ -117,6 +117,9 @@ struct RtThread {
     uint32_t dg_svc;           // the thread's latest SVC (TOTK_CORE_DIAG: what an owner in a host call is in)
     struct DgRel { uint64_t kick, host_end, pc, lr; int host, pre, prio; uint32_t h; } dg_rel;   // as a waiter: the
                                                                                                  // owner that released
+    // WaitSynchronization while blocked (holding G): the handles, and the index of the one a signal ended the wait with
+    uint32_t sync_h[64];
+    int sync_n, sync_idx;
 };
 
 static PlatMutex G = PLAT_MUTEX_INIT;
@@ -252,10 +255,39 @@ static void wake(RtThread *t, uint32_t res) {
     plat_cond_signal(&t->cv);
 }
 
+static int sig_obj(uint32_t h, int *bad) {   // 1 = signaled (holding G)
+    unsigned i = h - 0x1000;
+    if (h == H_CUR_THREAD) return 0;
+    if (i == 0 || i >= MAX_H) {
+        *bad = 1;
+        return 0;
+    }
+    switch (g_h[i].type) {
+    case O_THREAD: return ((RtThread *)g_h[i].obj)->exited;
+    case O_EVENT_R: return ((Event *)g_h[i].obj)->signaled;
+    default: *bad = 1; return 0;
+    }
+}
+
+// An event was signalled or a thread exited (holding G). Horizon ends the wait of every thread waiting on the object
+// right there, with that object's index (mesosphere KSynchronizationObject::NotifyAvailable): a ClearEvent or
+// ResetSignal that follows does not take the wake back. The woken thread must not look at the object again, because it
+// runs only once it has a virtual core, and by then the signal may be gone: a Set directly followed by a Clear would be
+// lost and a wait without a timeout would never end. A handle closed under a waiter makes it look again (R_BAD_HANDLE).
 static void wake_sync_waiters(void) {
     for (RtThread *w = g_wait; w;) {
         RtThread *n = w->next;
-        if (w->wkind == W_SYNC) wake(w, (uint32_t)-1);
+        if (w->wkind == W_SYNC) {
+            int bad = 0, idx = -1;
+            for (int i = 0; i < w->sync_n && idx < 0; i++)
+                if (sig_obj(w->sync_h[i], &bad)) idx = i;
+            if (idx >= 0) {
+                w->sync_idx = idx;
+                wake(w, 0);
+            } else if (bad) {
+                wake(w, (uint32_t)-1);
+            }
+        }
         w = n;
     }
 }
@@ -1837,20 +1869,6 @@ static void sleep_ns(RtThread *t, int64_t ns) {
 }
 
 // ---- synchronization objects
-static int sig_obj(uint32_t h, int *bad) {   // 1 = signaled (holding G)
-    unsigned i = h - 0x1000;
-    if (h == H_CUR_THREAD) return 0;
-    if (i == 0 || i >= MAX_H) {
-        *bad = 1;
-        return 0;
-    }
-    switch (g_h[i].type) {
-    case O_THREAD: return ((RtThread *)g_h[i].obj)->exited;
-    case O_EVENT_R: return ((Event *)g_h[i].obj)->signaled;
-    default: *bad = 1; return 0;
-    }
-}
-
 int kern_thread_state(uint32_t h) {
     lock();
     RtThread *t = h_peek(h, O_THREAD);
@@ -2251,8 +2269,8 @@ int kern_svc(Cpu *c, uint32_t imm) {
         g_sync_calls++;
         // Horizon's order (mesosphere KSynchronizationObject::Wait): a signalled object, then timeout 0, then a pending
         // CancelSynchronization. The cancel is for the next wait that would block: a poll or a wait on a signalled
-        // object leaves it pending. A cancel that wakes this wait (CancelSynchronization wakes it with R_CANCELLED; a
-        // signal wakes it with -1 to look again) ends it cancelled, signalled objects or not.
+        // object leaves it pending. A cancel that wakes this wait (CancelSynchronization wakes it with R_CANCELLED) ends
+        // it cancelled, signalled objects or not; a signal ends it with the index it left in sync_idx (wake_sync_waiters).
         uint32_t woke = 0;
         for (;;) {
             if (woke == R_CANCELLED) {
@@ -2290,8 +2308,16 @@ int kern_svc(Cpu *c, uint32_t imm) {
                 left = ns - (int64_t)spent;
             }
             t->wobj = n ? hs[0] | (uint64_t)n << 32 : 0;
+            if (n) memcpy(t->sync_h, hs, (size_t)n * sizeof *hs);
+            t->sync_n = n;
+            t->sync_idx = -1;
             g_sync_blocks++;
             woke = block(t, W_SYNC, left);
+            if (t->sync_idx >= 0) {
+                idx = t->sync_idx;
+                r = R_OK;
+                break;
+            }
             if (woke == R_TIMEOUT) {
                 r = R_TIMEOUT;
                 break;
