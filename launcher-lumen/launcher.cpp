@@ -168,7 +168,7 @@ static const Choice kZaRes[] = {{"", {"Как в игре (1920 × 1080)", "Same
                                 {"2560x1440", "2560 × 1440"},
                                 {"3200x1800", "3200 × 1800"},
                                 {"3840x2160", "3840 × 2160"}};
-static const Choice kFps[] = {{"30", "30"}, {"60", "60"}};
+static const Choice kFps[] = {{"30", "30"}, {"40", "40"}, {"45", "45"}, {"60", "60"}};
 static const Choice kDlss[] = {{"dlaa", {"DLAA (рекомендуется)", "DLAA (recommended)"}},
                                {"quality", {"DLSS Качество", "DLSS Quality"}},
                                {"balanced", {"DLSS Баланс", "DLSS Balanced"}},
@@ -470,8 +470,8 @@ static bool save_model(std::string *err) {
         if (it.value == it.loaded) continue;
         if (it.value.empty()) ini.unset(it.key);
         else ini.set(it.key, it.value, it.section);
-        if (!strcmp(it.key, "fps_limit") && (it.value == "30" || it.value == "60"))   // exact caps need FPS60 to match
-            ini.set("fps60", it.value == "60" ? "1" : "0", "frame rate");
+        if (!strcmp(it.key, "fps_limit") && (it.value == "30" || it.value == "40" || it.value == "45" || it.value == "60"))   // exact caps need FPS60 to match
+            ini.set("fps60", it.value == "30" ? "0" : "1", "frame rate");
         if (!strcmp(it.key, "output_res")) {   // the window follows the game size, as run.bat did
             if (it.value.empty()) {
                 ini.unset("window_size");
