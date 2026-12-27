@@ -355,7 +355,8 @@ static void load_model() {
     std::string highfps;
     g_game.ini.get("za_highfps", &highfps);
     for (int i = 0; i < kItemCount; i++)
-        if (!strcmp(g_items[i].key, "fps_limit") && highfps != "1" && !g_items[i].loaded.empty() && g_items[i].loaded != "30")
+        if (!strcmp(g_items[i].key, "fps_limit") && highfps != "1" && !g_items[i].loaded.empty() && g_items[i].loaded != "30" &&
+            g_items[i].loaded != "40" && g_items[i].loaded != "45")
             g_items[i].loaded = g_items[i].value = "60";
     // «Авто» is kept as a marker (output_res_auto = 1) next to the size the launcher wrote at the last start.
     std::string auto_mark;
