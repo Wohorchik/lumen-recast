@@ -294,6 +294,7 @@ struct Game {
     bool has_dlss_dll = false; // nvngx_dlss.dll beside the game
     bool has_nvidia = false;   // an NVIDIA adapter (DXGI VendorId 0x10DE); NGX does not load on AMD or Intel
     bool installed = false;   // lumen.exe, ExeFS, RomFS and its index are in place: the setup has nothing left to do
+    bool outdated = false;     // the setup's game was built by another release (its files were unpacked over an old one)
 };
 static Game g_game;
 
@@ -339,6 +340,8 @@ static std::wstring fonts_dir() {
     return path_setting("romfs", L"romfs") + L"\\..\\..\\firmware\\shared-fonts";
 }
 
+static std::string read_text(const std::wstring &path);
+
 static void check_files() {
     Game &g = g_game;
     g.problems.clear();
@@ -361,6 +364,15 @@ static void check_files() {
     if (g.dir.size() >= 13 && g.dir.compare(g.dir.size() - 13, 13, L"lumen-prepare") == 0 &&
         !file_exists(g.dir + L"\\.lumen-ready"))
         g.installed = false;
+    // .lumen-ready holds the VERSION of the release that built the game (0.3.13 and older wrote "ready"). A new release
+    // unpacked over the old folder keeps that game, so it is told: only "Reinstall" brings the new engine.
+    g.outdated = false;
+    if (g.installed && !g_release.empty() && g.dir.size() >= 13 &&
+        g.dir.compare(g.dir.size() - 13, 13, L"lumen-prepare") == 0) {
+        std::string built = read_text(g.dir + L"\\.lumen-ready");
+        while (!built.empty() && (built.back() == '\n' || built.back() == '\r' || built.back() == ' ')) built.pop_back();
+        g.outdated = built != g_release;
+    }
     g.has_dlss_dll = file_exists(g.dir + L"\\nvngx_dlss.dll");
     g.has_nvidia = nvidia_adapter();
     g.has_dlss = g.has_dlss_dll && g.has_nvidia;
@@ -1177,6 +1189,9 @@ static void message_line() {
 // x is the left edge of the block, wrap its width.
 static void start_status(float x, float wrap) {
     if (!g_game.installed) pill(tr("игра не установлена", "game not installed"), C_WARN, IM_COL32(74, 46, 26, 230));
+    else if (g_game.problems.empty() && g_game.outdated)
+        pill(tr("игра собрана другой версией: установите заново", "built by another version: reinstall"), C_WARN,
+             IM_COL32(74, 46, 26, 230));
     else if (g_game.problems.empty()) pill(tr("файлы игры найдены", "game files found"), C_OK, IM_COL32(32, 69, 47, 230));
     else pill(tr("не хватает файлов", "files missing"), C_WARN, IM_COL32(74, 46, 26, 230));
     ImGui::SameLine();
@@ -1319,10 +1334,13 @@ static void screen_start_art(ImVec2 size, float s) {
         st += (i ? ", " : " ") + (p.compare(0, 7, tr("нет ", "no ")) == 0 ? p.substr(7) : p);
     }
     if (!g_game.installed) st = tr("Игра не установлена", "The game is not installed");
+    else if (g_game.outdated && g_game.problems.empty())
+        st = tr("Игра собрана другой версией: нажмите «Установить заново»",
+                "The game was built by another version: press “Reinstall”");
     else if (g_game.has_dlss && eff(g_items[4]) == "1") st += " · DLAA";   // DLAA is on by default: no note without it
     if (g_run.finished)
         st += g_run.code == 0 ? tr(" · игра закрыта", " · game closed") : tr(" · игра завершилась с кодом ", " · game exited with code ") + std::to_string(g_run.code);
-    ImU32 dot = g_game.problems.empty() && (!g_run.finished || g_run.code == 0) ? IM_COL32(126, 200, 150, 255) : C_WARN;
+    ImU32 dot = g_game.problems.empty() && !g_game.outdated && (!g_run.finished || g_run.code == 0) ? IM_COL32(126, 200, 150, 255) : C_WARN;
     float sy = by + play_h + gap + set_h + st_gap0 * c, r = 4 * s * cf;
     ImVec2 sts = f_status->CalcTextSizeA(stat_px * cf, FLT_MAX, 0, st.c_str());
     float sx = (size.x - (sts.x + r * 2 + 8 * s)) * 0.5f;
@@ -3589,7 +3607,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         fclose(vf);
         std::string ver(v, n);
         while (!ver.empty() && (ver.back() == '\n' || ver.back() == '\r' || ver.back() == ' ')) ver.pop_back();
-        if (!ver.empty() && ver.size() < 16) g_release = ver;
+        if (!ver.empty() && ver.size() < 32) g_release = ver;
     }
     if (argc > 1 && std::wstring(argv[1]) == L"--prepare") {
         int code = run_prepare(argc, argv);

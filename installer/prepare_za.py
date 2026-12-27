@@ -30,7 +30,8 @@ Layout of --out after a successful run (the game folder):
   ui-icons-<style>.bin   the button prompt tables (pc, ps, ps-label, xbox, xbox-label: runtime/ui_icons.c), drawn by
                          tools/make_za_icons.py from the player's own RomFS; needs ooz, so only with --ooz-consent.
                          A failure here leaves the game's own prompts and does not fail the setup.
-  .lumen-ready           written last, only after the build succeeded
+  .lumen-ready           written last, only after the build succeeded; holds the release's VERSION, which the launcher
+                         compares with its own to see a game built by another release
 
 The release folder (--root) carries everything this needs: tools/, recomp/, games/, runtime/ (libtotkrt.a and the
 install-side sources), llvm/, bin/ (hactool.exe, ninja.exe) and runtime/deps/. Nothing is fetched.
@@ -506,7 +507,9 @@ def prepare(a, root):
         for p in work.glob('*.unpacked.nsp'):
             p.unlink(missing_ok=True)
     # The marker is written only after a successful build, so an old lumen.exe left in --out never counts as ready.
-    (out / READY_MARKER).write_text('ready\n', encoding='utf-8')
+    version = root / 'VERSION'
+    built_by = version.read_text(encoding='utf-8').strip() if version.is_file() else 'ready'
+    (out / READY_MARKER).write_text(built_by + '\n', encoding='utf-8')
     print(f'prepare: ready in {out}')
     return OK
 
