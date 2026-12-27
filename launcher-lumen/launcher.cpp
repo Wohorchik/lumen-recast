@@ -2222,6 +2222,7 @@ static SetupState g_su = SU_IDLE;
 static PrepareProc g_su_proc;
 static double g_su_started;
 static std::string g_su_error;
+static std::string g_su_dlc;   // what the setup said about the DLC (logs\prepare-dlc.txt), "" without --dlc
 static int g_su_level, g_su_n, g_su_total, g_su_pct = -1;   // pct: an unpacking step's percent, -1 when none
 static bool g_su_ooz, g_autosetup;
 
@@ -2421,6 +2422,7 @@ static void setup_poll() {
     close_job(&g_su_proc);
     if (code == 0 && file_exists(g_root + L"\\build\\lumen-prepare\\.lumen-ready")) {
         g_su = SU_DONE;
+        g_su_dlc = g_dlc.empty() ? std::string() : read_text(g_root + L"\\logs\\prepare-dlc.txt");
         reload_game();
     } else {
         g_su = SU_FAILED;
@@ -2506,6 +2508,7 @@ static void screen_setup(ImVec2 size, float s) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_OK).Value);
         ImGui::TextWrapped("%s", tr("Готово: игра собрана. Её можно запускать.", "Done: the game is built and ready to play."));
         ImGui::PopStyleColor();
+        if (!g_su_dlc.empty()) ImGui::TextWrapped("%s", g_su_dlc.c_str());
         ImGui::Dummy(ImVec2(0, 10 * s));
         if (button(tr("Играть", "Play"), true, 220 * s)) {
             g_su = SU_IDLE;
