@@ -249,9 +249,14 @@ static int hex32(const char *h, uint8_t out[32]) {        // 64 hex digits, then
     return 1;
 }
 
-// <key>-new.spv and .res.json are translations the cache writer had not renamed when a run ended; nothing reads them.
+// <key>-new<pid>.spv and .res.json are translations the cache writer had not renamed when its run ended; nothing reads
+// them. Another copy of the game may share the cache: the files of a process that still runs are its own.
 static int unfinished_delete(const char *name, void *ctx) {
-    if (strstr(name, "-new.")) {
+    const char *mark = strstr(name, "-new");
+    if (!mark) return 1;
+    char *end;
+    unsigned long pid = strtoul(mark + 4, &end, 10);   // 0: a name without the process id
+    if (*end == '.' && !(pid && plat_process_alive((uint32_t)pid))) {
         char p[PATH_CAP + 300];
         snprintf(p, sizeof p, "%s/%s", cache_dir, name);
         plat_file_delete(p), ++*(int *)ctx;
@@ -1416,12 +1421,12 @@ static void in_write(const uint8_t iid[32], const uint8_t *buf, size_t n) {
 
 // ---- cache writer thread (TOTK_SHADER_WRITE_BG=1)
 // A new translation costs four flushes to the disk (.spv, .res.json, .use, .in), a few ms each, on the thread that
-// translated, which a draw waits for. With the knob the translator writes under <key>-new, the shader is used from
+// translated, which a draw waits for. With the knob the translator writes under <key>-new<pid>, the shader is used from
 // memory at once, and one thread flushes, renames to the final name and writes .use and .in. A file under its final name
 // is therefore always whole; a run that ends before the thread got to an entry translates that shader again.
 typedef struct WJob {
     struct WJob *next;
-    char stem[72];                                         // the translator's output name
+    char stem[80];                                         // the translator's output name
     uint8_t key[32], iid[32], code_hash[32];
     int has_use;                                           // write the use mask (a provisional key's translation)
     UseMask m;
@@ -1555,12 +1560,13 @@ static const GfxShader *translate_one(const Req *r, int stage, const uint8_t *co
     static int bg = -1;
     if (bg < 0) bg = rt_knob("SHADER_WRITE_BG", "0");
     uint64_t skip = stage == GFX_STAGE_CS ? 0 : CODE_SKIP;
-    char stem[72];
+    char stem[80];
     char hex[65], code_path[PATH_CAP + 80], spv_path[PATH_CAP + 80], res_path[PATH_CAP + 80];
     key_hex(key, hex);
     mkdir_p(cache_dir);
     snprintf(code_path, PATH_CAP + 80, "%s/%s.code", cache_dir, hex);
-    snprintf(stem, sizeof stem, "%s%s", hex, bg ? "-new" : "");
+    if (bg) snprintf(stem, sizeof stem, "%s-new%u", hex, (unsigned)plat_process_id());
+    else snprintf(stem, sizeof stem, "%s", hex);
     snprintf(spv_path, PATH_CAP + 80, "%s/%s.spv", cache_dir, stem);
     snprintf(res_path, PATH_CAP + 80, "%s/%s.res.json", cache_dir, stem);
     if (!write_file(code_path, code + skip, (size_t)(r->length - skip))) return fail("cannot write the code file", hex);
