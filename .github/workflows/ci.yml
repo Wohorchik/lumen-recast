@@ -75,6 +75,8 @@ jobs:
         run: python tests/shader_records_test.py --vma /usr/include
       - name: Compute pipeline builds and stall lines
         run: CC=clang python tests/compute_build_check.py
+      - name: Pipeline cache file check
+        run: CC=clang python tests/pipe_cache_check.py
 
   python-312:
     name: Python 3.12 tests
