@@ -283,6 +283,11 @@ def test_long_log_is_packed(base: Path):
     listing = rc.build(session, root, 'standard', Path('unused.zip'), None, [], True)
     assert listing['files']
     assert len(rc.read_tail(root / 'logs' / 'totk.log', rc.LIMITS['log'])) == rc.LIMITS['log']
+    # a tail that starts inside a character, or holds bytes that are not UTF-8, grows when decoded
+    for shift in range(3):
+        (root / 'logs' / 'totk.log').write_bytes(b'x' * shift + '\u043a\u0430\u0434\u0440\n'.encode() * (rc.LIMITS['log'] // 9 + 100)
+                                                  + b'\xff' * 1000)
+        assert rc.build(session, root, 'standard', Path('unused.zip'), None, [], True)['files']
     print('long log ok')
 
 

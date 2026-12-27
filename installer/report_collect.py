@@ -305,7 +305,10 @@ def build(session: Path, root: Path, level: str, out: Path, cfg_c: Path | None,
         if name.endswith(('.dmp', '.bin')):
             files[name] = data          # binary: checked and dropped, never edited
         else:
-            files[name] = scrub_text(decode(data), root, extra).encode('utf-8')
+            text = scrub_text(decode(data), root, extra).encode('utf-8')
+            if name.startswith('logs/'):   # bytes that are not UTF-8, or scrubbing, can make the tail longer
+                text = text[-LIMITS['log']:]
+            files[name] = text
     files['report.txt'] = scrub_text(make_report_txt(status), root, extra).encode('utf-8')
 
     problems = quality_check(files, extra)
