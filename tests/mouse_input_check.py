@@ -58,6 +58,9 @@ int ikb_foreground(void) { return foreground; }
 void ikb_mouse_take(int32_t *x,int32_t *y) { takes++; *x=raw_x; *y=0; }
 uint64_t plat_now_ns(void) { return now; }
 void input_mouse_stick(int32_t dx,int32_t dy,double dt,float sens,int32_t out[2]) { (void)dt;(void)sens; out[0]=dx;out[1]=dy; }
+static int flick_fed, flick_dx;
+void input_mouse_flick_feed(InputMouseFlick *f,int32_t dx,int32_t dy,uint64_t t,int n,int on) { (void)f;(void)dy;(void)t;(void)n;(void)on; flick_fed++; flick_dx+=dx; }
+int input_mouse_flick_stick(const InputMouseFlick *f,uint64_t t,int32_t out[2]) { (void)f;(void)t;(void)out; abort(); }
 int main(int argc,char **argv) {
     assert(argc==2); script_path=argv[1];
     uint64_t buttons=0; int32_t left[2]={0},right[2]={0},dx,dy;
@@ -93,7 +96,9 @@ int main(int argc,char **argv) {
 
     // the sensitivity slider scales the camera too
     add[0]=add[1]=0; mouse_sens=2; script_mouse[0]=100;
+    flick_fed=flick_dx=0;
     rt_za_mouse_look(&c);
+    assert(flick_fed==1 && flick_dx==100);   // the counts the camera takes also reach the flick (ZL target switch)
     assert(fabs(add[0]+200*rad)<1e-6);
     mouse_sens=1;
     puts("mouse input: mouse sensitivity scales the mouse look passed");

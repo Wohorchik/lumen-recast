@@ -235,6 +235,23 @@ static void rec_apply(uint64_t b, const int32_t sl[2], const int32_t sr[2]) {
     if (wrote) fflush(rec);
 }
 
+// Mouse flick (input_map.h): with ZL held, a quick mouse movement also flicks the right stick, which is how Z-A takes
+// the next target; the mouse look keeps the mouse off the stick, so without this only a gamepad or the arrow keys can.
+// TOTK_MOUSE_FLICK is the travel in mouse counts, 0 = off. Under `lock`.
+static InputMouseFlick flick;
+static int flick_zl;   // ZL held and ZR not, as of the last poll (ZL+ZR aims a throw: the mouse only aims then)
+static unsigned flick_seen;
+static int flick_counts;
+static void flick_feed(int32_t dx, int32_t dy, uint64_t now) {
+    unsigned ver = cfg_version();
+    if (flick_seen != ver + 1) {
+        flick_seen = ver + 1;
+        double v = cfg_double("TOTK_MOUSE_FLICK");
+        flick_counts = v < 1 ? 0 : v > 2000 ? 2000 : (int)v;
+    }
+    input_mouse_flick_feed(&flick, dx, dy, now, flick_counts, flick_zl);
+}
+
 void input_direct_mouse_sample(int enabled, int32_t *dx, int32_t *dy) {
     plat_mutex_lock(&lock);
     enabled = enabled && !g_block && !g_menu;
@@ -256,6 +273,7 @@ void input_direct_mouse_sample(int enabled, int32_t *dx, int32_t *dy) {
         rec_line(tick, w, tick + 1, w, what);
         fflush(rec);
     }
+    if (enabled) flick_feed(*dx, *dy, plat_now_ns());
     plat_mutex_unlock(&lock);
 }
 
@@ -390,6 +408,7 @@ static void mouse_camera(int32_t out[2]) {
             } else {
                 ikb_mouse_take(&dx, &dy);
                 input_mouse_stick(dx, dy, dt, mouse_sens_get(), held);
+                flick_feed(dx, dy, now);
             }
             frame = fr;
             t0 = now;
@@ -687,6 +706,8 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
         }
     }
     script_apply(&b, sl, sr);
+    flick_zl = (b >> B_ZL & 1) && !(b >> B_ZR & 1);
+    if (flick_zl) input_mouse_flick_stick(&flick, plat_now_ns(), sr);
     rec_apply(b, sl, sr);
     // Minus and Plus held together (gamepad or keys) open or close the menu and never reach the game
     static int combo_held;

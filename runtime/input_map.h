@@ -141,6 +141,24 @@ void input_pad_stick(int32_t x, int32_t y, float dead, int32_t out[2]);
 // it is left as it is. The direction does not change. Following PokeZ-ARecomp 664ccac (MIT), whose 10% centre zone is
 // this runtime's gamepad dead zone (input_pad_deadzone, default 8%).
 void input_pad_stick_end(int32_t s[2]);
+// A mouse flick as a right stick flick, so ZL target switching works from the mouse while the mouse look takes its
+// counts. A flick is threshold counts of net travel within INPUT_FLICK_WINDOW_NS, starting from a mouse at rest for
+// INPUT_FLICK_REST_NS: a pan that is already moving and small nudges never count. input_mouse_flick_feed takes every
+// displacement the runtime consumes, also the zero ones (a gap between calls drops the sample: counts piled up while
+// nothing read the mouse are not a flick). on 0 (ZL not held, ZR held, or turned off) gives nothing and drops a pulse.
+// input_mouse_flick_stick writes the full deflection (up +y) and returns 1 while the pulse lasts.
+#define INPUT_FLICK_WINDOW_NS 100000000ull
+#define INPUT_FLICK_REST_NS    80000000ull
+#define INPUT_FLICK_PULSE_NS  120000000ull
+#define INPUT_FLICK_GAP_NS     60000000ull   // the stick rests this long after a pulse before the next one
+typedef struct {
+    uint64_t fed_ns, moved_ns, start_ns, fired_ns;
+    int64_t x, y;            // the burst's travel, mouse counts
+    int in_burst;
+    int32_t out[2];
+} InputMouseFlick;
+void input_mouse_flick_feed(InputMouseFlick *f, int32_t dx, int32_t dy, uint64_t now_ns, int threshold, int on);
+int input_mouse_flick_stick(const InputMouseFlick *f, uint64_t now_ns, int32_t out[2]);
 // The dead zone of gamepad stick 0 (left) or 1 (right) for input_pad_stick, as a fraction of full deflection:
 // TOTK_LSTICK_DEADZONE or TOTK_RSTICK_DEADZONE when set, else TOTK_STICK_DEADZONE (both sticks), percent clamped to 0..50.
 float input_pad_deadzone(int stick);
