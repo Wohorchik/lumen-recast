@@ -514,7 +514,8 @@ THIRD_PARTY_LICENSES = {
 # Texts of what is compiled into libtotkrt.a and LumenRecast.exe or lies in runtime/deps, and the project's own.
 OTHER_LICENSES = ['LumenRecast-LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt', 'Roboto-LICENSE.txt', 'MacNativeGames-LICENSE.txt',
                   'vulkan-headers-LICENSE.txt', 'vulkan-loader-LICENSE.txt', 'vulkan-memory-allocator-LICENSE.txt',
-                  'zstd-LICENSE.txt', 'libvpx-LICENSE.txt', 'libvpx-PATENTS.txt', 'llvm-mingw-LICENSE.txt']
+                  'zstd-LICENSE.txt', 'libvpx-LICENSE.txt', 'libvpx-PATENTS.txt', 'llvm-mingw-LICENSE.txt',
+                  'Tcl-Tk-license.terms']
 # Texts that stay in their component's own folder.
 IN_PLACE_LICENSES = ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'llvm/LICENSE.TXT', 'python/LICENSE.txt',
                      'python/tcl/tk9.0/demos/license.terms',   # Tcl/Tk: the only copy the python.org component carries
@@ -548,6 +549,7 @@ def collect_licenses(out):
         for member, name in (('libvpx-1.17.0/LICENSE', 'libvpx-LICENSE.txt'), ('libvpx-1.17.0/PATENTS', 'libvpx-PATENTS.txt')):
             (lic / name).write_bytes(t.extractfile(member).read())
     shutil.copy2(out / 'llvm' / 'LICENSE.TXT', lic / 'llvm-mingw-LICENSE.txt')
+    shutil.copy2(out / 'python' / 'tcl' / 'tk9.0' / 'demos' / 'license.terms', lic / 'Tcl-Tk-license.terms')
 
 
 def license_problems(out):

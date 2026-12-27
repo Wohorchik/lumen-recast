@@ -138,9 +138,10 @@ These tools run on the developer's or player's machine during the build. They ar
 | `vulkan-loader-LICENSE.txt` | Vulkan-Loader |
 | `vulkan-memory-allocator-LICENSE.txt` | Vulkan Memory Allocator |
 | `ninja-COPYING.txt` | Ninja |
+| `Tcl-Tk-license.terms` | Tcl/Tk (the setup screen's Python) |
 | `llvm-mingw-LICENSE.txt` | LLVM, libc++, libunwind, compiler-rt |
 
-Kept in the component's own folder: Python (`python/LICENSE.txt`), Tcl/Tk (`python/tcl/tk9.0/demos/license.terms`), the Python packages (`*.dist-info/licenses/`), mingw-w64 and winpthreads (`llvm/x86_64-w64-mingw32/share/mingw32/COPYING*`), Roboto Condensed (`ru-patcher/data/`).
+Kept in the component's own folder: Python (`python/LICENSE.txt`), Tcl/Tk (`python/tcl/tk9.0/demos/license.terms`, copied to `licenses/Tcl-Tk-license.terms`), the Python packages (`*.dist-info/licenses/`), mingw-w64 and winpthreads (`llvm/x86_64-w64-mingw32/share/mingw32/COPYING*`), Roboto Condensed (`ru-patcher/data/`).
 
 ### MIT licence text
 
@@ -182,6 +183,9 @@ The components marked MIT in the tables of this file are used under this text, e
 | Z-A small object distance (`TOTK_PROP_DISTANCE`): the prop streaming factory `0x70010e3ed0` and its two distances; the code is adapted to this runtime | https://github.com/MrWifi1143/LZA-Recomp (branch LegendsZA, `runtime/hle/za_fixes.c`). Copyright (c) 2026 raulzito12345rrs; Peiikai; MrWifi1143 | MIT | `runtime/za_props.c` |
 | Z-A detailed building distance (`TOTK_BUILDING_DISTANCE`): the city block update `0x700107a180`, the layout of a block's area and box, and the limits that leave the opening's places alone; the code is adapted to this runtime | https://github.com/Hexveil404/PokeZ-ARecomp (`runtime/hle/distances.c`, commit `34d00ac0e2f76c6c2be8308e23bc74b2c080ef59`). Copyright (c) 2026 Peiikai (its LICENSE), change by Andres Sewell | MIT | `runtime/za_blocks.c` |
 | Z-A world step that follows the real frame time (`za_world_step` in `runtime/frame_rate.c`): the idea and sites of the 60 fps mode | https://github.com/lucabravi/MonZaMac (`runtime/hle/framepace.c`; the licence file, checked 2026-12-16, is MIT with the single copyright line of Peiikai) | MIT | `runtime/frame_rate.c` |
+| PokiNative: the 10 s retry of the save staging copy's rename, naming what holds it (`f2a91fb`), and the finding that a HUD-less picture in another encoding doubles the HUD (`644a017`) | https://github.com/privacymatters42069-del/PokiNative, Copyright (c) 2026 KarPur contributors (its LICENSE) | MIT | `runtime/fs_host.c`, `runtime/vk_fg_inputs.h` |
+| The idea of releasing a replaced DLSS feature once the GPU has passed it (`e35fdae`); the code is this project's | https://github.com/Hexveil404/PokeZ-ARecomp, Copyright (c) 2026 Peiikai (its LICENSE), changes by Hexveil404 | MIT | `runtime/vk_dlaa.c` |
+| Findings about the Mega Dimension DLC: its data holds only a key file, and the commands the game sends; no code copied | https://github.com/MrWifi1143/LZA-Recomp (`6f55c91`) and https://github.com/Hexveil404/PokeZ-ARecomp (`fa5d9f4`, `1911987`), copyright lines as above | MIT | `runtime/aoc.c` |
 
 Not in this repository, and why:
 
