@@ -73,6 +73,10 @@ jobs:
           python tests/spirv_layers_test.py
       - name: Shader record files
         run: python tests/shader_records_test.py --vma /usr/include
+      - name: Which render targets skip_two_frames may skip (runtime/vk_targets.h)
+        run: |
+          CC=gcc python tests/vk_targets_check.py
+          CC=clang python tests/vk_targets_check.py
       - name: Compute pipeline builds and stall lines
         run: CC=clang python tests/compute_build_check.py
       - name: Pipeline cache file check
