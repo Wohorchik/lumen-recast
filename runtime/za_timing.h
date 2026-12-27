@@ -9,6 +9,14 @@
 #define ZA_T_NS60 16666667ull
 #define ZA_T_NS30 33333334ull
 
+// The pacer's period under a limit between 30 and 60 (40, 45): the game's own interval, or the limit's if longer. The
+// world step follows the frames as shown (za_world_step), so game speed stays right.
+static inline uint64_t za_limit_period(uint64_t interval_ns, int limit_hz) {
+    if (limit_hz <= 30 || limit_hz >= 60) return interval_ns;
+    uint64_t cap = (1000000000ull + (uint64_t)limit_hz / 2) / (uint64_t)limit_hz;
+    return cap > interval_ns ? cap : interval_ns;
+}
+
 // A step from the real time since the last present: at least half the period (two presents close together), the time a
 // short step took for granted taken off the next ones, at most 33.3 ms; a longer frame's rest is made up over the next
 // frames, up to max_behind ns (more is a load).
@@ -22,14 +30,6 @@ static inline uint64_t za_real_step_calc(ZaRealStep *s, uint64_t real, uint64_t 
     s->behind = dt > hi ? dt - hi : 0;
     if (s->behind > (uint64_t)s->max_behind) s->behind = (uint64_t)s->max_behind;
     return dt > hi ? hi : dt;
-}
-
-// The pacer's period under a limit between 30 and 60 (40, 45): the game's own interval, or the limit's if longer. The
-// world step follows the frames as shown (za_world_step), so game speed stays right.
-static inline uint64_t za_limit_period(uint64_t interval_ns, int limit_hz) {
-    if (limit_hz <= 30 || limit_hz >= 60) return interval_ns;
-    uint64_t cap = (1000000000ull + (uint64_t)limit_hz / 2) / (uint64_t)limit_hz;
-    return cap > interval_ns ? cap : interval_ns;
 }
 
 // The timeline player's new time: old + (t - old) * dt / nominal. Players the game already steps by time (|t - old -
