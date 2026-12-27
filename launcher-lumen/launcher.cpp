@@ -1276,6 +1276,8 @@ static void screen_start_art(ImVec2 size, float s) {
     float sub_px = f_body->FontSize, stat_px = f_status->FontSize;
     float sub_gap = 26 * s, play_h0 = 48 * s, gap0 = 10 * s, set_h0 = ImGui::GetFrameHeight(), st_gap0 = 14 * s;
     float msg = g_message.empty() ? 0 : (f_small->FontSize + ImGui::GetStyle().ItemSpacing.y) * 2;
+    // the small button under the status, which was drawn past the bottom edge of a 1280x720 window
+    if (g_game.installed && !g_run.running) msg += ImGui::GetFontSize() + 6 * s + ImGui::GetStyle().ItemSpacing.y;
     float need = sub_px + sub_gap + play_h0 + gap0 + set_h0 + st_gap0 + stat_px + msg + 16 * s;
     float sub_y = top + ih * 0.752f, avail = size.y - sub_y;
     // gaps shrink freely; text and buttons stay at least 0.9 of their size, so they stay readable
@@ -1351,7 +1353,11 @@ static void screen_start_art(ImVec2 size, float s) {
     ImGui::BeginGroup();
     if (g_run.finished && g_run.code != 0 && ImGui::SmallButton(tr("Открыть лог", "Open log")))
         open_path(g_run.log.c_str());
-    if (g_game.installed && !g_run.running && ImGui::SmallButton(tr("Установить заново", "Reinstall"))) g_screen = S_SETUP;
+    if (g_game.installed && !g_run.running) {   // centred like the rest of the column
+        const char *again = tr("Установить заново", "Reinstall");
+        ImGui::SetCursorPosX((size.x - ImGui::CalcTextSize(again).x - ImGui::GetStyle().FramePadding.x * 2) * 0.5f);
+        if (ImGui::SmallButton(again)) g_screen = S_SETUP;
+    }
     ImGui::PushTextWrapPos(wx + wrap);
     message_line();
     ImGui::PopTextWrapPos();
