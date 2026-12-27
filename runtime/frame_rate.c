@@ -416,7 +416,8 @@ static uint64_t za_world_step(uint64_t display_ns) {
     za_flag_now = flag;
     int64_t dns = last_ns ? (int64_t)(display_ns - last_ns) : 0;
     last_ns = display_ns;
-    uint64_t period = ZA_NS60;
+    // Nominal: 1/60, or the 40 / 45 limit's period, also while the flag is up (the frames keep that pace).
+    uint64_t period = dyn ? za_limit_period(ZA_NS60, limit_hz) : ZA_NS60;
     int fps = 60;
     double hz = za_present_hz();
     if (hz > 60.5) {   // TOTK_ZA_HIGHFPS above 60: the step follows the real time, the debt is made up (up to a second)

@@ -93,6 +93,7 @@ int main(void) {
     CHECK(za_limit_period(16666666, 45) == 22222222, "limit 45");
     CHECK(za_limit_period(33333333, 40) == 33333333, "limit 40, the game asks for 30");
     CHECK(za_limit_period(16666666, 60) == 16666666, "limit 60");
+    CHECK(za_limit_period(16666666, 58) == 16666666, "limit 58: the step would not follow");
     CHECK(za_limit_period(33333333, 30) == 33333333, "limit 30");
     CHECK(za_limit_period(16666666, 0) == 16666666, "limit display");
     // NPC gate B

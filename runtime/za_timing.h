@@ -9,10 +9,10 @@
 #define ZA_T_NS60 16666667ull
 #define ZA_T_NS30 33333334ull
 
-// The pacer's period under a limit between 30 and 60 (40, 45): the game's own interval, or the limit's if longer. The
+// The pacer's period under a limit above 30 and under 57 fps (40, 45), where the world step follows the rate: the game's own interval, or the limit's if longer. The
 // world step follows the frames as shown (za_world_step), so game speed stays right.
 static inline uint64_t za_limit_period(uint64_t interval_ns, int limit_hz) {
-    if (limit_hz <= 30 || limit_hz >= 60) return interval_ns;
+    if (limit_hz <= 30 || limit_hz >= 57) return interval_ns;
     uint64_t cap = (1000000000ull + (uint64_t)limit_hz / 2) / (uint64_t)limit_hz;
     return cap > interval_ns ? cap : interval_ns;
 }
