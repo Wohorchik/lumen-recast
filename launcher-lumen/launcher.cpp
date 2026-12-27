@@ -173,6 +173,12 @@ static const Choice kDlss[] = {{"dlaa", {"DLAA (рекомендуется)", "D
                                {"quality", {"DLSS Качество", "DLSS Quality"}},
                                {"balanced", {"DLSS Баланс", "DLSS Balanced"}},
                                {"performance", {"DLSS Производительность", "DLSS Performance"}}};
+static const Choice kScene[] = {{"off", {"Выкл.", "Off"}}, {"fsr3", "FSR 3.1"}};
+// The same values of "dlss" under scene_upscaler = fsr3, one for each of kDlss.
+static const Choice kFsrModes[] = {{"dlaa", {"Без уменьшения", "Native size"}},
+                                   {"quality", {"FSR Качество", "FSR Quality"}},
+                                   {"balanced", {"FSR Баланс", "FSR Balanced"}},
+                                   {"performance", {"FSR Производительность", "FSR Performance"}}};
 // TOTK_FRAMEGEN: 0 off, 2 = two presented frames per rendered one. Needs the sl.*.dll and nvngx_dlssg.dll files (not shipped).
 static const Choice kFramegen[] = {{"0", {"Выкл.", "Off"}}, {"2", "2x (DLSS-G)"}};
 static const Choice kPresent[] = {{"mailbox", {"Mailbox (по умолчанию)", "Mailbox (default)"}},
@@ -222,8 +228,11 @@ static Item g_items[] = {
     {"dlaa", "display", P_GFX, K_BOOL, {"DLAA (сглаживание NVIDIA)", "DLAA (NVIDIA anti-aliasing)"},
      {"Видеокарты RTX и nvngx_dlss.dll рядом с игрой.",
      "Needs an RTX graphics card and nvngx_dlss.dll next to the game."}, nullptr, 0, 0, 0, "1"},   // runtime/cfg.c: DLAA defaults to 1
-    {"dlss", "display", P_GFX, K_CHOICE, {"Режим DLSS", "DLSS mode"}, {"Кроме DLAA режимы рисуют 3D меньше (новое, проверено мало). Нужен включённый DLAA.",
-                "Modes other than DLAA render 3D smaller (new, little tested). DLAA must be on."},
+    {"scene_upscaler", "display", P_GFX, K_CHOICE, {"FSR 3.1 вместо DLSS", "FSR 3.1 instead of DLSS"},
+     {"Экспериментально. Работает на любой видеокарте, файлы NVIDIA не нужны.",
+     "Experimental. Works on any graphics card, no NVIDIA files needed."}, CH(kScene), 0, 0, "off"},
+    {"dlss", "display", P_GFX, K_CHOICE, {"Режим DLSS / FSR", "DLSS / FSR mode"}, {"Качество, Баланс и Производительность рисуют 3D меньше (проверено мало). С DLSS нужен включённый DLAA.",
+                "Quality, Balanced and Performance render 3D smaller (little tested). With DLSS, DLAA must be on."},
      CH(kDlss), 0, 0, "dlaa"},
     {"za_res", "display", P_GFX, K_CHOICE, {"Внутреннее разрешение", "Internal resolution"},
      {"В каком размере игра рисует кадр. Выше 1080p чётче, но тяжелее для видеокарты.",
@@ -273,6 +282,13 @@ static Item g_items[] = {
 static const int kItemCount = (int)(sizeof g_items / sizeof *g_items);
 
 static std::string eff(const Item &it) { return it.value.empty() ? it.def : it.value; }
+
+// scene_upscaler = fsr3, as the rows show it now.
+static bool fsr3_on() {
+    for (int i = 0; i < kItemCount; i++)
+        if (!strcmp(g_items[i].key, "scene_upscaler")) return eff(g_items[i]) == "fsr3";
+    return false;
+}
 
 // The launcher speaks the F1 menu's language (menu_lang); unset is the Windows display language, as for that menu
 // (ui_text.c resolve_menu_lang). Russian for "ru", English for every other language.
@@ -465,6 +481,12 @@ static bool save_model(std::string *err) {
                 ini.unset("output_res_auto");
             }
         }
+    }
+    // FSR 3.1 runs under the runtime's "dlaa" switch, whose box is NVIDIA's alone: choosing FSR or its mode turns it on.
+    for (int i = 0; i < kItemCount && !g_game.has_dlss && fsr3_on(); i++) {
+        const Item &it = g_items[i];
+        if ((!strcmp(it.key, "scene_upscaler") || !strcmp(it.key, "dlss")) && it.value != it.loaded)
+            ini.set("dlaa", "1", "display");
     }
     bind_store(g_binds, ini);   // only the rows changed here: bind_ lines the F1 menu wrote meanwhile stay
     // The shader translator the runtime runs (gfx_shader.c): the copy next to LumenRecast.exe. Without the copy the key is
@@ -1199,7 +1221,8 @@ static void start_status(float x, float wrap) {
     else if (g_game.problems.empty()) pill(tr("файлы игры найдены", "game files found"), C_OK, IM_COL32(32, 69, 47, 230));
     else pill(tr("не хватает файлов", "files missing"), C_WARN, IM_COL32(74, 46, 26, 230));
     ImGui::SameLine();
-    std::string dlaa = !g_game.has_dlss_dll ? tr("DLAA: нет nvngx_dlss.dll", "DLAA: no nvngx_dlss.dll")
+    std::string dlaa = fsr3_on() && eff(g_items[4]) == "1" ? tr("FSR 3.1 включён", "FSR 3.1 on")
+                       : !g_game.has_dlss_dll ? tr("DLAA: нет nvngx_dlss.dll", "DLAA: no nvngx_dlss.dll")
                        : !g_game.has_nvidia ? tr("DLAA: нужна видеокарта NVIDIA", "DLAA: needs an NVIDIA card")
                        : eff(g_items[4]) == "1" ? tr("DLAA включён", "DLAA on") : tr("DLAA выключен", "DLAA off");
     pill(dlaa.c_str(), C_INK, IM_COL32(51, 57, 63, 230));
@@ -1343,6 +1366,7 @@ static void screen_start_art(ImVec2 size, float s) {
     else if (g_game.outdated && g_game.problems.empty())
         st = tr("Игра собрана другой версией: нажмите «Установить заново»",
                 "The game was built by another version: press “Reinstall”");
+    else if (fsr3_on() && eff(g_items[4]) == "1") st += " · FSR 3.1";
     else if (g_game.has_dlss && eff(g_items[4]) == "1") st += " · DLAA";   // DLAA is on by default: no note without it
     if (g_run.finished)
         st += g_run.code == 0 ? tr(" · игра закрыта", " · game closed") : tr(" · игра завершилась с кодом ", " · game exited with code ") + std::to_string(g_run.code);
@@ -1447,15 +1471,17 @@ static void row_widget(Item &it, float s) {
         break;
     }
     case K_CHOICE: {
+        bool mode = !strcmp(it.key, "dlss"), fsr = mode && fsr3_on();
+        const Choice *choices = fsr ? kFsrModes : it.choices;
         const char *preview = cur.c_str();
         for (int i = 0; i < it.n_choices; i++)
-            if (cur == it.choices[i].value) preview = it.choices[i].label;
-        bool dis = !strcmp(it.key, "dlss") && !g_game.has_dlss;   // DLSS needs nvngx_dlss.dll and an NVIDIA adapter
+            if (cur == choices[i].value) preview = choices[i].label;
+        bool dis = mode && !fsr && !g_game.has_dlss;   // DLSS needs nvngx_dlss.dll and an NVIDIA adapter
         ImGui::BeginDisabled(dis);
         if (ImGui::BeginCombo("##v", preview)) {
             for (int i = 0; i < it.n_choices; i++) {
-                bool sel = cur == it.choices[i].value;
-                if (ImGui::Selectable(it.choices[i].label, sel)) it.value = it.choices[i].value;
+                bool sel = cur == choices[i].value;
+                if (ImGui::Selectable(choices[i].label, sel)) it.value = choices[i].value;
                 if (sel) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
@@ -1463,8 +1489,8 @@ static void row_widget(Item &it, float s) {
         ImGui::EndDisabled();
         if (dis) {
             ImGui::PushFont(f_small);
-            ImGui::TextColored(ImColor(C_WARN).Value, "%s", tr("нет nvngx_dlss.dll рядом с игрой",
-                "no nvngx_dlss.dll next to the game"));
+            ImGui::TextColored(ImColor(C_WARN).Value, "%s", tr("для DLSS нужны NVIDIA RTX и nvngx_dlss.dll; можно FSR 3.1",
+                "DLSS needs NVIDIA RTX and nvngx_dlss.dll; FSR 3.1 works"));
             ImGui::PopFont();
         }
         break;
