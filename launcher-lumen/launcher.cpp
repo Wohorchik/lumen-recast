@@ -8,10 +8,11 @@
 // Command line:
 //   --dir <folder>        game folder (default: the launcher's own folder)
 //   --screenshot <png>    render one frame off screen to a PNG and exit (no window, no input)
-//   --page start|settings, --section <0-6>, --size <W>x<H>, --scale <1.25>   what the screenshot shows
+//   --page start|settings, --section <0-7>, --size <W>x<H>, --scale <1.25>   what the screenshot shows
 //   --set key=value       change a setting as the settings screen would (repeatable; for tests)
 //   --headless save|play  press Save or Play without a window; --result <file> gets one line per step
 //   --base/--update/--keys <file>, --dlc <file>, --ooz, --autosetup   the setup screen's files; --autosetup starts it, --headless setup runs it
+//   --modzip <file>       the Mods section (--page settings --section 7) with this archive picked
 //   --demo running|unpack|failed|done   the setup screen in that state (screenshots)
 //   --demo update-idle|check|found|download|nokey|offline|back|damaged|done   the start screen's update panel in that state
 //   --demo crash-internal|driver|memory|hang|cut|sent   the window that says why the game ended (screenshots)
@@ -55,8 +56,10 @@ extern "C" {
 #include "slots/auto_res.hpp"
 #include "report.hpp"
 #include "update_result.hpp"
+#include "mods/mod_install.hpp"
 
 #include <filesystem>
+#include <thread>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -143,9 +146,9 @@ struct Choice {
     const char *value, *label;
 };
 
-enum Page { P_MAIN, P_GFX, P_LANG, P_INPUT, P_AUDIO, P_PATHS, P_FIXES, P_COUNT };
+enum Page { P_MAIN, P_GFX, P_LANG, P_INPUT, P_AUDIO, P_PATHS, P_FIXES, P_MODS, P_COUNT };
 static const char *const kPageNames[P_COUNT] = {"Основное", "Графика",        "Язык",       "Управление",
-                                                 "Звук",     "Пути и профиль", "Исправления"};
+                                                 "Звук",     "Пути и профиль", "Исправления",  "Моды"};
 
 static const Choice kRes[] = {{"", "Авто"},
                               {"1280x720", "1280 × 720"},
@@ -1101,8 +1104,10 @@ static bool unsaved() {
     return bind_changed(g_binds);
 }
 
+static bool mods_busy();
 static void play() {
     std::string err;
+    if (mods_busy()) return say("Дождитесь конца установки мода.", true);
     if (!save_model(&err)) return say(err, true);
     if (!g_game.problems.empty()) return say("Игру нельзя запустить: не хватает файлов (см. список).", true);
     if (!launch_game(&err)) return say(err, true);
@@ -1897,6 +1902,248 @@ struct Pick {
     bool ok = false;
 };
 static Pick g_pick[3];   // 0 the base game, 1 the 2.0.2 update, 2 prod.keys
+// ---------------------------------------------------------------------------------------------------- mods
+// The Mods section: installs a mod from a .zip (mods/mod_install.hpp) into the folder the game reads. Order and on/off
+// stay in the game's F1 menu (docs/mods.md). Its texts are in Russian and English by the F1 menu's language setting.
+static struct ModsUi {
+    std::wstring zip;            // the archive picked
+    mods::Plan plan;             // what is in it; shown when confirm is set
+    bool confirm = false, running = false;
+    std::thread thread;
+    mods::Progress progress;
+    mods::Result result;         // written by the thread, read after finished
+    std::atomic<bool> finished{false};
+    uint64_t total = 0;
+    std::string msg;
+    bool msg_bad = false;
+    std::vector<std::string> rows;   // the installed mods, refreshed every other second
+    double next_scan = 0;
+    ~ModsUi() {   // the launcher closes while unpacking: stop, which leaves mods as it was
+        progress.cancel = true;
+        if (thread.joinable()) thread.join();
+    }
+} g_mods;
+static bool mods_busy() { return g_mods.running && !g_mods.finished; }
+
+static bool mods_en() {
+    for (int i = 0; i < kItemCount; i++)
+        if (!strcmp(g_items[i].key, "menu_lang")) {
+            const std::string v = eff(g_items[i]);
+            if (!v.empty()) return v == "en";
+        }
+    return PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_RUSSIAN;
+}
+static const char *tr(const char *ru, const char *en) { return mods_en() ? en : ru; }
+
+static std::filesystem::path mods_folder() { return path_setting("mods_dir", L"mods"); }
+
+static void mods_say(const std::string &m, bool bad) { g_mods.msg = m, g_mods.msg_bad = bad; }
+
+static std::string mods_why(mods::Status st, const std::string &detail) {
+    using S = mods::Status;
+    const char *t = "";
+    switch (st) {
+    case S::ok: return "";
+    case S::not_zip: t = tr("Это не .zip. Архивы .7z и .rar распакуйте сами в отдельную папку внутри папки модов.",
+                            "This is not a .zip. Unpack .7z and .rar archives yourself into a folder of their own inside the mods folder."); break;
+    case S::unreadable: t = tr("Не удалось прочитать архив.", "The archive cannot be read."); break;
+    case S::corrupt: t = tr("Архив повреждён. Скачайте его заново.", "The archive is damaged. Download it again."); break;
+    case S::unsafe: t = tr("Архив не установлен: в нём есть опасный или повторяющийся путь.",
+                           "Not installed: the archive holds an unsafe or repeated path."); break;
+    case S::too_big: t = tr("Архив не установлен: слишком много файлов или больше 16 ГБ после распаковки.",
+                            "Not installed: too many files, or more than 16 GB unpacked."); break;
+    case S::encrypted: t = tr("Архив с паролем или с неподдерживаемым сжатием. Распакуйте его сами.",
+                              "The archive has a password or an unsupported compression. Unpack it yourself."); break;
+    case S::other_game: t = tr("Этот мод для другой игры: в нём нет файлов для Pokémon Legends: Z-A.",
+                               "This mod is for another game: it holds no files for Pokémon Legends: Z-A."); break;
+    case S::no_mod: t = tr("Мод не найден: в архиве нет папки romfs или exefs.",
+                           "No mod found: the archive has no romfs or exefs folder."); break;
+    case S::no_space: t = tr("Не хватает места на диске.", "Not enough free disk space."); break;
+    case S::write_failed: t = tr("Не удалось записать файлы. Закройте игру и программы, открывшие папку модов.",
+                                 "The files could not be written. Close the game and programs using the mods folder."); break;
+    case S::cancelled: t = tr("Отменено, ничего не изменено.", "Cancelled, nothing was changed."); break;
+    }
+    return detail.empty() ? std::string(t) : std::string(t) + "\n" + detail;
+}
+
+static bool pick_mod_zip(std::wstring *out) {
+    if (blocked("file dialog", nullptr)) return false;
+    IFileOpenDialog *d = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
+    const COMDLG_FILTERSPEC kind[] = {{mods_en() ? L"Mod archive (zip)" : L"Архив мода (zip)", L"*.zip"},
+                                      {mods_en() ? L"All files" : L"Все файлы", L"*.*"}};
+    d->SetFileTypes(2, kind);
+    DWORD opt = 0;
+    d->GetOptions(&opt);
+    d->SetOptions(opt | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+    bool ok = false;
+    if (SUCCEEDED(d->Show(g_hwnd))) {
+        IShellItem *it = nullptr;
+        wchar_t *path = nullptr;
+        if (SUCCEEDED(d->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            *out = path;
+            CoTaskMemFree(path);
+            ok = true;
+        }
+        if (it) it->Release();
+    }
+    d->Release();
+    return ok;
+}
+
+static void mods_picked(const std::wstring &zip) {
+    g_mods.zip = zip;
+    g_mods.msg.clear();
+    g_mods.plan = mods::probe(zip, mods_folder());
+    g_mods.confirm = g_mods.plan.status == mods::Status::ok;
+    if (!g_mods.confirm) mods_say(mods_why(g_mods.plan.status, g_mods.plan.detail), true);
+}
+
+static void mods_start() {
+    if (g_run.running || game_process_running())
+        return mods_say(tr("Сначала закройте игру.", "Close the game first."), true);
+    g_mods.total = 0;
+    for (const mods::Item &it : g_mods.plan.items)
+        if (it.install) g_mods.total += it.bytes;
+    g_mods.progress.done = 0;
+    g_mods.progress.cancel = false;
+    g_mods.finished = false;
+    g_mods.confirm = false;
+    g_mods.running = true;
+    g_mods.msg.clear();
+    const std::filesystem::path zip = g_mods.zip, dir = mods_folder();
+    const mods::Plan plan = g_mods.plan;
+    g_mods.thread = std::thread([zip, dir, plan] {
+        g_mods.result = mods::apply(zip, dir, plan, &g_mods.progress);
+        g_mods.finished = true;
+    });
+}
+
+static void mods_poll() {
+    if (!g_mods.running || !g_mods.finished) return;
+    g_mods.thread.join();
+    g_mods.running = false;
+    g_mods.next_scan = 0;
+    const mods::Result &r = g_mods.result;
+    std::string names;
+    for (const std::string &n : r.installed) names += (names.empty() ? "" : ", ") + n;
+    if (r.status == mods::Status::ok)
+        mods_say(std::string(tr("Установлено: ", "Installed: ")) + names, false);
+    else
+        mods_say(mods_why(r.status, r.detail) +
+                     (names.empty() ? "" : std::string(tr("\nУже установлено: ", "\nAlready installed: ")) + names),
+                 r.status != mods::Status::cancelled);
+}
+
+static void mods_scan_rows() {
+    g_mods.rows.clear();
+    std::string off;
+    g_game.ini.get("mods_disabled", &off);
+    off = "|" + off + "|";
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(mods_folder(), ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code is_dir;
+        if (!it->is_directory(is_dir)) continue;
+        const std::string name = narrow(it->path().filename().wstring());
+        g_mods.rows.push_back(off.find("|" + name + "|") != std::string::npos
+                                  ? name + tr("  (выключен)", "  (off)")
+                                  : name);
+    }
+    std::sort(g_mods.rows.begin(), g_mods.rows.end());
+}
+
+static void mods_confirm(float s) {
+    mods::Plan &p = g_mods.plan;
+    ImGui::TextWrapped("%s %s", tr("Архив:", "Archive:"),
+                       narrow(std::filesystem::path(g_mods.zip).filename().wstring()).c_str());
+    bool any = false, code = false;
+    for (size_t i = 0; i < p.items.size(); i++) {
+        mods::Item &it = p.items[i];
+        ImGui::PushID((int)i);
+        char size[64];
+        snprintf(size, sizeof size, it.bytes >= (1u << 20) ? tr("%.0f МБ", "%.0f MB") : tr("%.0f КБ", "%.0f KB"),
+                 it.bytes >= (1u << 20) ? it.bytes / 1048576.0 : std::ceil(it.bytes / 1024.0));
+        const std::string label =
+            std::string(it.exists ? tr("Заменить установленный мод «", "Replace the installed mod \"")
+                                  : tr("Поставить «", "Install \"")) +
+            it.name + (mods_en() ? "\"  (files: " : "»  (файлов: ") + std::to_string(it.files) +
+            ", " + size + ")###item";
+        ImGui::BeginDisabled(!it.files);
+        ImGui::Checkbox(label.c_str(), &it.install);
+        ImGui::EndDisabled();
+        if (it.exists && !it.install) {
+            ImGui::PushFont(f_small);
+            ImGui::TextDisabled("%s", tr("Мод с таким именем уже есть. Без отметки он останется как был.",
+                                         "A mod of this name is installed. Unchecked, it stays as it is."));
+            ImGui::PopFont();
+        }
+        any = any || it.install;
+        code = code || (it.install && it.code);
+        ImGui::PopID();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_WARN).Value);
+    if (code)
+        ImGui::TextWrapped("%s", tr("Мод меняет код игры (exefs). В этой версии такой мод целиком остаётся выключенным.",
+                                    "This mod changes the game's code (exefs). In this version such a mod stays off as a whole."));
+    if (!p.blocked.empty()) {
+        std::string list;
+        for (size_t i = 0; i < p.blocked.size() && i < 5; i++) list += "\n  " + p.blocked[i];
+        if (p.blocked.size() > 5) list += "\n  +" + std::to_string(p.blocked.size() - 5);
+        ImGui::TextWrapped("%s%s", tr("В архиве есть программы. Моду они не нужны и установлены не будут:",
+                                      "The archive holds programs. A mod does not need them; they will not be installed:"),
+                           list.c_str());
+    }
+    ImGui::PopStyleColor();
+    ImGui::BeginDisabled(!any);
+    if (button(tr("Установить", "Install"), true, 180 * s)) mods_start();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (button(tr("Не устанавливать", "Do not install"), false, 200 * s)) g_mods.confirm = false;
+}
+
+static void mods_block(float s) {
+    mods_poll();
+    if (ImGui::GetTime() >= g_mods.next_scan) mods_scan_rows(), g_mods.next_scan = ImGui::GetTime() + 2.0;
+    ImGui::Spacing();
+    if (g_mods.running) {
+        const uint64_t done = g_mods.progress.done;
+        ImGui::TextUnformatted(tr("Устанавливаю мод…", "Installing the mod…"));
+        ImGui::ProgressBar(g_mods.total ? (float)((double)done / (double)g_mods.total) : 0, ImVec2(360 * s, 0));
+        if (button(tr("Отмена установки", "Cancel install"), false, 220 * s)) g_mods.progress.cancel = true;
+    } else if (g_mods.confirm) {
+        mods_confirm(s);
+    } else {
+        if (button(tr("Поставить мод из .zip…", "Install a mod from .zip…"), true, 280 * s)) {
+            std::wstring zip;
+            if (pick_mod_zip(&zip)) mods_picked(zip);
+        }
+        ImGui::SameLine();
+        if (button(tr("Открыть папку модов", "Open mods folder"), false, 240 * s)) {
+            std::error_code ec;
+            if (!g_script) std::filesystem::create_directories(mods_folder(), ec);
+            open_path(mods_folder().c_str());
+        }
+    }
+    if (!g_mods.msg.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImColor(g_mods.msg_bad ? C_BAD : C_OK).Value);
+        ImGui::TextWrapped("%s", g_mods.msg.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextUnformatted(tr("Установленные моды", "Installed mods"));
+    if (g_mods.rows.empty()) ImGui::TextDisabled("%s", tr("Пока нет.", "None yet."));
+    for (const std::string &row : g_mods.rows) ImGui::BulletText("%s", row.c_str());
+    ImGui::Spacing();
+    ImGui::PushFont(f_small);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_DIM).Value);
+    ImGui::TextWrapped("%s", tr("Порядок модов и включение: в игре F1, вкладка «Моды». Изменения действуют после перезапуска игры.",
+                                "Order and on/off: in the game, F1, Mods tab. Changes apply after the game restarts."));
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+}
+
 static std::wstring g_dlc;   // --dlc <file>: the Mega Dimension DLC, passed on to prepare_za.py (no row on the screen yet)
 enum SetupState { SU_IDLE, SU_RUNNING, SU_DONE, SU_FAILED };
 static SetupState g_su = SU_IDLE;
@@ -2234,7 +2481,8 @@ static void screen_settings(ImVec2 size, float s) {
     ImGui::Dummy(ImVec2(0, 6 * s));
     for (int p = 0; p < P_COUNT; p++) {
         ImGui::SetCursorPosX(6 * s);
-        if (ImGui::Selectable(kPageNames[p], g_page == p, 0, ImVec2(side_w - 12 * s, 0))) g_page = p;
+        const char *name = p == P_MODS ? tr("Моды", "Mods") : kPageNames[p];
+        if (ImGui::Selectable(name, g_page == p, 0, ImVec2(side_w - 12 * s, 0))) g_page = p;
         if (g_page == p) {   // the gold bar of the active section
             ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x, a.y + 3 * s), ImVec2(a.x + 3 * s, b.y - 3 * s),
@@ -2248,9 +2496,9 @@ static void screen_settings(ImVec2 size, float s) {
     ImGui::BeginChild("page", ImVec2(panel_w - side_w - 12 * s, panel_h), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
     ImGui::PushFont(f_head);
-    ImGui::TextUnformatted(kPageNames[g_page]);
+    ImGui::TextUnformatted(g_page == P_MODS ? tr("Моды", "Mods") : kPageNames[g_page]);
     ImGui::PopFont();
-    if (g_page != P_FIXES) {   // a small text button at the right of the title
+    if (g_page != P_FIXES && g_page != P_MODS) {   // a small text button at the right of the title
         const char *label = "Сбросить раздел";
         float w = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
         ImGui::SameLine(ImGui::GetContentRegionMax().x - w - 10 * s);
@@ -2263,6 +2511,7 @@ static void screen_settings(ImVec2 size, float s) {
     }
     ImGui::Separator();
     if (g_page == P_PATHS) slots_block(s);
+    if (g_page == P_MODS) mods_block(s);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8 * s, 10 * s));
     ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(0.21f, 0.23f, 0.28f, 1));
     // the table stops short of the scroll bar, so fields do not touch it
@@ -2612,6 +2861,7 @@ static void frame(ImVec2 size, float s) {
     }
     setup_poll();
     update_poll();
+    mods_poll();
     if (g_screen == S_START) g_bg ? screen_start_art(size, s) : screen_start(size, s);
     if (g_screen == S_START) {
         if (!g_run.running) report_controls(size, s), update_controls(s);
@@ -3196,6 +3446,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (a == L"--update" && more) g_pick[1].path = argv[++i];
         else if (a == L"--keys" && more) g_pick[2].path = argv[++i];
         else if (a == L"--dlc" && more) g_dlc = argv[++i];
+        else if (a == L"--modzip" && more) g_mods.zip = argv[++i];
         else if (a == L"--ooz") g_su_ooz = true;
         else if (a == L"--autosetup") g_autosetup = true;
         else if (a == L"--demo" && more) demo = argv[++i];
@@ -3239,6 +3490,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
             if (kv.compare(0, eq, g_items[i].key) == 0 && g_items[i].kind != K_FIXED) g_items[i].value = kv.substr(eq + 1);
     }
     if (!headless.empty()) return run_headless(headless, result);
+    if (!g_mods.zip.empty()) mods_picked(std::wstring(g_mods.zip));
     if (demo == L"running") g_su = SU_RUNNING, g_su_started = now_s() - 125, g_su_level = 4, g_su_n = 120, g_su_total = 342;
     if (demo == L"unpack") g_su = SU_RUNNING, g_su_started = now_s() - 40, g_su_level = 0, g_su_pct = 55;
     if (demo == L"failed") g_su = SU_FAILED, g_su_error = "В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли (прошивка не старее той, что нужна обновлению 2.0.2).";
