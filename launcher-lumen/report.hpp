@@ -13,6 +13,7 @@ struct Status {
     bool ok = false;          // the file was read and has a "state"
     std::string state;        // running, exited, crash, fatal, hang, device_lost
     std::string category;     // ACCESS_VIOLATION, OUT_OF_MEMORY, ...
+    std::string module;       // the DLL of a crash outside lumen.exe
     long long pid = 0;
     long long hang_ms = 0;    // how long the game has stalled, when state is hang
 };
@@ -22,10 +23,6 @@ Status parse_status(const std::string &json);
 
 // The runtime writes this many milliseconds of stall before the launcher takes a dump from outside.
 constexpr long long kHangDumpMs = 20000;
-
-// True when the launcher should offer a report after the game ended with this status.
-// A game that ended with state "running" did not write its own end (killed, power off, Job closed).
-bool offer_after_exit(const Status &s);
 
 // True when the launcher should write hang.dmp now: state hang for kHangDumpMs and the player agreed to dumps.
 bool take_hang_dump(const Status &s, bool dump_consent);

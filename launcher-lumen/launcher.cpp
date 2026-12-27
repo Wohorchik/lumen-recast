@@ -14,6 +14,7 @@
 //   --base/--update/--keys <file>, --dlc <file>, --ooz, --autosetup   the setup screen's files; --autosetup starts it, --headless setup runs it
 //   --demo running|unpack|failed|done   the setup screen in that state (screenshots)
 //   --demo update-idle|check|found|download|nokey|offline|back|damaged|done   the start screen's update panel in that state
+//   --demo crash-internal|driver|memory|hang|cut|sent   the window that says why the game ended (screenshots)
 //   --pos <X>,<Y>         open the window at this screen position (tests keep it off the player's monitor)
 //   --script <file>       drive the screens off screen (no window; the player's mouse and focus are not touched); needs
 //                         --dir with a copy of the game folder. Lines: click X Y, text <chars>, wheel X Y <steps>, wait <frames>,
@@ -42,6 +43,7 @@
 #include "backends/imgui_impl_win32.h"
 #include "backup.hpp"
 #include "cmdline.hpp"
+#include "crash_explain.hpp"
 #include "ini.h"
 #include "input_bindings.hpp"
 #include "pad_capture.hpp"
@@ -1080,6 +1082,7 @@ static bool button(const char *label, bool primary, float width, float height = 
 
 enum Screen { S_START, S_SETTINGS, S_SETUP };
 static void report_controls(ImVec2 size, float s);   // the start screen's report button and dump switch (below)
+static void crash_window(ImVec2 size, float s);      // why the game ended (below, with the reports)
 static Screen g_screen = S_START;
 static int g_page = P_MAIN;
 static std::string g_message;   // one line under the buttons: errors and results
@@ -2614,6 +2617,7 @@ static void frame(ImVec2 size, float s) {
         if (!g_run.running) report_controls(size, s), update_controls(s);
     } else if (g_screen == S_SETUP) screen_setup(size, s);
     else screen_settings(size, s);
+    crash_window(size, s);
     ImGui::End();
 }
 
@@ -2675,34 +2679,158 @@ static void mark_offered(const std::wstring &session) {
     if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
 }
 
-// Asks the player and, on yes, builds the report and offers to open its folder.
-static void ask_and_build(HWND owner, const std::wstring &session, const std::wstring &question) {
-    if (message_box(owner, question.c_str(), L"Lumen Recast", MB_YESNO | MB_ICONQUESTION) != IDYES) return;
-    std::wstring why;
-    std::wstring zip = build_report(session, report::dump_consent(g_game.dir) ? L"extended" : L"standard", &why);
-    if (zip.empty()) {
-        message_box(owner, why.c_str(), L"Lumen Recast: отчёт не собран", MB_OK | MB_ICONWARNING);
-        return;
-    }
-    std::wstring text = L"Отчёт сохранён:\n" + zip + L"\n\nОткрыть папку с отчётами?";
-    if (message_box(owner, text.c_str(), L"Lumen Recast", MB_YESNO | MB_ICONINFORMATION) == IDYES)
-        open_path((g_game.dir + L"\\reports").c_str());
+// The window that says why the game ended (crash_explain.hpp) and packs the report. It is drawn by the launcher
+// itself, so nothing that runs the game without the launcher (the test runs) ever waits on it.
+struct CrashWindow {
+    bool open = false;
+    explain::Kind kind = explain::NONE;
+    std::string code;            // "ACCESS_VIOLATION · nvoglv64.dll", for the developer
+    std::wstring session, log;   // log: the game's log of that run, "" for an earlier start
+    std::wstring zip;
+    std::string error;
+    int build_in = 0;            // frames until the report is built, so that "Собираю отчёт" is seen first
+};
+static CrashWindow g_crash;
+
+static void crash_open(explain::Kind kind, const std::string &code, const std::wstring &session,
+                       const std::wstring &log) {
+    g_crash = CrashWindow();
+    g_crash.open = true;
+    g_crash.kind = kind;
+    g_crash.code = code;
+    g_crash.session = session;
+    g_crash.log = log;
 }
 
-// After the game ended: a state other than exited means a crash, a hang the runtime saw, or (running) a game that
-// was cut off without writing its end.
-static void offer_after_game(HWND h) {
-    if (g_run.session.empty()) return;
-    report::Status st = report::parse_status(read_text(g_run.session + L"\\status.json"));
+// The last FATAL line of a log, from its last 64 KiB.
+static std::string log_fatal_line(const std::wstring &path) {
+    std::string out;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return out;
+    LARGE_INTEGER size = {}, from = {};
+    if (GetFileSizeEx(f, &size) && size.QuadPart > 65536) from.QuadPart = size.QuadPart - 65536;
+    SetFilePointerEx(f, from, nullptr, FILE_BEGIN);
+    char buf[4096];
+    DWORD got = 0;
+    while (out.size() < 1024 * 1024 && ReadFile(f, buf, sizeof buf, &got, nullptr) && got) out.append(buf, got);
+    CloseHandle(f);
+    return explain::fatal_line(out);
+}
+
+// After the game ended: opens the window unless it ended normally.
+static void offer_after_game() {
+    report::Status st;
+    if (!g_run.session.empty()) st = report::parse_status(read_text(g_run.session + L"\\status.json"));
+    explain::Ending e;
+    e.has_status = st.ok;
+    e.state = st.state;
+    e.category = st.category;
+    e.module = st.module;
+    e.fatal_line = log_fatal_line(g_run.log);
+    e.exit_code = g_run.code;
+    explain::Kind kind = explain::classify(e);
     report::log_line(g_game.dir, "game ended, session " + narrow(g_run.session) + ", state " +
-                                     (st.ok ? st.state : std::string("none")));
-    if (!report::offer_after_exit(st) || file_exists(g_run.session + L"\\offered")) return;
-    mark_offered(g_run.session);
-    std::wstring q = st.state == "running"
-        ? L"Прошлый запуск завершился неожиданно (игра не записала конец). Собрать отчёт?"
-        : L"Игра завершилась с ошибкой (" + widen(st.category.empty() ? st.state : st.category) +
-              L"). Собрать отчёт?";
-    ask_and_build(h, g_run.session, q);
+                                     (st.ok ? st.state : std::string("none")) + ", exit " + std::to_string(g_run.code) +
+                                     ", window " + std::to_string((int)kind));
+    if (kind == explain::NONE) return;
+    if (!g_run.session.empty()) {
+        if (file_exists(g_run.session + L"\\offered")) return;
+        mark_offered(g_run.session);
+    }
+    std::string code = st.category.empty() ? st.state : st.category;
+    if (!st.module.empty()) code += " · " + st.module;
+    if (!st.ok) {
+        char hex[32];
+        snprintf(hex, sizeof hex, "0x%08lX", (unsigned long)g_run.code);
+        code = hex;
+    }
+    crash_open(kind, code, g_run.session, g_run.log);
+}
+
+static void crash_window(ImVec2 size, float s) {
+    if (!g_crash.open) return;
+    if (g_crash.build_in && !--g_crash.build_in) {
+        std::wstring why;
+        g_crash.zip = build_report(g_crash.session, report::dump_consent(g_game.dir) ? L"extended" : L"standard", &why);
+        g_crash.error = g_crash.zip.empty() ? narrow(why) : std::string();
+    }
+    const char *id = "##crash";
+    if (!ImGui::IsPopupOpen(id)) ImGui::OpenPopup(id);
+    const float w = std::min(620 * s, size.x - 32 * s);
+    ImGui::SetNextWindowPos(ImVec2(size.x * 0.5f, size.y * 0.5f), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(w, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(26 * s, 22 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_PopupBorderSize, std::max(1.0f, s));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1, 1, 1, 0.14f));
+    if (ImGui::BeginPopupModal(id, nullptr,
+                               ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings)) {
+        auto line = [](ImFont *f, const std::string &t, ImU32 c) {
+            ImGui::PushFont(f);
+            ImGui::PushStyleColor(ImGuiCol_Text, ImColor(c).Value);
+            ImGui::TextWrapped("%s", t.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+        };
+        const explain::Text t = explain::text(g_crash.kind);
+        line(f_head, t.head, C_BAD);
+        line(f_body, t.advice, C_INK);
+        if (!g_crash.code.empty()) line(f_small, "Код для разработчика: " + g_crash.code, C_DIM);
+        ImGui::Spacing();
+        if (!g_crash.zip.empty()) {
+            line(f_small, "Отчёт сохранён: " + narrow(g_crash.zip), C_OK);
+            line(f_small, "Он никуда не отправлен. Приложите этот файл, когда будете писать о проблеме.", C_DIM);
+        } else if (g_crash.build_in) {
+            line(f_small, "Собираю отчёт…", C_INK);
+        } else {
+            if (!g_crash.error.empty()) line(f_small, g_crash.error, C_WARN);
+            line(f_small,
+                 report::dump_consent(g_game.dir)
+                     ? "В архив попадут журналы, сведения о компьютере и дамп памяти игры (в нём могут быть фрагменты "
+                       "её данных). Сохранений, ключей и файлов игры там нет. Само ничего не отправляется."
+                     : "В архив попадут журналы и сведения о компьютере. Сохранений, ключей и файлов игры там нет. "
+                       "Само ничего не отправляется.",
+                 C_DIM);
+        }
+        ImGui::Spacing();
+        ImGui::PushFont(f_status);
+        const float gap = ImGui::GetStyle().ItemSpacing.x, third = (ImGui::GetContentRegionAvail().x - 2 * gap) / 3;
+        bool close = false;
+        if (g_crash.session.empty()) ImGui::BeginDisabled();
+        if (!g_crash.zip.empty()) {
+            if (button("Открыть папку", true, third)) open_path((g_game.dir + L"\\reports").c_str());
+        } else if (button("Собрать отчёт", true, third) && !g_crash.build_in) {
+            g_crash.build_in = 3;
+        }
+        if (g_crash.session.empty()) ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (g_crash.log.empty()) ImGui::BeginDisabled();
+        if (button("Открыть журнал", false, third)) open_path(g_crash.log.c_str());
+        if (g_crash.log.empty()) ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (button("Закрыть", false, third) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close = true;
+        ImGui::PopFont();
+        if (close) {
+            g_crash.open = false;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
+}
+
+// --demo crash-<kind>: that window, for screenshots.
+static void crash_demo(const std::wstring &what) {
+    explain::Kind k = explain::INTERNAL;
+    std::string code = "ACCESS_VIOLATION";
+    if (what == L"driver") k = explain::GPU_DRIVER, code = "ACCESS_VIOLATION · nvoglv64.dll";
+    if (what == L"memory") k = explain::MEMORY, code = "OUT_OF_MEMORY";
+    if (what == L"hang") k = explain::HANG, code = "hang";
+    if (what == L"cut") k = explain::CUT_OFF, code = "running";
+    crash_open(k, code, L"demo", L"demo");
+    if (what == L"sent") g_crash.zip = L"C:\\Games\\LumenRecast\\reports\\report-20261227-120000.zip";
 }
 
 // At start: a session whose status still says running while no such process is alive was cut off (power, a killed
@@ -2733,7 +2861,7 @@ static void offer_stale_sessions(const std::wstring &dir) {
     } while (FindNextFileW(find, &fd));
     FindClose(find);
     if (newest.empty()) return;
-    ask_and_build(nullptr, newest, L"Прошлый запуск Lumen Recast завершился неожиданно. Собрать отчёт?");
+    crash_open(explain::CUT_OFF, "", newest, L"");
     mark_offered(newest);
 }
 
@@ -2834,7 +2962,7 @@ static LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         load_model();   // the F1 menu and F11 may have changed lumen.ini during play
         ShowWindow(h, SW_SHOW);
         SetForegroundWindow(h);
-        offer_after_game(h);
+        offer_after_game();
         return 0;
     case WM_SYSCOMMAND:
         if ((w & 0xfff0) == SC_KEYMENU) return 0;
@@ -2984,6 +3112,8 @@ static int run_headless(const std::wstring &what, const std::wstring &result) {
             out += "play ok " + narrow(g_run.log) + "\n";
             wait_all();
             out += std::string("exit ") + std::to_string(g_run.code) + (g_run.in_job ? " job" : " nojob") + "\n";
+            offer_after_game();   // decides and logs; headless draws nothing
+            if (g_crash.open) out += std::string("ended ") + explain::text(g_crash.kind).head + "\n";
         }
     }
     if (!rc && what == L"setup") {
@@ -3113,6 +3243,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (demo == L"unpack") g_su = SU_RUNNING, g_su_started = now_s() - 40, g_su_level = 0, g_su_pct = 55;
     if (demo == L"failed") g_su = SU_FAILED, g_su_error = "В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли (прошивка не старее той, что нужна обновлению 2.0.2).";
     if (demo == L"done") g_su = SU_DONE;
+    if (demo.compare(0, 6, L"crash-") == 0) crash_demo(demo.substr(6));
     if (demo.compare(0, 7, L"update-") == 0) update_demo(demo.substr(7));
     else if (!shot.empty() || !script.empty()) update_news(true);   // a test leaves the file for the player
     if (!shot.empty()) return screenshot(shot, sw, sh, page, section, shot_scale);
