@@ -445,7 +445,7 @@ static uint64_t za_world_step(uint64_t display_ns) {
     if (dyn && dns > 0 && dns <= 100000000ll && !flag) {   // above 0.1 s: a load, not the frame rate
         double dt = (double)dns * 1e-9;
         smooth = smooth > 0 ? dt * 0.05 + smooth * 0.95 : dt;
-        fps = (int)floor(1.0 / smooth);
+        fps = (int)floor(1.0 / smooth + 0.01);   // an exact 40 must not read as 39
         if (!slow && fps < 57) slow = 1;
         else if (slow && fps > 59) slow = 0;
         if (slow) {
