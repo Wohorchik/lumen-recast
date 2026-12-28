@@ -23,7 +23,7 @@ static PlatMutex g_lock = PLAT_MUTEX_INIT;
 // the debug messenger. The newest AB_N events stay in a ring written without a lock (one atomic add each), so a device
 // fault names the object behind its address and whether it was unbound before the fault, which is memory freed while
 // a submission still used it. One event per image, buffer or memory block made or freed, none per draw.
-// TOTK_ADDR_REPORT=0 turns it off.
+// TOTK_ADDR_REPORT=0 turns it off; on AMD it is off unless =1 (create_device).
 #define AB_N (1u << 15)
 typedef struct { uint64_t seq, base, size, handle, issued, done; int32_t type; uint32_t unbind; } AbEvent;
 static AbEvent *ab_ring;
@@ -339,7 +339,12 @@ static int create_device(void) {
     }
     // The GPU address map for device faults (ab_record), with the messenger made for it
     int has_abr = 0;
-    if (ab_want && has_ext(ep, ne, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
+    // Off on AMD unless TOTK_ADDR_REPORT=1: the report turns on the driver's memory event handler (one device-wide lock,
+    // walks of every live allocation), and each frame cost more the longer one played, 17 to 140 ms on an RX 9060 XT
+    // (PokeZ-ARecomp 15b1bae, MIT, Hexveil404).
+    const char *ar = cfg_get("TOTK_ADDR_REPORT");
+    int ab_amd_off = g_vk.props.vendorID == 0x1002 && !(ar && !strcmp(ar, "1"));
+    if (ab_want && !ab_amd_off && has_ext(ep, ne, VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME)) {
         has_abr = 1;
         ext[n_ext++] = VK_EXT_DEVICE_ADDRESS_BINDING_REPORT_EXTENSION_NAME;
         CHAIN(abr, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ADDRESS_BINDING_REPORT_FEATURES_EXT);
@@ -410,6 +415,7 @@ static int create_device(void) {
     rt_log("vk: GPU address map for device faults: %s",
            has_abr && c->abr.reportAddressBinding ? "on (VK_EXT_device_address_binding_report; TOTK_ADDR_REPORT=0 turns it off)"
            : !ab_want ? "off (TOTK_ADDR_REPORT=0 or no VK_EXT_debug_utils)"
+           : ab_amd_off ? "off on AMD (TOTK_ADDR_REPORT=1 turns it on)"
                       : "unavailable (no VK_EXT_device_address_binding_report)");
     g_vk.has_buffer_device_address = c->f12.bufferDeviceAddress;
     g_vk.has_draw_indirect_count = c->f12.drawIndirectCount;
