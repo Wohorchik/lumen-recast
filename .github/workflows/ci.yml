@@ -51,6 +51,10 @@ jobs:
         run: |
           clang -O2 -Wall -Wno-bitwise-instead-of-logical -I runtime tests/za_blocks_check.c -o /tmp/za_blocks_check
           /tmp/za_blocks_check
+      - name: One-frame empty indirect draws (runtime/flicker_blip.h) on made-up frames
+        run: |
+          clang -O2 -Wall -I runtime tests/flicker_blip_check.c -o /tmp/flicker_blip_check
+          /tmp/flicker_blip_check
 
   gpu-portability:
     name: GPU portability checks (no GPU)

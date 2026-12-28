@@ -29,6 +29,7 @@
 #include "vk_exec.h"
 #include "vk_targets.h"
 #include "vk_dlaa.h"
+#include "vk_flicker.h"
 
 #define WEAK __attribute__((weak))
 #define CALL_DEPTH 8
@@ -782,6 +783,7 @@ void vk_exec_pass_end(VkExec *ex) {
     for (int i = 0; i < 8; i++)
         if (ex->color[i].image) vk_texture_gpu_written(ex->color[i].tex), tfr_note(&ex->color[i], stamp);
     if (ex->depth.image) vk_texture_gpu_written(ex->depth.tex), tfr_note(&ex->depth, stamp), shape_note(&ex->depth, stamp);
+    if (vk_flicker_on()) vk_flicker_pass_end(ex);
 }
 
 VkCommandBuffer vk_exec_inline_begin(int *reopen) {
@@ -1071,6 +1073,7 @@ int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t 
         walk(ex, nvn_op_first(handles[i]), 0);
     }
     vk_exec_pass_end(ex);
+    if (vk_flicker_on()) vk_flicker_submit_end(ex);
     x_here = 0;
     vk_exec_oq_flush();   // the occlusion segments this submission queued
     if (ex->recorded) vk_exec_barrier(ex);   // later submissions see this one's writes
