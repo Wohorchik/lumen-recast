@@ -255,6 +255,10 @@ static void flick_feed(int32_t dx, int32_t dy, uint64_t now) {
 void input_direct_mouse_sample(int enabled, int32_t *dx, int32_t *dy) {
     plat_mutex_lock(&lock);
     enabled = enabled && !g_block && !g_menu;
+    if (g_block || g_menu) {   // motion made over a menu must not turn the camera afterwards
+        int32_t x, y;
+        ikb_mouse_take(&x, &y);
+    }
     *dx = script_mouse[0]; *dy = script_mouse[1];
     script_mouse[0] = script_mouse[1] = 0;
     if (!enabled) { *dx = *dy = 0; }
@@ -675,10 +679,11 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
             ph.pad_dead[1] = stick_dead_get(1);
         }
         int fg = ikb_foreground();
+        static int was_captured;
+        if (!fg) was_captured = 0;   // the click that brings the window back is not the game's
         if (fg) {
             // Mouse buttons count only while the cursor is captured, and a button already held when the capture began
             // (the click that refocused the window) is ignored until it is released.
-            static int was_captured;
             static uint8_t mouse_ignore[KEY_COUNT];
             int cap = ikb_captured();
             ph.keys_on = 1;

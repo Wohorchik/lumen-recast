@@ -86,6 +86,16 @@ static int za_on;        // Z-A 2.0.2 (set before the guest runs)
 static int za_highfps;   // TOTK_ZA_HIGHFPS=1 on Z-A 2.0.2 (experimental): the frame limit may go above 60
 static double za_effective_hz(double requested);
 
+// TOTK_ZA_DYNSTEP (default on): the Z-A world step follows the frame rate below 60.
+static int za_dynstep(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = cfg_get("TOTK_ZA_DYNSTEP");
+        on = !(e && !strcmp(e, "0"));
+    }
+    return on;
+}
+
 void frame_step_init(void) {
     int fps60 = rt_patch_set("fps60"), realtime = rt_patch_set("realtime"), cloth = rt_patch_set("cloth");
     if (realtime < 0) {
@@ -202,7 +212,12 @@ uint64_t frame_step_present_period_ns(int interval) {
         double hz = za_present_hz();
         if (hz > 60.5) return (uint64_t)(1e9 / hz + 0.5);
     }
-    return (interval > 0 ? (uint64_t)interval : 1ull) * 1000000000ull / 60ull;
+    uint64_t period = (interval > 0 ? (uint64_t)interval : 1ull) * 1000000000ull / 60ull;
+    if (za_on && za_dynstep()) {   // 40 and 45: without the step following, the game would run slow
+        frame_limit_live();
+        period = za_limit_period(period, limit_hz);
+    }
+    return period;
 }
 
 // The frame rate the limit gives, for the performance overlay: the setting, the monitor's rate for "display", 60 at
@@ -412,10 +427,9 @@ static uint64_t za_world_step(uint64_t display_ns) {
         smooth = 0;
         return 0;
     }
-    static int dyn = -1, slow;   // dyn: TOTK_ZA_DYNSTEP; slow: inside the under-57 fps band (hysteresis 57 / 59)
+    static int dyn = -1, slow;   // dyn: za_dynstep(); slow: inside the under-57 fps band (hysteresis 57 / 59)
     if (dyn < 0) {
-        const char *e = cfg_get("TOTK_ZA_DYNSTEP");
-        dyn = !(e && !strcmp(e, "0"));
+        dyn = za_dynstep();
         rt_log("frame rate: Z-A world step: TOTK_ZA_DYNSTEP=%d", dyn);
     }
     static int nlog;
@@ -424,7 +438,8 @@ static uint64_t za_world_step(uint64_t display_ns) {
     za_flag_now = flag;
     int64_t dns = last_ns ? (int64_t)(display_ns - last_ns) : 0;
     last_ns = display_ns;
-    uint64_t period = ZA_NS60;
+    // Nominal: 1/60, or the 40 / 45 limit's period, also while the flag is up (the frames keep that pace).
+    uint64_t period = dyn ? za_limit_period(ZA_NS60, limit_hz) : ZA_NS60;
     int fps = 60;
     double hz = za_present_hz();
     if (hz > 60.5) {   // TOTK_ZA_HIGHFPS above 60: the step follows the real time, the debt is made up (up to a second)
@@ -452,7 +467,7 @@ static uint64_t za_world_step(uint64_t display_ns) {
     if (dyn && dns > 0 && dns <= 100000000ll && !flag) {   // above 0.1 s: a load, not the frame rate
         double dt = (double)dns * 1e-9;
         smooth = smooth > 0 ? dt * 0.05 + smooth * 0.95 : dt;
-        fps = (int)floor(1.0 / smooth);
+        fps = (int)floor(1.0 / smooth + 0.01);   // an exact 40 must not read as 39
         if (!slow && fps < 57) slow = 1;
         else if (slow && fps > 59) slow = 0;
         if (slow) {

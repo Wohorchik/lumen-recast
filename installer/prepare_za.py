@@ -382,7 +382,8 @@ def prepare(a, root):
         return fail(root, MISSING, 'Файлы игры не читаются. Укажите обновление 2.0.2 ещё раз.')
 
     out.mkdir(parents=True, exist_ok=True)
-    (out / READY_MARKER).unlink(missing_ok=True)   # a rerun starts unready until the build succeeds again
+    if not a.check_only:
+        (out / READY_MARKER).unlink(missing_ok=True)   # a rerun starts unready until the build succeeds again
     expected = za_check.write_local_expected(exefs, out / 'expected-local.json')
     print(f'prepare: 2.0.2 confirmed; local module hashes in {expected}')
     if a.check_only:
@@ -468,7 +469,10 @@ def prepare(a, root):
     # The unpacked NSPs are large and only the extraction needed them.
     if work.is_dir():
         for p in work.glob('*.unpacked.nsp'):
-            p.unlink(missing_ok=True)
+            try:
+                p.unlink(missing_ok=True)
+            except OSError as e:   # held by an antivirus scan: the game is built all the same
+                print(f'prepare: could not remove {p.name}: {e}', file=sys.stderr)
     # The marker is written only after a successful build, so an old lumen.exe left in --out never counts as ready.
     (out / READY_MARKER).write_text('ready\n', encoding='utf-8')
     print(f'prepare: ready in {out}')
