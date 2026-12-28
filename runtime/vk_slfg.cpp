@@ -334,7 +334,11 @@ static void markers_no_inputs(sl::ViewportHandle vp) {
         o.mode = sl::DLSSGMode::eOff;
         keep_resources(o);
         r = slDLSSGSetOptions(vp, o);
-        if (r != sl::Result::eOk) fg_fail("slDLSSGSetOptions (off)", r);
+        if (r != sl::Result::eOk) {   // still on: the next frame without inputs tries again
+            fg_fail("slDLSSGSetOptions (off)", r);
+            F.options_set = 0;
+            return;
+        }
         F.on = 0, F.options_set = 0;
         F.log_paused++;
         if (F.paused++ < 4) rt_log("framegen: paused for a frame without inputs");
@@ -359,8 +363,13 @@ extern "C" void slfg_frame(VkCommandBuffer cb, const SlfgFrame *f) {
         o.numFramesToGenerate = (uint32_t)(F.mult - 1);
         o.mvecDepthWidth = f->rw, o.mvecDepthHeight = f->rh, o.colorWidth = f->ow, o.colorHeight = f->oh;
         r = slDLSSGSetOptions(vp, o);
-        if (r != sl::Result::eOk) fg_fail("slDLSSGSetOptions", r);
-        else rt_log("framegen: DLSS-G on, %d presented frames per rendered one; inputs %ux%u, picture %ux%u", F.mult,
+        if (r != sl::Result::eOk) {   // not confirmed: ask again with the next frame's inputs
+            fg_fail("slDLSSGSetOptions", r);
+            F.options_set = 0;
+            markers_no_inputs(vp);
+            return;
+        }
+        rt_log("framegen: DLSS-G on, %d presented frames per rendered one; inputs %ux%u, picture %ux%u", F.mult,
                     f->rw, f->rh, f->ow, f->oh);
         F.options_set = 1, F.on = 1, F.ow = f->ow, F.oh = f->oh, F.rw = f->rw, F.rh = f->rh;
     }
