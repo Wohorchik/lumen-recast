@@ -133,6 +133,7 @@ void gfx_shader_prewarm(const uint8_t (*iids)[32], size_t n, const GfxShader **o
     for (size_t i = 0; i < n; i++) out[i] = &sh[iids[i][0] | iids[i][1] << 8];
 }
 void gfx_shader_record_flush(int force) { (void)force; }
+int gfx_shader_write_drain(uint32_t max_ms) { (void)max_ms; return 1; }
 uint32_t plat_cpu_usable(void) { return 1; }
 PlatThread *plat_thread_new(void (*fn)(void *), void *arg, const char *name) { (void)fn, (void)arg, (void)name; return NULL; }
 int plat_thread_spawn(void (*fn)(void *), void *arg, const char *name, size_t stack) { (void)fn, (void)arg, (void)name, (void)stack; return 0; }
