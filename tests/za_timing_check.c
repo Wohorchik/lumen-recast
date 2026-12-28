@@ -80,6 +80,33 @@ int main(void) {
         CHECK(za_high_step(&b, 1, 1, 200000000, nom) == nom && !b.behind, "a gap over 0.1 s is a load");
         CHECK(za_high_step(&b, 1, 1, 0, nom) == nom, "no measure");
     }
+    // ladders: which rates a hold changes, and the world step around a hold at 40 and 45
+    {
+        CHECK(za_ladder_own_rate(30) && za_ladder_own_rate(59.94) && za_ladder_own_rate(60) && za_ladder_own_rate(57), "30 and 60 are own");
+        CHECK(!za_ladder_own_rate(40) && !za_ladder_own_rate(45) && !za_ladder_own_rate(50) && !za_ladder_own_rate(120), "40, 45, 50, 120 are not");
+        static const int same[] = {0, 30, 57, 60, 90, 120, 144};
+        for (int i = 0; i < 7; i++) CHECK(za_ladder_limit(same[i], 1) == same[i], "limit %d: a hold leaves it", same[i]);
+        CHECK(za_ladder_limit(31, 1) == 60 && za_ladder_limit(56, 1) == 60, "31 and 56 are held");
+        for (int limit = 40; limit <= 45; limit += 5) {
+            CHECK(za_ladder_limit(limit, 0) == limit, "no climb, limit %d", limit);
+            uint64_t slow = za_limit_period(ZA_T_NS60, limit), held = za_limit_period(ZA_T_NS60, za_ladder_limit(limit, 1));
+            CHECK(slow > ZA_T_NS60 && held == ZA_T_NS60, "%d: pacer %llu, held %llu", limit, (unsigned long long)slow, (unsigned long long)held);
+            ZaFollow f = {0, 0};
+            int fps;
+            for (int i = 0; i < 100; i++) za_follow_step(&f, (int64_t)slow, slow, &fps);
+            CHECK(fps == limit, "%d: measured %d", limit, fps);
+            za_follow_seed(&f, 60);   // the hold starts; the first frame still has the old length
+            CHECK(za_follow_step(&f, (int64_t)slow, held, &fps) == ZA_T_NS60, "%d: first held frame", limit);
+            for (int i = 0; i < 180; i++) CHECK(za_follow_step(&f, ZA_T_NS60, held, &fps) == ZA_T_NS60, "%d: held step at frame %d", limit, i);
+            za_follow_seed(&f, limit);   // the hold ends
+            uint64_t st = za_follow_step(&f, ZA_T_NS60, slow, &fps);
+            CHECK(llabs((long long)st - (long long)slow) < 700000, "%d: first step after the hold %llu", limit, (unsigned long long)st);
+        }
+        ZaFollow f = {0, 0};   // a load forgets the measure
+        int fps;
+        za_follow_seed(&f, 45);
+        CHECK(za_follow_step(&f, 200000000, ZA_T_NS60, &fps) == ZA_T_NS60 && !f.slow && f.smooth == 0 && fps == 60, "a load");
+    }
     // timeline: one update advances 1.0 (s1 = frame time, s2 = 0.5: by time 0.5*... not matching), at 120 Hz it must advance half
     float nt;
     CHECK(za_timeline_scale(10.0f, 11.0f, 0.0166667f, 0.5f, 8333333ull, ZA_T_NS60, &nt) && fabsf(nt - 10.5f) < 1e-4f, "timeline 120 Hz: %g", nt);

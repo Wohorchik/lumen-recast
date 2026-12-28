@@ -628,8 +628,6 @@ static void rows_experimental(void) {
         cfg_set("TOTK_FPS_LIMIT", "60");
         cfg_save();
     }
-    bool ladder = cfg_bool("TOTK_ZA_LADDER60");
-    if (!cfg_bool("TOTK_ZA_HIGHFPS") && !ladder) opt_disable_next(UI_MENU_LADDER60_NEEDS);
     opt_toggle("TOTK_ZA_LADDER60", UI_MENU_LADDER60, UI_MENU_LADDER60_DESC);
     static const UiTextId scene[] = {UI_MENU_OFF, UI_MENU_SCENE_UPSCALER_FSR3};
     if (!cfg_bool("TOTK_DLAA") && !strcmp(cfg_value("TOTK_SCENE_UPSCALER"), "off")) opt_disable_next(UI_MENU_NEEDS_DLAA);

@@ -72,6 +72,43 @@ static inline int za_climb_step(ZaClimb *s, const float *p) {
     return s->run >= 6;
 }
 
+// The world step under 60 (za_world_step): the smoothed real display interval (5% new, 95% old) takes over below 57 fps
+// and gives way again above 59.
+typedef struct { double smooth; int slow; } ZaFollow;   // smooth: seconds per frame, 0: no measure
+
+// The pacer's rate changed by itself (a ladder hold starts or ends): the measure starts from the new rate, not from
+// the old average, which would take about a second to follow.
+static inline void za_follow_seed(ZaFollow *s, int hz) {
+    s->smooth = 1.0 / hz;
+    s->slow = hz < 57;
+}
+
+// The step for a frame dns after the last one; period: the nominal one. *fps: the smoothed rate, 60 without a measure.
+static inline uint64_t za_follow_step(ZaFollow *s, int64_t dns, uint64_t period, int *fps) {
+    *fps = 60;
+    if (dns <= 0 || dns > 100000000ll) {   // above 0.1 s: a load, not the frame rate
+        s->smooth = 0;
+        s->slow = 0;
+        return period;
+    }
+    double dt = (double)dns * 1e-9;
+    s->smooth = s->smooth > 0 ? dt * 0.05 + s->smooth * 0.95 : dt;
+    *fps = (int)floor(1.0 / s->smooth + 0.01);   // an exact 40 must not read as 39
+    if (!s->slow && *fps < 57) s->slow = 1;
+    else if (s->slow && *fps > 59) s->slow = 0;
+    if (s->slow) {
+        period = *fps > 0 ? (uint64_t)(1e9 / *fps) : ZA_T_NS30;
+        if (period > ZA_T_NS30) period = ZA_T_NS30;
+    }
+    return period;
+}
+
+// Ladders (TOTK_ZA_LADDER60): 30 and 60 are the game's own rates (57 to 59 pace and step as 60).
+static inline int za_ladder_own_rate(double hz) { return hz <= 30.5 || (hz > 56.5 && hz <= 60.5); }
+
+// The frame limit while a climb is held: 60 instead of 31 to 56 (40, 45). Above 60 za_effective_hz holds the rate.
+static inline int za_ladder_limit(int limit_hz, int held) { return held && limit_hz > 30 && limit_hz < 57 ? 60 : limit_hz; }
+
 // The NPC animation gate B: the accumulated time + dt, clamped to 1 s; the returned bits have bit 32 set.
 static inline uint64_t za_gate_b_result(float acc, float dt) {
     float t = acc + dt;
