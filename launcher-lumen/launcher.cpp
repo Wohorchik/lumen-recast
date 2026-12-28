@@ -146,7 +146,8 @@ static std::wstring exe_dir() {
 
 // ---------------------------------------------------------------------------------------------------- settings model
 
-enum Kind { K_BOOL, K_CHOICE, K_INT, K_FLOAT, K_PATH, K_FIXED };
+// K_MOD: a checkbox for a mod the launcher makes itself; its state is the mod folder and mods_disabled, not a key.
+enum Kind { K_BOOL, K_CHOICE, K_INT, K_FLOAT, K_PATH, K_FIXED, K_MOD };
 struct Choice {
     const char *value;
     Text label;
@@ -243,6 +244,10 @@ static Item g_items[] = {
      {"Добавляет кадры для плавности. Нужны RTX 40 и новее и файлы sl.*.dll, nvngx_dlssg.dll рядом с игрой (не входят в поставку). Применяется после перезапуска.",
      "Adds frames for smoother motion. Needs an RTX 40 card or newer and sl.*.dll and nvngx_dlssg.dll next to the game (not included). Applies after a restart."},
      CH(kFramegen), 0, 0, "0"},
+    {"far_houses", "mods", P_GFX, K_MOD, {"Чёткие дальние дома", "Sharp distant buildings"},
+     {"Дома вдали чётче (до 400 м), но редкие просадки кадров могут стать глубже. Мод делается из ваших файлов игры.",
+     "Distant buildings look sharper (up to 400 m), but the rare frame drops can get deeper. The mod is made from your own game files."},
+     nullptr, 0, 0, 0, "0"},
     {"perf_overlay", "display", P_GFX, K_CHOICE, {"Счётчик кадров", "Frame counter"}, {"F10 в игре переключает.",
                 "F10 in the game toggles it."},
      CH(kOverlay), 0, 0, "off"},
@@ -394,6 +399,76 @@ static void check_files() {
     g.has_dlss = g.has_dlss_dll && g.has_nvidia;
 }
 
+// ---------------------------------------------------------------------------------------------------- far houses mod
+// tools/make_za_far_houses.py writes mods\ZA-Far-Houses from the player's RomFS; it owns the default distance. The
+// checkbox is on when that folder is there and mods_disabled does not name it, so the F1 menu's switch shows here too.
+static const char *const kFarMod = "ZA-Far-Houses";
+static std::string read_text(const std::wstring &path);
+
+static std::wstring far_tool() { return exe_dir() + L"\\tools\\make_za_far_houses.py"; }
+
+static bool far_houses_on() {
+    std::string off;
+    g_game.ini.get("mods_disabled", &off);
+    return !list_has(off, kFarMod) &&
+           file_exists(path_setting("mods_dir", L"mods") + L"\\" + widen(kFarMod) + L"\\far-houses.json");
+}
+
+static void far_houses_disable(IniFile &ini, bool disable) {
+    std::string off;
+    ini.get("mods_disabled", &off);
+    if (list_has(off, kFarMod) == disable) return;
+    off = list_with(off, kFarMod, disable);
+    if (off.empty()) ini.unset("mods_disabled");
+    else ini.set("mods_disabled", off, "mods");
+}
+
+static const char *far_houses_missing() {   // why the checkbox cannot be switched on, or null
+    if (!file_exists(far_tool()) || !file_exists(exe_dir() + L"\\python\\python.exe"))
+        return tr("нет нужных файлов рядом с лаунчером", "not in this build");
+    if (!file_exists(g_game.dir + L"\\ooz\\ooz.pyd")) return tr("нужен ooz (ставится при установке)", "needs ooz (installed by the setup)");
+    return nullptr;
+}
+
+// The environment without TOTK_*: lumen.ini is the one place the settings come from.
+static std::vector<wchar_t> clean_env() {
+    std::vector<wchar_t> env;
+    wchar_t *block = GetEnvironmentStringsW();
+    for (wchar_t *p = block; *p; p += wcslen(p) + 1)
+        if (_wcsnicmp(p, L"TOTK_", 5)) env.insert(env.end(), p, p + wcslen(p) + 1);
+    FreeEnvironmentStringsW(block);
+    return env;
+}
+
+// Runs one of tools/*.py on the game folder with the bundled Python, its output in logs\<log>. True when it ended with 0.
+static bool run_tool(const std::wstring &script, const std::wstring &game_dir, const wchar_t *log_name,
+                     std::vector<wchar_t> &env) {
+    const std::wstring py = exe_dir() + L"\\python\\python.exe";
+    if (!file_exists(py) || !file_exists(script)) return false;
+    std::wstring cmd = L"\"" + py + L"\" -X utf8 \"" + script + L"\" --game-dir \"" + game_dir + L"\"";
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(0);
+    CreateDirectoryW((game_dir + L"\\logs").c_str(), nullptr);
+    SECURITY_ATTRIBUTES inherit = {sizeof inherit, nullptr, TRUE};
+    HANDLE log = CreateFileW((game_dir + L"\\logs\\" + log_name).c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
+                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    STARTUPINFOW si = {};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = si.hStdError = log;
+    PROCESS_INFORMATION pi = {};
+    DWORD code = 1;
+    if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
+                       env.data(), game_dir.c_str(), &si, &pi)) {
+        if (WaitForSingleObject(pi.hProcess, 60000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
+        else GetExitCodeProcess(pi.hProcess, &code);
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+    }
+    if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+    return code == 0;
+}
+
 static bool legacy_xbox_prompts() {
     std::string layout;
     return g_game.ini.get("pad_layout", &layout) && !_stricmp(layout.c_str(), "xbox_prompts");
@@ -436,6 +511,8 @@ static void load_model() {
             if (!strcmp(g_items[i].key, "output_res")) snprintf(g_items[i].buf, sizeof g_items[i].buf, "%s", "");
     }
     apply_lang();
+    for (int i = 0; i < kItemCount; i++)
+        if (g_items[i].kind == K_MOD) g_items[i].loaded = g_items[i].value = far_houses_on() ? "1" : "";
     check_files();
 }
 
@@ -455,6 +532,7 @@ static bool save_model(std::string *err) {
     g_game.ini = fresh;
     g_game.ini_ok = true;
     IniFile &ini = g_game.ini;
+    int houses = -1;   // the far houses checkbox: 1 switched on, 0 switched off, -1 untouched
     if (legacy_xbox_prompts()) {   // write out what cfg.c migrate reads the old line as, before the rows change it
         ini.set("pad_layout", "nintendo", "input");
         for (int i = 0; i < kItemCount; i++)
@@ -468,6 +546,11 @@ static bool save_model(std::string *err) {
             continue;
         }
         if (it.value == it.loaded) continue;
+        if (it.kind == K_MOD) {
+            houses = it.value == "1";
+            far_houses_disable(ini, !houses);
+            continue;
+        }
         if (it.value.empty()) ini.unset(it.key);
         else ini.set(it.key, it.value, it.section);
         if (!strcmp(it.key, "fps_limit") && (it.value == "30" || it.value == "40" || it.value == "45" || it.value == "60"))   // exact caps need FPS60 to match
@@ -496,11 +579,7 @@ static bool save_model(std::string *err) {
     else ini.unset("xlate");
     if (fallback_fonts_needed())
         ini.set("shared_fonts", "shared-fonts-fallback", "files");   // run.bat's choice, relative to the game folder
-    if (!ini.dirty()) {
-        load_model();   // nothing to write, but the F1 menu may have changed the file: show what it holds
-        return true;
-    }
-    if (!ini.save(g_game.ini_path)) {
+    if (ini.dirty() && !ini.save(g_game.ini_path)) {
         *err = tr("Не удалось записать ", "Could not write ") + narrow(g_game.ini_path) + tr(". Изменения остались в окне: снимите защиту с "
                "файла и нажмите «Сохранить» ещё раз.",
                 ". Your changes are still in the window: remove the file's write protection and press “Save” again.");
@@ -508,7 +587,22 @@ static bool save_model(std::string *err) {
         check_files();
         return false;
     }
-    load_model();
+    if (houses == 1) {   // after the save: the tool reads lumen.ini
+        std::vector<wchar_t> env = clean_env();
+        env.push_back(0);
+        if (!run_tool(far_tool(), g_game.dir, L"far-houses.log", env)) {
+            std::string why = read_text(g_game.dir + L"\\logs\\far-houses.log");
+            while (!why.empty() && (why.back() == '\n' || why.back() == '\r')) why.pop_back();
+            far_houses_disable(ini, true);
+            ini.save(g_game.ini_path);
+            load_model();
+            *err = std::string(tr("Чёткие дальние дома не включены, остальные настройки сохранены. Подробности в logs\\far-houses.log.",
+                                   "Sharp distant buildings is not switched on; the other settings are saved. Details in logs\\far-houses.log.")) +
+                   "\n" + why;
+            return false;
+        }
+    }
+    load_model();   // shows what the file holds now: the F1 menu may have changed it too
     return true;
 }
 
@@ -693,29 +787,12 @@ static std::string prepare_why(DWORD code) {
     return why;
 }
 
-// The Z-A move diamonds of a pad played by label follow the mods and the language (tools/make_za_places.py): renewed
-// before the game starts when they changed, else done at once. A failure never stops the start (logs\places.log).
-static void refresh_move_places(const std::wstring &game_dir, std::vector<wchar_t> &env) {
-    const std::wstring py = exe_dir() + L"\\python\\python.exe", script = exe_dir() + L"\\tools\\make_za_places.py";
-    if (!file_exists(py) || !file_exists(script)) return;
-    std::wstring cmd = L"\"" + py + L"\" -X utf8 \"" + script + L"\" --game-dir \"" + game_dir + L"\"";
-    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
-    buf.push_back(0);
-    SECURITY_ATTRIBUTES inherit = {sizeof inherit, nullptr, TRUE};
-    HANDLE log = CreateFileW((game_dir + L"\\logs\\places.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, &inherit,
-                             CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    STARTUPINFOW si = {};
-    si.cb = sizeof si;
-    si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = si.hStdError = log;
-    PROCESS_INFORMATION pi = {};
-    if (CreateProcessW(nullptr, buf.data(), nullptr, nullptr, TRUE, CREATE_UNICODE_ENVIRONMENT | CREATE_NO_WINDOW,
-                       env.data(), game_dir.c_str(), &si, &pi)) {
-        if (WaitForSingleObject(pi.hProcess, 60000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
-        CloseHandle(pi.hThread);
-        CloseHandle(pi.hProcess);
-    }
-    if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
+// Renewed before the game starts, a failure never stops the start: the Z-A move diamonds of a pad played by label,
+// which follow the mods and the language (logs\places.log), and the far houses mod when it is on (its distance may
+// have changed with an update). Both tools do nothing when nothing changed.
+static void refresh_game_files(const std::wstring &game_dir, std::vector<wchar_t> &env) {
+    run_tool(exe_dir() + L"\\tools\\make_za_places.py", game_dir, L"places.log", env);
+    if (far_houses_on()) run_tool(far_tool(), game_dir, L"far-houses.log", env);
 }
 static Item *profile_item();
 
@@ -817,12 +894,7 @@ static bool launch_game(std::string *err) {
         *err = tr("Не удалось создать лог ", "Could not create the log ") + narrow(g_run.log);
         return false;
     }
-    // The environment without TOTK_* (lumen.ini is the one place the settings come from).
-    std::vector<wchar_t> env;
-    wchar_t *block = GetEnvironmentStringsW();
-    for (wchar_t *p = block; *p; p += wcslen(p) + 1)
-        if (_wcsnicmp(p, L"TOTK_", 5)) env.insert(env.end(), p, p + wcslen(p) + 1);
-    FreeEnvironmentStringsW(block);
+    std::vector<wchar_t> env = clean_env();
     // The bundled Python for the first-start shader preparation (runtime/boot.c prep_splash_start).
     std::wstring py = exe_dir() + L"\\python\\python.exe";
     if (file_exists(py)) {
@@ -843,7 +915,7 @@ static bool launch_game(std::string *err) {
     }
     env.push_back(0);
     if (env.size() == 1) env.push_back(0);
-    refresh_move_places(g.dir, env);   // with the game's environment: the settings it will see
+    refresh_game_files(g.dir, env);   // with the game's environment: the settings it will see
 
     std::wstring exe = game_exe_in(g.dir);
     std::wstring cmd = L"\"" + exe + L"\"";
@@ -1523,6 +1595,19 @@ static void row_widget(Item &it, float s) {
             ImGui::PushFont(f_small);
             ImGui::TextColored(ImColor(C_WARN).Value, "%s", tr("Сохранения из старой папки будут не видны.",
                 "Saves from the old folder will not be visible."));
+            ImGui::PopFont();
+        }
+        break;
+    }
+    case K_MOD: {
+        bool on = it.value == "1";
+        const char *missing = far_houses_missing();
+        ImGui::BeginDisabled(missing && !on);
+        if (ImGui::Checkbox(on ? tr("Включено", "On") : tr("Выключено", "Off"), &on)) it.value = on ? "1" : "";
+        ImGui::EndDisabled();
+        if (missing) {
+            ImGui::PushFont(f_small);
+            ImGui::TextColored(ImColor(C_WARN).Value, "%s", missing);
             ImGui::PopFont();
         }
         break;

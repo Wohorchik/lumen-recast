@@ -172,3 +172,28 @@ bool IniFile::unset(const std::string &key) {
     dirty_ = dirty_ || changed;
     return changed;
 }
+
+static std::vector<std::string> split_list(const std::string &list) {
+    std::vector<std::string> out;
+    for (size_t at = 0; at <= list.size();) {
+        size_t end = list.find('|', at);
+        if (end == std::string::npos) end = list.size();
+        if (end > at) out.push_back(list.substr(at, end - at));
+        at = end + 1;
+    }
+    return out;
+}
+
+bool list_has(const std::string &list, const std::string &name) {
+    for (const std::string &n : split_list(list))
+        if (n == name) return true;
+    return false;
+}
+
+std::string list_with(const std::string &list, const std::string &name, bool in) {
+    std::string out;
+    for (const std::string &n : split_list(list))
+        if (n != name) out += (out.empty() ? "" : "|") + n;
+    if (in) out += (out.empty() ? "" : "|") + name;
+    return out;
+}

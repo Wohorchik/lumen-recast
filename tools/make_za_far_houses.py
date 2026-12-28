@@ -9,7 +9,7 @@ to <mods>/ZA-Far-Houses/.
 usage: make_za_far_houses.py --game-dir <game folder> [--distance METRES] [--dry-run]
        make_za_far_houses.py --game-dir <game folder> --restore [--dry-run]
   --game-dir  the folder of lumen.exe: the RomFS, ooz and the mods folder come from its lumen.ini.
-  --distance  200 to 1000, default 400. The unload distance keeps its margin over the load distance.
+  --distance  200 to 1000, default DISTANCE below. The unload distance keeps its margin over the load distance.
   --restore   removes the mod, only if every file in it is still the one this tool wrote.
 To switch the mod off without removing it, add ZA-Far-Houses to mods_disabled in lumen.ini (the F1 menu does that).
 Nothing is written if a scene, a number or another enabled mod is not what is expected. Run with the game closed.
@@ -30,6 +30,7 @@ from make_za_places import mod_roots, settings   # noqa: E402
 from za_trpfs import FB, Trpfs, fnv64   # noqa: E402
 
 MOD = 'ZA-Far-Houses'
+DISTANCE = 400   # metres: the one default, for the command line, the setup and the launcher
 STAMP = 'far-houses.json'
 OWNER = 'lumen-recast/make_za_far_houses'
 GROUP = 'trinity_ConditionalStreamingGroup'
@@ -216,7 +217,7 @@ def distance_value(value):
     return number
 
 
-def sync(game_dir, romfs=None, distance=400, dry_run=False, restore=False):
+def sync(game_dir, romfs=None, distance=DISTANCE, dry_run=False, restore=False):
     """Makes, renews or removes the mod of a game folder. Returns a line saying what happened; raises on a refusal."""
     game_dir = Path(game_dir).resolve()
     values = settings(game_dir)
@@ -259,7 +260,7 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--game-dir', type=Path, required=True)
     what = ap.add_mutually_exclusive_group()
-    what.add_argument('--distance', type=distance_value, default=400)
+    what.add_argument('--distance', type=distance_value, default=DISTANCE)
     what.add_argument('--restore', action='store_true')
     ap.add_argument('--dry-run', action='store_true')
     a = ap.parse_args(argv)

@@ -59,16 +59,18 @@ The one exception is `arc/data.trpfd`, the list of the files the game reads from
 ## Far houses (optional, made on your PC)
 
 Beyond 200 m the game shows a city block as one low-detail model. `tools/make_za_far_houses.py` raises that distance.
+The launcher does it with one checkbox, off by default: Settings, Graphics, *Чёткие дальние дома / Sharp distant buildings*.
+Switching it off there adds the mod to `mods_disabled`. The same tool can be run by hand.
 It writes a mod, `mods\ZA-Far-Houses`, from your own RomFS; no game file is shipped with the port. It needs ooz in the
 game folder (the setup downloads it with your consent). From the release folder, with the game closed:
 
 ```
-python\python.exe -X utf8 tools\make_za_far_houses.py --game-dir <game folder> --distance 400
+python\python.exe -X utf8 tools\make_za_far_houses.py --game-dir <game folder>
 ```
 
-`--distance` takes 200 to 1000 metres, `--dry-run` only lists what would change and `--restore` removes the mod.
+`--distance` takes 200 to 1000 metres (default 400), `--dry-run` only lists what would change and `--restore` removes the mod.
 Switch it off in the Mods tab like any other mod. It refuses to write when another enabled mod changes the same block
-scenes or repacks `arc/data.trpfs`. The setup writes it too when run with `installer/prepare_za.py --far-houses 400`.
+scenes or repacks `arc/data.trpfs`. The setup writes it too when run with `installer/prepare_za.py --far-houses`.
 A larger distance uses more memory; its cost in speed has not been measured on all routes.
 
 ## Code patches (ExeFS)

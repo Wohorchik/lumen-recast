@@ -39,5 +39,9 @@ private:
     bool dirty_ = false;
 };
 
+// A "|" separated list of names (mods_disabled): whether it has name, and the list with name added or taken out.
+bool list_has(const std::string &list, const std::string &name);
+std::string list_with(const std::string &list, const std::string &name, bool in);
+
 // Key comparison used by the runtime: upper-case, without the TOTK_ prefix.
 std::string ini_norm_key(const std::string &key);
