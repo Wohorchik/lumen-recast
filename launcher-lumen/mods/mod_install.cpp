@@ -331,6 +331,8 @@ Result apply_impl(const fs::path &zip_path, const fs::path &mods_dir, const Plan
         res.detail = what;
         return res;
     };
+    const Result recovery = recover_interrupted(mods_dir);
+    if (recovery.status != Status::ok) return recovery;
     ModZip zip;
     Scan sc;
     scan(zip_path, mods_dir, zip, &sc);
@@ -355,15 +357,6 @@ Result apply_impl(const fs::path &zip_path, const fs::path &mods_dir, const Plan
     if (!ec && space.available != (uintmax_t)-1 && space.available < need + (256u << 20)) return fail(Status::no_space);
 
     const fs::path staging = staging_of(mods_dir);
-    // a launcher stopped between the two renames of a replacement leaves the old mod here: it goes back first
-    std::vector<fs::path> left;
-    for (fs::directory_iterator it(staging / "old", ec), end; !ec && it != end; it.increment(ec))
-        left.push_back(it->path());
-    for (const fs::path &p : left)
-        if (!fs::exists(fs::symlink_status(mods_dir / p.filename(), ec))) {
-            fs::rename(p, mods_dir / p.filename(), ec);
-            if (ec) return fail(Status::write_failed, p.u8string());
-        }
     if (fs::exists(fs::symlink_status(staging, ec)) && !remove_tree(staging))
         return fail(Status::write_failed, staging.u8string());
     fs::create_directories(staging / "old", ec);
@@ -414,6 +407,39 @@ Result apply_impl(const fs::path &zip_path, const fs::path &mods_dir, const Plan
 }
 
 }  // namespace
+
+// Only restore missing destinations; a published replacement wins. Never delete staging here.
+Result recover_interrupted(const fs::path &mods_dir) {
+    Result r;
+    auto fail = [&](const fs::path &p) {
+        r.status = Status::write_failed;
+        r.detail = p.u8string();
+        return r;
+    };
+    const fs::path staging = staging_of(mods_dir), old = staging / "old";
+    std::error_code ec;
+    if (is_link(staging) || is_link(old)) return fail(staging);
+    auto st = fs::symlink_status(old, ec);
+    if (st.type() == fs::file_type::not_found) return r;
+    if (ec || !fs::is_directory(st)) return fail(old);
+    std::vector<fs::path> left;
+    for (fs::directory_iterator it(old, ec), end; !ec && it != end; it.increment(ec))
+        left.push_back(it->path());
+    if (ec) return fail(old);
+    for (const fs::path &p : left) {
+        const fs::path dst = mods_dir / p.filename();
+        auto d = fs::symlink_status(dst, ec);
+        if (d.type() != fs::file_type::not_found) {
+            if (ec || !fs::exists(d)) return fail(dst);
+            continue;
+        }
+        fs::create_directories(mods_dir, ec);
+        if (ec) return fail(mods_dir);
+        fs::rename(p, dst, ec);
+        if (ec) return fail(p);
+    }
+    return r;
+}
 
 Plan probe(const fs::path &zip_path, const fs::path &mods_dir) {
     try {

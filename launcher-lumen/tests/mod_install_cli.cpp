@@ -11,6 +11,11 @@ int main(int argc, char **argv) {
     if (argc < 4) return 2;
     const std::filesystem::path zip = std::filesystem::u8path(argv[1]), dir = std::filesystem::u8path(argv[2]);
     const std::string what = argv[3];
+    if (what == "recover") {
+        const mods::Result r = mods::recover_interrupted(dir);
+        printf("recover %s\n", kStatus[(int)r.status]);
+        return 0;
+    }
     mods::Plan plan = mods::probe(zip, dir);
     printf("probe %s\n", kStatus[(int)plan.status]);
     for (const mods::Item &it : plan.items)

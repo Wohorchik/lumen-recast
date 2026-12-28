@@ -64,6 +64,9 @@ struct Result {
     std::vector<std::string> installed;   // the folder names written
 };
 
+// Restore a replacement interrupted between its two renames (no archive needed).
+Result recover_interrupted(const std::filesystem::path &mods_dir);
+
 // Installs the items of choice whose install is set; an item that exists is replaced (that is what setting it means).
 // The files go to <mods_dir>/../mods-staging first and move into place only when the whole archive is unpacked: a
 // failure or a cancel leaves mods as it was.

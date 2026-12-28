@@ -63,6 +63,26 @@ def main():
             out = subprocess.run([exe, archive, mods, what], capture_output=True, check=True).stdout.decode()
             return out.splitlines(), mods
 
+        # A killed launcher between rename(dst, old) and rename(fresh, dst).
+        interrupted = work / 'interrupted'
+        mods = interrupted / 'mods'
+        old = interrupted / 'mods-staging/old/M/romfs/a'
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b'original')
+        fresh = interrupted / 'mods-staging/0/romfs/a'
+        fresh.parent.mkdir(parents=True)
+        fresh.write_bytes(b'new')
+        def recover():
+            return subprocess.run([exe, interrupted / 'missing.zip', mods, 'recover'],
+                                  capture_output=True, check=True).stdout.decode().strip()
+        check(recover() == 'recover ok', 'recover without another archive')
+        check((mods / 'M/romfs/a').is_file() and
+              (mods / 'M/romfs/a').read_bytes() == b'original', 'original mod restored')
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b'older')
+        check(recover() == 'recover ok' and (mods / 'M/romfs/a').read_bytes() == b'original',
+              'published destination not overwritten')
+        check(old.read_bytes() == b'older', 'old staging retained')
         # layouts
         big = os.urandom(200000) + b'abc' * 100000
         out, mods = case([('romfs/a/b.bin', big), ('readme.txt', b'hi')])

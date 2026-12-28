@@ -818,6 +818,12 @@ static bool launch_game(std::string *err) {
     }
     note_running_slot();
     if (!settle_imports(err)) return false;
+    const mods::Result recovered = mods::recover_interrupted(path_setting("mods_dir", L"mods"));
+    if (recovered.status != mods::Status::ok) {
+        *err = tr("Не удалось восстановить прерванную установку мода: ",
+                  "Could not recover the interrupted mod installation: ") + recovered.detail;
+        return false;
+    }
     // «Авто»: the size comes from the primary monitor at each start and is written to lumen.ini (auto_res.hpp).
     for (int i = 0; i < kItemCount && g.ini_ok; i++) {
         if (strcmp(g_items[i].key, "output_res") || !g_items[i].value.empty()) continue;
