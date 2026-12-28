@@ -25,7 +25,7 @@ static inline double za_script_step(uint64_t period_ns, int interval, int highfp
 // A step from the real time since the last present: at least half the period (two presents close together), the time a
 // short step took for granted taken off the next ones, at most 33.3 ms; a longer frame's rest is made up over the next
 // frames, up to max_behind ns (more is a load).
-typedef struct { uint64_t ahead, behind; int64_t max_behind; } ZaRealStep;
+typedef struct { uint64_t ahead, behind; int64_t max_behind; uint64_t smooth; } ZaRealStep;
 
 static inline uint64_t za_real_step_calc(ZaRealStep *s, uint64_t real, uint64_t nominal) {
     uint64_t lo = nominal / 2, hi = ZA_T_NS30, dt = real > s->ahead ? real - s->ahead : 0;
@@ -40,10 +40,20 @@ static inline uint64_t za_real_step_calc(ZaRealStep *s, uint64_t real, uint64_t 
 // The step of one present above 60 (TOTK_ZA_HIGHFPS). No measure or a gap over 0.1 s (a load) gives the nominal period,
 // and so does the game's flag (main+0x610b980: loading, pause) unless flag_real (TOTK_ZA_FLAG_REALSTEP): a frame longer
 // than nominal would then slow the game down for as long as the flag is up. The nominal period drops the debt.
+// With flag_real the flagged step is not each frame's own time but its running average (1/10 per present, followed with
+// the flag clear too), from the nominal period to 33.3 ms: LZA-Recomp and the community 60 fps patch hold one exact period
+// under the flag because rolling softlocked on uneven steps, and PokeZ-ARecomp found the same stuck roll when the step
+// jumped from frame to frame and cured it with an averaged duration (runtime/hle/framepace.c, MIT, Hexveil404).
 static inline uint64_t za_high_step(ZaRealStep *s, int flag, int flag_real, int64_t dns, uint64_t nominal) {
-    if ((flag && !flag_real) || dns <= 0 || dns > 100000000ll) {
-        s->ahead = s->behind = 0;
+    if (dns <= 0 || dns > 100000000ll) {
+        s->ahead = s->behind = s->smooth = 0;
         return nominal;
+    }
+    uint64_t real = (uint64_t)dns < ZA_T_NS30 ? (uint64_t)dns : ZA_T_NS30;
+    s->smooth = s->smooth ? (s->smooth * 9 + real + 5) / 10 : real;
+    if (flag) {
+        s->ahead = s->behind = 0;
+        return flag_real && s->smooth > nominal ? s->smooth : nominal;
     }
     return za_real_step_calc(s, (uint64_t)dns, nominal);
 }

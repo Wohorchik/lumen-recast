@@ -453,7 +453,7 @@ static uint64_t za_world_step(uint64_t display_ns) {
             static int nrs;
             if (nrs++ < 30) rt_log("frame rate: Z-A real-time step at %.1f fps", hz);
             za_rs_hz = hz;
-            za_rs.ahead = za_rs.behind = 0;
+            za_rs.ahead = za_rs.behind = za_rs.smooth = 0;
         }
         uint64_t nominal = (uint64_t)(1e9 / hz + 0.5);
         za_real_step_init();
@@ -467,7 +467,7 @@ static uint64_t za_world_step(uint64_t display_ns) {
     }
     if (za_rs_hz > 60.5) {
         za_rs_hz = 0;
-        za_rs.ahead = za_rs.behind = 0;
+        za_rs.ahead = za_rs.behind = za_rs.smooth = 0;
         follow.smooth = 0;   // not measured above 60: what is left is from before and could stretch the first steps
         follow.slow = 0;
         if (nlog++ < 30) rt_log("frame rate: Z-A real-time step off, back at 60");

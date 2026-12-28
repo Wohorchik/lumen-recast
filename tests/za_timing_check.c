@@ -76,7 +76,22 @@ int main(void) {
         ZaRealStep c = {0, 0, 250000000ll}, d = {0, 0, 250000000ll};
         static const int64_t seq[] = {8333333, 2000000, 40000000, 8333333, 90000000, 8333333, 3000000};
         for (int i = 0; i < 7; i++) CHECK(za_high_step(&c, 0, 0, seq[i], nom) == za_high_step(&d, 0, 1, seq[i], nom), "flag down: the setting changes step %d", i);
-        CHECK(za_high_step(&b, 1, 1, 40000000, nom) == ZA_T_NS30, "flag, setting on: a long frame stays at 33.3 ms");
+        uint64_t one = za_high_step(&b, 1, 1, 40000000, nom);
+        CHECK(one > 16666667 && one < 19000000, "flag, setting on: one long frame must not jump the step, %llu", (unsigned long long)one);
+        // frames of 12 and 20 ms in turn (rolling softlocks on uneven steps): the step stays within 10% of the average
+        ZaRealStep e = {0, 0, 250000000ll};
+        uint64_t prev = 0, sum = 0, spread = 0;
+        real = 0;
+        for (int i = 0; i < 1200; i++) {
+            int64_t t = i & 1 ? 20000000 : 12000000;
+            uint64_t v = za_high_step(&e, i >= 60, 1, t, nom);
+            if (i < 600) continue;
+            sum += v, real += (uint64_t)t;
+            if (prev && (v > prev ? v - prev : prev - v) > spread) spread = v > prev ? v - prev : prev - v;
+            prev = v;
+        }
+        CHECK(spread < 1600000, "flag: step moves by %llu ns from frame to frame", (unsigned long long)spread);
+        CHECK(sum > real * 97 / 100 && sum < real * 103 / 100, "flag: speed %.3f", (double)sum / (double)real);
         CHECK(za_high_step(&b, 1, 1, 200000000, nom) == nom && !b.behind, "a gap over 0.1 s is a load");
         CHECK(za_high_step(&b, 1, 1, 0, nom) == nom, "no measure");
     }
