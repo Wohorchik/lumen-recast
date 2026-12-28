@@ -749,6 +749,8 @@ def build_lumen(out, llvm):
     compile_one(src / 'slots' / 'save_tx.cpp', 'save_tx')
     compile_one(src / 'slots' / 'zip.cpp', 'zip')
     compile_one(src / 'slots' / 'auto_res.cpp', 'auto_res')
+    compile_one(src / 'mods' / 'mod_zip.cpp', 'mod_zip')
+    compile_one(src / 'mods' / 'mod_install.cpp', 'mod_install')
     compile_one(src / 'report.cpp', 'report')
     # the private report minidump, shared with the game's own crash dump (runtime/platform/minidump_privacy_win.c): C
     cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'
@@ -828,12 +830,23 @@ def sizes(out):
     print(f'  {"total":26} {mib(sum(n for _, n in rows)):>12}')
 
 
+def zip_date():
+    """The date of every file in the zip: the commit's. Reproducible like a fixed date, and new with each release:
+    Python reuses a compiled .pyc while its source keeps the same date and size, so with one date for all releases a
+    release unpacked over an older one could run the older code."""
+    r = subprocess.run(['git', '-C', ROOT, 'show', '-s', '--format=%ct', 'HEAD'], capture_output=True, text=True)
+    if r.returncode or not r.stdout.strip():
+        sys.exit('no git commit date: not a git checkout')
+    return time.gmtime(int(r.stdout))[:6]
+
+
 def write_zip(out, path):
     path.parent.mkdir(parents=True, exist_ok=True)
+    date = zip_date()
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for p in sorted(out.rglob('*')):
-            if p.is_file():
-                info = zipfile.ZipInfo((Path(out.name) / p.relative_to(out)).as_posix(), (1980, 1, 1, 0, 0, 0))
+            if p.is_file() and '__pycache__' not in p.parts:   # check_bundle_za's imports leave them behind
+                info = zipfile.ZipInfo((Path(out.name) / p.relative_to(out)).as_posix(), date)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 z.writestr(info, p.read_bytes(), compresslevel=6)

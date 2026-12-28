@@ -11,6 +11,8 @@
 #include "za_check.hpp"
 #include "zip.hpp"
 
+#include "../lang.hpp"
+
 namespace fs = std::filesystem;
 
 namespace {
@@ -69,19 +71,21 @@ bool verify_manifest(const std::string &j, const fs::path &save_dir, std::string
             if ("save/" + f.rel == path) {
                 std::string h;
                 if (std::to_string(f.size) != size || !file_sha256(f.abs, &h) || h != hash) {
-                    *err = "архив повреждён: файл " + path + " не совпадает с manifest.json";
+                    *err = tr("архив повреждён: файл ", "the archive is damaged: file ") + path + tr(" не совпадает с manifest.json",
+                " does not match manifest.json");
                     return false;
                 }
                 found = true;
             }
         if (!found) {
-            *err = "архив повреждён: нет файла " + path + " из manifest.json";
+            *err = tr("архив повреждён: нет файла ", "the archive is damaged: file ") + path + tr(" из manifest.json", " from manifest.json is missing");
             return false;
         }
         listed++;
     }
     if (listed != files.size()) {
-        *err = "архив повреждён: в нём есть файлы, которых нет в manifest.json";
+        *err = tr("архив повреждён: в нём есть файлы, которых нет в manifest.json",
+               "the archive is damaged: it has files that are not in manifest.json");
         return false;
     }
     return true;
@@ -107,13 +111,15 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
             out->temp = tmp_parent / ("unzip-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::remove_all(out->temp, ec);
             std::string zerr;
-            if (!zip_extract(src, out->temp, &zerr)) return fail("не удалось распаковать ZIP: " + zerr);
+            if (!zip_extract(src, out->temp, &zerr)) return fail(tr("не удалось распаковать ZIP: ",
+                "could not unpack the ZIP: ") + zerr);
             scan = out->temp;
         } else if (src.filename() == "main") {
             // One picked file: that file, and the game's "backup" next to it. Nothing else from its folder.
             out->temp = tmp_parent / ("file-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
             fs::create_directories(out->temp, ec);
-            if (is_link(src) || !fs::copy_file(src, out->temp / "main", ec) || ec) return fail("не удалось прочитать файл main");
+            if (is_link(src) || !fs::copy_file(src, out->temp / "main", ec) || ec) return fail(tr("не удалось прочитать файл main",
+                "could not read the main file"));
             const fs::path second = src.parent_path() / "backup";
             if (fs::is_regular_file(second, ec) && !is_link(second) && za_check_main(second).ok)
                 fs::copy_file(second, out->temp / "backup", ec);
@@ -122,10 +128,10 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
                 fs::permissions(out->temp / name, fs::perms::owner_write, fs::perm_options::add, ec);
             scan = out->temp;
         } else {
-            return fail("нужна папка, ZIP или файл main");
+            return fail(tr("нужна папка, ZIP или файл main", "a folder, a ZIP or a main file is needed"));
         }
     } else if (!fs::is_directory(src, ec)) {
-        return fail("папка или файл не найдены");
+        return fail(tr("папка или файл не найдены", "folder or file not found"));
     }
 
     // Manifest of our own format (only at the top of the scanned folder).
@@ -165,7 +171,8 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
         dirs.pop_back();
         std::error_code e1;
         for (fs::directory_iterator it(d.first, fs::directory_options::skip_permission_denied, e1), end; !e1 && it != end; it.increment(e1)) {
-            if (++visited > 20000) return fail("в источнике слишком много файлов: выберите папку с сохранением, а не корень диска или «Загрузки»");
+            if (++visited > 20000) return fail(tr("в источнике слишком много файлов: выберите папку с сохранением, а не корень диска или «Загрузки»",
+                "the source has too many files: pick the save folder, not a drive root or “Downloads”"));
             std::error_code e2;
             if (is_link(it->path()) || !it->is_directory(e2)) continue;   // links are never followed
             consider(it->path(), d.second + 1);
@@ -199,8 +206,9 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
         }
     }
     if (valid.empty()) {
-        if (seen_main) return fail("файл main найден, но не принят: " + why_bad);
-        return fail("в источнике нет файла main: это не сохранение Pokémon Legends Z-A");
+        if (seen_main) return fail(tr("файл main найден, но не принят: ", "a main file was found but not accepted: ") + why_bad);
+        return fail(tr("в источнике нет файла main: это не сохранение Pokémon Legends Z-A",
+                "the source has no main file: this is not a Pokémon Legends Z-A save"));
     }
     std::sort(valid.begin(), valid.end(), [](const Cand &a, const Cand &b) {
         if (a.title != b.title) return a.title;
@@ -213,37 +221,48 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
     {   // the whole folder is copied: refuse one that has links or is clearly not a save folder
         std::vector<TreeEntry> files;
         std::string lerr;
-        if (!list_save_files(out->root, &files, &lerr)) return fail(lerr + ": выберите саму папку сохранения");
+        if (!list_save_files(out->root, &files, &lerr)) return fail(lerr + tr(": выберите саму папку сохранения",
+                ": pick the save folder itself"));
     }
     if (!valid[0].check.known_size)
-        out->warning += "Размер main незнаком (возможно, новая версия игры), но проверки пройдены. ";
+        out->warning += tr("Размер main незнаком (возможно, новая версия игры), но проверки пройдены. ",
+                "The size of main is unfamiliar (maybe a new game version), but the checks passed. ");
     if (valid[0].check.revision < 0)
-        out->warning += "В сохранении нет номера ревизии (очень старая версия игры?). ";
+        out->warning += tr("В сохранении нет номера ревизии (очень старая версия игры?). ",
+                "The save has no revision number (a very old game version?). ");
 
     std::string pl = lower_path(src) + "|" + lower_path(out->root);
-    if (lumen) out->kind = zip ? "ZIP Lumen" : "папка Lumen";
+    if (lumen) out->kind = zip ? "ZIP Lumen" : tr("папка Lumen", "Lumen folder");
     else if (pl.find("/bis/user/save") != std::string::npos) out->kind = "Ryujinx";
     else if (pl.find("/nand/user/save") != std::string::npos) out->kind = "yuzu";
     else if (pl.find("checkpoint") != std::string::npos) out->kind = "Checkpoint";
     else if (pl.find("jksv") != std::string::npos) out->kind = "JKSV";
-    else out->kind = zip ? "ZIP" : "папка";
+    else out->kind = zip ? "ZIP" : tr("папка", "folder");
 
     if (valid.size() > 1)
-        out->warning += "В источнике найдено несколько сохранений (" + std::to_string(valid.size()) + "), взято одно: " +
+        out->warning += tr("В источнике найдено несколько сохранений (", "Several saves were found in the source (") + std::to_string(valid.size()) + tr("), взято одно: ",
+                "), one was taken: ") +
                         fs::relative(out->root, scan, ec).generic_u8string() + ". ";
     if (lumen) {
         std::string verr;
-        if (!verify_manifest(manifest, scan / "save", &verr)) return fail(verr.empty() ? "повреждён manifest.json" : verr);
+        if (!verify_manifest(manifest, scan / "save", &verr)) return fail(verr.empty() ? tr("повреждён manifest.json",
+                "manifest.json is damaged") : verr);
         std::string gv = json_str(manifest, "game_version"), tid = json_str(manifest, "title_id");
-        if (!tid.empty() && tid != kZaTitleId) return fail("в manifest.json другая игра (title_id " + tid + ")");
+        if (!tid.empty() && tid != kZaTitleId) return fail(tr("в manifest.json другая игра (title_id ",
+                "manifest.json names another game (title_id ") + tid + ")");
         if (gv != kZaGameVersion)
-            out->warning += "Сохранение сделано на версии игры " + (gv.empty() ? std::string("неизвестной") : gv) + ", порт рассчитан на " +
+            out->warning += tr("Сохранение сделано на версии игры ", "The save was made on game version ") + (gv.empty() ? std::string(tr("неизвестной",
+                "unknown")) : gv) + tr(", порт рассчитан на ",
+                ", the port is made for ") +
                             kZaGameVersion + ". ";
         std::string fv = json_str(manifest, "version");
-        if (!fv.empty() && fv != "1" && fv != "2") out->warning += "Формат экспорта новее известного (version " + fv + "). ";
+        if (!fv.empty() && fv != "1" && fv != "2") out->warning += tr("Формат экспорта новее известного (version ",
+                "The export format is newer than known (version ") + fv + "). ";
     } else {
-        out->warning += std::string("Версия игры в этом сохранении неизвестна; порт рассчитан на ") + kZaGameVersion +
-                        ". Сохранение с более новой версии игры может не загрузиться. ";
+        out->warning += std::string(tr("Версия игры в этом сохранении неизвестна; порт рассчитан на ",
+                "The game version of this save is unknown; the port is made for ")) + kZaGameVersion +
+                        tr(". Сохранение с более новой версии игры может не загрузиться. ",
+                ". A save from a newer game version may not load. ");
     }
     return true;
 }

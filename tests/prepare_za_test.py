@@ -135,6 +135,23 @@ class Tests(unittest.TestCase):
         self.assertEqual(code, prepare_za.BUILD_FAILED)
         self.assertIn('Закройте игру', err)
 
+    def test_ready_marker_names_the_release(self):
+        """The launcher compares it with its own VERSION to see a game built by an older release."""
+        exefs, romfs, gen = fill(self.dir / 'exefs', EXEFS), fill(self.dir / 'romfs', {}), fill(self.dir / 'gen', {})
+        fill(self.dir / 'release', {'VERSION': b'0.4.0+abc1234\n'})
+        stubs = dict(copy_bin_payload=lambda *a: None, copy_shader_payload=lambda *a: None,
+                     fetch_ooz=lambda *a: None, make_move_places=lambda *a: None, SPACE_REBUILD=0,
+                     subprocess=types.SimpleNamespace(run=lambda *a, **k: types.SimpleNamespace(returncode=0)))
+        plain = {name: getattr(prepare_za, name) for name in stubs}
+        vars(prepare_za).update(stubs)
+        try:
+            code, err = self.prepare('--exefs', exefs, '--romfs', romfs, '--gen', gen, '--no-prompts')
+        finally:
+            vars(prepare_za).update(plain)
+        self.assertEqual((code, err), (prepare_za.OK, ''))
+        marker = self.dir / 'release' / 'build' / 'lumen-prepare' / prepare_za.READY_MARKER
+        self.assertEqual(marker.read_text(encoding='utf-8'), '0.4.0+abc1234\n')
+
 
 if __name__ == '__main__':
     unittest.main()

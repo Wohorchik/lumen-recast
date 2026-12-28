@@ -8,10 +8,11 @@
 // Command line:
 //   --dir <folder>        game folder (default: the launcher's own folder)
 //   --screenshot <png>    render one frame off screen to a PNG and exit (no window, no input)
-//   --page start|settings, --section <0-6>, --size <W>x<H>, --scale <1.25>   what the screenshot shows
+//   --page start|settings, --section <0-7>, --size <W>x<H>, --scale <1.25>   what the screenshot shows
 //   --set key=value       change a setting as the settings screen would (repeatable; for tests)
 //   --headless save|play  press Save or Play without a window; --result <file> gets one line per step
 //   --base/--update/--keys <file>, --dlc <file>, --ooz, --autosetup   the setup screen's files; --autosetup starts it, --headless setup runs it
+//   --modzip <file>       the Mods section (--page settings --section 7) with this archive picked
 //   --demo running|unpack|failed|done   the setup screen in that state (screenshots)
 //   --demo update-idle|check|found|download|nokey|offline|back|damaged|done   the start screen's update panel in that state
 //   --demo crash-internal|driver|memory|hang|cut|sent   the window that says why the game ended (screenshots)
@@ -46,6 +47,7 @@
 #include "crash_explain.hpp"
 #include "ini.h"
 #include "input_bindings.hpp"
+#include "lang.hpp"
 #include "pad_capture.hpp"
 extern "C" {
 #include "input_vk.h"
@@ -55,8 +57,10 @@ extern "C" {
 #include "slots/auto_res.hpp"
 #include "report.hpp"
 #include "update_result.hpp"
+#include "mods/mod_install.hpp"
 
 #include <filesystem>
+#include <thread>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -76,7 +80,11 @@ static int message_box(HWND owner, const wchar_t *text, const wchar_t *title, UI
     return blocked("message", text) ? IDNO : MessageBoxW(owner, text, title, flags);
 }
 
-static std::string g_version = "игра 2.0.2";   // "версия X · игра 2.0.2" once the release's VERSION file is read
+static std::string g_release;   // the release's VERSION file, "" without one
+static std::string version_line() {
+    const std::string game = tr("игра 2.0.2", "game 2.0.2");
+    return g_release.empty() ? game : tr("версия ", "version ") + g_release + " · " + game;
+}
 #define WM_APP_GAME_EXIT (WM_APP + 1)
 
 // ---------------------------------------------------------------------------------------------------- text and paths
@@ -140,46 +148,53 @@ static std::wstring exe_dir() {
 
 enum Kind { K_BOOL, K_CHOICE, K_INT, K_FLOAT, K_PATH, K_FIXED };
 struct Choice {
-    const char *value, *label;
+    const char *value;
+    Text label;
 };
 
-enum Page { P_MAIN, P_GFX, P_LANG, P_INPUT, P_AUDIO, P_PATHS, P_FIXES, P_COUNT };
-static const char *const kPageNames[P_COUNT] = {"Основное", "Графика",        "Язык",       "Управление",
-                                                 "Звук",     "Пути и профиль", "Исправления"};
+enum Page { P_MAIN, P_GFX, P_LANG, P_INPUT, P_AUDIO, P_PATHS, P_FIXES, P_MODS, P_COUNT };
+static const Text kPageNames[P_COUNT] = {{"Основное", "General"}, {"Графика", "Graphics"},        {"Язык", "Language"},       {"Управление", "Controls"},
+                                                 {"Звук", "Sound"},     {"Пути и профиль", "Paths and profile"}, {"Исправления", "Fixes"},  {"Моды", "Mods"}};
 
-static const Choice kRes[] = {{"", "Авто"},
+static const Choice kRes[] = {{"", {"Авто", "Auto"}},
                               {"1280x720", "1280 × 720"},
                               {"1600x900", "1600 × 900"},
                               {"1920x1080", "1920 × 1080"},
                               {"2560x1440", "2560 × 1440"},
                               {"3840x2160", "3840 × 2160"}};
-static const Choice kZaRes[] = {{"", "Как в игре (1920 × 1080)"},
+static const Choice kZaRes[] = {{"", {"Как в игре (1920 × 1080)", "Same as the game (1920 × 1080)"}},
                                 {"1280x720", "1280 × 720"},
                                 {"1600x900", "1600 × 900"},
                                 {"2560x1440", "2560 × 1440"},
                                 {"3200x1800", "3200 × 1800"},
                                 {"3840x2160", "3840 × 2160"}};
-static const Choice kFps[] = {{"30", "30"}, {"60", "60"}};
-static const Choice kDlss[] = {{"dlaa", "DLAA (рекомендуется)"},
-                               {"quality", "DLSS Качество"},
-                               {"balanced", "DLSS Баланс"},
-                               {"performance", "DLSS Производительность"}};
+static const Choice kFps[] = {{"30", "30"}, {"40", "40"}, {"45", "45"}, {"60", "60"}};
+static const Choice kDlss[] = {{"dlaa", {"DLAA (рекомендуется)", "DLAA (recommended)"}},
+                               {"quality", {"DLSS Качество", "DLSS Quality"}},
+                               {"balanced", {"DLSS Баланс", "DLSS Balanced"}},
+                               {"performance", {"DLSS Производительность", "DLSS Performance"}}};
+static const Choice kScene[] = {{"off", {"Выкл.", "Off"}}, {"fsr3", "FSR 3.1"}};
+// The same values of "dlss" under scene_upscaler = fsr3, one for each of kDlss.
+static const Choice kFsrModes[] = {{"dlaa", {"Без уменьшения", "Native size"}},
+                                   {"quality", {"FSR Качество", "FSR Quality"}},
+                                   {"balanced", {"FSR Баланс", "FSR Balanced"}},
+                                   {"performance", {"FSR Производительность", "FSR Performance"}}};
 // TOTK_FRAMEGEN: 0 off, 2 = two presented frames per rendered one. Needs the sl.*.dll and nvngx_dlssg.dll files (not shipped).
-static const Choice kFramegen[] = {{"0", "Выкл."}, {"2", "2x (DLSS-G)"}};
-static const Choice kPresent[] = {{"mailbox", "Mailbox (по умолчанию)"},
+static const Choice kFramegen[] = {{"0", {"Выкл.", "Off"}}, {"2", "2x (DLSS-G)"}};
+static const Choice kPresent[] = {{"mailbox", {"Mailbox (по умолчанию)", "Mailbox (default)"}},
                                   {"fifo", "VSync (fifo)"},
-                                  {"immediate", "Без синхронизации (разрывы)"}};
-static const Choice kOverlay[] = {{"off", "Выключен"}, {"fps", "Кадры/с"}, {"full", "Подробно"}};
-static const Choice kMenuLang[] = {{"", "Как в Windows"}, {"ru", "Русский"}, {"en", "English"}};
-static const Choice kPrompts[] = {{"nintendo", "Nintendo (как в игре)"},
+                                  {"immediate", {"Без синхронизации (разрывы)", "No sync (tearing)"}}};
+static const Choice kOverlay[] = {{"off", {"Выключен", "Off"}}, {"fps", {"Кадры/с", "FPS"}}, {"full", {"Подробно", "Detailed"}}};
+static const Choice kMenuLang[] = {{"", {"Как в Windows", "Same as Windows"}}, {"ru", "Русский"}, {"en", "English"}};
+static const Choice kPrompts[] = {{"nintendo", {"Nintendo (как в игре)", "Nintendo (as in the game)"}},
                                   {"xbox", "Xbox"},
                                   {"ps", "PlayStation"},
-                                  {"pc", "Клавиатура и мышь"},
-                                  {"auto", "Авто (по геймпаду)"}};
-static const Choice kPadLayout[] = {{"auto", "Авто"},
-                                    {"xbox", "По надписям (A и крест снизу)"},
-                                    {"nintendo", "По положению (как на Switch)"}};
-static const Choice kChannels[] = {{"stereo", "Стерео"}, {"5.1", "5.1"}, {"auto", "Как в Windows"}};
+                                  {"pc", {"Клавиатура и мышь", "Keyboard and mouse"}},
+                                  {"auto", {"Авто (по геймпаду)", "Auto (by gamepad)"}}};
+static const Choice kPadLayout[] = {{"auto", {"Авто", "Auto"}},
+                                    {"xbox", {"По надписям (A и крест снизу)", "By label (A and Cross at the bottom)"}},
+                                    {"nintendo", {"По положению (как на Switch)", "By position (as on Switch)"}}};
+static const Choice kChannels[] = {{"stereo", {"Стерео", "Stereo"}}, {"5.1", "5.1"}, {"auto", {"Как в Windows", "Same as Windows"}}};
 
 #define CH(a) a, (int)(sizeof a / sizeof *a)
 
@@ -187,7 +202,7 @@ struct Item {
     const char *key, *section;
     Page page;
     Kind kind;
-    const char *label, *hint;
+    Text label, hint;
     const Choice *choices;
     int n_choices;
     float lo, hi;
@@ -198,56 +213,91 @@ struct Item {
 };
 
 static Item g_items[] = {
-    {"output_res", "display", P_MAIN, K_CHOICE, "Размер окна",
-     "Авто — по размеру экрана. На чёткость 3D не влияет.", CH(kRes), 0, 0, ""},
-    {"fullscreen", "display", P_MAIN, K_BOOL, "Полный экран", "F11 в игре тоже переключает.", nullptr, 0, 0, 0, "0"},
-    {"fps_limit", "frame rate", P_MAIN, K_CHOICE, "Лимит кадров",
-     "Выше 60 — экспериментально: в игре F1, вкладка «Игра», «Кадры выше 60».",
+    {"output_res", "display", P_MAIN, K_CHOICE, {"Размер окна", "Window size"},
+     {"Авто — по размеру экрана. На чёткость 3D не влияет.",
+     "Auto matches your screen. It does not change 3D sharpness."}, CH(kRes), 0, 0, ""},
+    {"fullscreen", "display", P_MAIN, K_BOOL, {"Полный экран", "Full screen"}, {"F11 в игре тоже переключает.",
+                "F11 in the game also toggles it."}, nullptr, 0, 0, 0, "0"},
+    {"fps_limit", "frame rate", P_MAIN, K_CHOICE, {"Лимит кадров", "Frame limit"},
+     {"Выше 60 — экспериментально: в игре F1, вкладка «Игра», «Кадры выше 60».",
+     "Above 60 is experimental: in the game press F1, “Game” tab, “Frames above 60”."},
      CH(kFps), 0, 0, "60"},
-    {"vk_present", "display", P_MAIN, K_CHOICE, "Вывод кадров", "VSync убирает разрывы кадра.",
+    {"vk_present", "display", P_MAIN, K_CHOICE, {"Вывод кадров", "Frame presentation"}, {"VSync убирает разрывы кадра.",
+                "VSync removes screen tearing."},
      CH(kPresent), 0, 0, "mailbox"},
-    {"dlaa", "display", P_GFX, K_BOOL, "DLAA (сглаживание NVIDIA)",
-     "Видеокарты RTX и nvngx_dlss.dll рядом с игрой.", nullptr, 0, 0, 0, "1"},   // runtime/cfg.c: DLAA defaults to 1
-    {"dlss", "display", P_GFX, K_CHOICE, "Режим DLSS", "Кроме DLAA режимы рисуют 3D меньше (новое, проверено мало). Нужен включённый DLAA.",
+    {"dlaa", "display", P_GFX, K_BOOL, {"DLAA (сглаживание NVIDIA)", "DLAA (NVIDIA anti-aliasing)"},
+     {"Видеокарты RTX и nvngx_dlss.dll рядом с игрой.",
+     "Needs an RTX graphics card and nvngx_dlss.dll next to the game."}, nullptr, 0, 0, 0, "1"},   // runtime/cfg.c: DLAA defaults to 1
+    {"scene_upscaler", "display", P_GFX, K_CHOICE, {"FSR 3.1 вместо DLSS", "FSR 3.1 instead of DLSS"},
+     {"Экспериментально. Работает на любой видеокарте, файлы NVIDIA не нужны.",
+     "Experimental. Works on any graphics card, no NVIDIA files needed."}, CH(kScene), 0, 0, "off"},
+    {"dlss", "display", P_GFX, K_CHOICE, {"Режим DLSS / FSR", "DLSS / FSR mode"}, {"Качество, Баланс и Производительность рисуют 3D меньше (проверено мало). С DLSS нужен включённый DLAA.",
+                "Quality, Balanced and Performance render 3D smaller (little tested). With DLSS, DLAA must be on."},
      CH(kDlss), 0, 0, "dlaa"},
-    {"za_res", "display", P_GFX, K_CHOICE, "Внутреннее разрешение",
-     "В каком размере игра рисует кадр. Выше 1080p чётче, но тяжелее для видеокарты.", CH(kZaRes), 0, 0, ""},
-    {"fxaa", "display", P_GFX, K_BOOL, "Сглаживание игры (FXAA)", "С DLAA не нужно.", nullptr, 0, 0, 0,
+    {"za_res", "display", P_GFX, K_CHOICE, {"Внутреннее разрешение", "Internal resolution"},
+     {"В каком размере игра рисует кадр. Выше 1080p чётче, но тяжелее для видеокарты.",
+     "The size the game renders at. Above 1080p is sharper but heavier on the graphics card."}, CH(kZaRes), 0, 0, ""},
+    {"fxaa", "display", P_GFX, K_BOOL, {"Сглаживание игры (FXAA)", "Game anti-aliasing (FXAA)"}, {"С DLAA не нужно.", "Not needed with DLAA."}, nullptr, 0, 0, 0,
      "1"},
-    {"framegen", "display", P_GFX, K_CHOICE, "Генерация кадров DLSS (DLSS-G)",
-     "Добавляет кадры для плавности. Нужны RTX 40 и новее и файлы sl.*.dll, nvngx_dlssg.dll рядом с игрой (не входят в поставку). Применяется после перезапуска.",
+    {"framegen", "display", P_GFX, K_CHOICE, {"Генерация кадров DLSS (DLSS-G)", "DLSS Frame Generation (DLSS-G)"},
+     {"Добавляет кадры для плавности. Нужны RTX 40 и новее и файлы sl.*.dll, nvngx_dlssg.dll рядом с игрой (не входят в поставку). Применяется после перезапуска.",
+     "Adds frames for smoother motion. Needs an RTX 40 card or newer and sl.*.dll and nvngx_dlssg.dll next to the game (not included). Applies after a restart."},
      CH(kFramegen), 0, 0, "0"},
-    {"perf_overlay", "display", P_GFX, K_CHOICE, "Счётчик кадров", "F10 в игре переключает.",
+    {"perf_overlay", "display", P_GFX, K_CHOICE, {"Счётчик кадров", "Frame counter"}, {"F10 в игре переключает.",
+                "F10 in the game toggles it."},
      CH(kOverlay), 0, 0, "off"},
-    {"menu_lang", "language", P_LANG, K_CHOICE, "Язык меню настроек (F1)", "Текст самой игры не меняет.",
+    {"menu_lang", "language", P_LANG, K_CHOICE, {"Язык лаунчера и меню F1", "Launcher and F1 menu language"}, {"Текст самой игры не меняет.",
+                "Does not change the game's own text."},
      CH(kMenuLang), 0, 0, ""},
-    {"mouse_sens", "input", P_INPUT, K_FLOAT, "Чувствительность мыши", "0 выключает камеру мышью.", nullptr, 0, 0, 10,
+    {"mouse_sens", "input", P_INPUT, K_FLOAT, {"Чувствительность мыши", "Mouse sensitivity"}, {"0 выключает камеру мышью.",
+                "0 turns the mouse camera off."}, nullptr, 0, 0, 10,
      "1"},
-    {"prompts", "input", P_INPUT, K_CHOICE, "Значки подсказок",
-     "Авто — значки геймпада (PlayStation или Xbox, иначе как в игре). Меняются на лету.", CH(kPrompts), 0, 0, "nintendo"},
-    {"pad_layout", "input", P_INPUT, K_CHOICE, "Раскладка кнопок",
-     "Какая кнопка геймпада — A. Ромб приёмов в бою меняется после перезапуска игры.", CH(kPadLayout), 0, 0,
+    {"prompts", "input", P_INPUT, K_CHOICE, {"Значки подсказок", "Button prompts"},
+     {"Авто — значки геймпада (PlayStation или Xbox, иначе как в игре). Меняются на лету.",
+     "Auto shows your gamepad's icons (PlayStation or Xbox, otherwise the game's own). Changes on the fly."}, CH(kPrompts), 0, 0, "nintendo"},
+    {"pad_layout", "input", P_INPUT, K_CHOICE, {"Раскладка кнопок", "Button layout"},
+     {"Какая кнопка геймпада — A. Ромб приёмов в бою меняется после перезапуска игры.",
+     "Which gamepad button is A. The move diamond in battle changes after the game restarts."}, CH(kPadLayout), 0, 0,
      "auto"},
-    {"volume", "audio", P_AUDIO, K_INT, "Громкость", "Поверх громкости игры.", nullptr, 0, 0, 100, "100"},
-    {"audio_channels", "audio", P_AUDIO, K_CHOICE, "Каналы", "Применяется при запуске.", CH(kChannels), 0, 0,
+    {"volume", "audio", P_AUDIO, K_INT, {"Громкость", "Volume"}, {"Поверх громкости игры.", "On top of the game's own volume."}, nullptr, 0, 0, 100, "100"},
+    {"audio_channels", "audio", P_AUDIO, K_CHOICE, {"Каналы", "Channels"}, {"Применяется при запуске.", "Applies at start."}, CH(kChannels), 0, 0,
      "stereo"},
-    {"ultrawide", "display", P_GFX, K_BOOL, "Сверхширокий экран (21:9, 32:9)",
-     "Окно шире 16:9: мир на всю ширину, интерфейс в середине. Экспериментально.", nullptr, 0, 0, 0, "0"},
-    {"exefs", "files", P_PATHS, K_PATH, "Папка exefs", "Пусто — рядом с игрой. Нужен main.npdm.", nullptr,
+    {"ultrawide", "display", P_GFX, K_BOOL, {"Сверхширокий экран (21:9, 32:9)", "Ultrawide screen (21:9, 32:9)"},
+     {"Окно шире 16:9: мир на всю ширину, интерфейс в середине. Экспериментально.",
+     "Window wider than 16:9: the world fills the width, the interface stays in the middle. Experimental."}, nullptr, 0, 0, 0, "0"},
+    {"exefs", "files", P_PATHS, K_PATH, {"Папка exefs", "exefs folder"}, {"Пусто — рядом с игрой. Нужен main.npdm.",
+                "Empty means next to the game. Needs main.npdm."}, nullptr,
      0, 0, 0, ""},
-    {"romfs", "files", P_PATHS, K_PATH, "Папка romfs", "Пусто — рядом с игрой. Нужен romfs.bin.", nullptr,
+    {"romfs", "files", P_PATHS, K_PATH, {"Папка romfs", "romfs folder"}, {"Пусто — рядом с игрой. Нужен romfs.bin.",
+                "Empty means next to the game. Needs romfs.bin."}, nullptr,
      0, 0, 0, ""},
-    {"shared_fonts", "files", P_PATHS, K_PATH, "Системные шрифты",
-     "Пусто — shared-fonts рядом с игрой.", nullptr, 0, 0, 0, ""},
-    {"profile_dir", "files", P_PATHS, K_PATH, "Папка профиля и сохранений",
-     "Другая папка — другие сохранения.", nullptr, 0, 0, 0, ""},
-    {"gpu", "z-a", P_FIXES, K_FIXED, "Видеовывод", "Для Z-A всегда Vulkan.", nullptr, 0, 0, 0, "vulkan"},
-    {"depth_only", "z-a", P_FIXES, K_FIXED, "Проходы глубины и теней",
-     "Без них пропадают тени и стены.", nullptr, 0, 0, 0, "1"},
+    {"shared_fonts", "files", P_PATHS, K_PATH, {"Системные шрифты", "System fonts"},
+     {"Пусто — shared-fonts рядом с игрой.", "Empty means shared-fonts next to the game."}, nullptr, 0, 0, 0, ""},
+    {"profile_dir", "files", P_PATHS, K_PATH, {"Папка профиля и сохранений", "Profile and saves folder"},
+     {"Другая папка — другие сохранения.", "A different folder means different saves."}, nullptr, 0, 0, 0, ""},
+    {"gpu", "z-a", P_FIXES, K_FIXED, {"Видеовывод", "Graphics API"}, {"Для Z-A всегда Vulkan.", "Z-A always uses Vulkan."}, nullptr, 0, 0, 0, "vulkan"},
+    {"depth_only", "z-a", P_FIXES, K_FIXED, {"Проходы глубины и теней", "Depth and shadow passes"},
+     {"Без них пропадают тени и стены.", "Without them shadows and walls disappear."}, nullptr, 0, 0, 0, "1"},
 };
 static const int kItemCount = (int)(sizeof g_items / sizeof *g_items);
 
 static std::string eff(const Item &it) { return it.value.empty() ? it.def : it.value; }
+
+// scene_upscaler = fsr3, as the rows show it now.
+static bool fsr3_on() {
+    for (int i = 0; i < kItemCount; i++)
+        if (!strcmp(g_items[i].key, "scene_upscaler")) return eff(g_items[i]) == "fsr3";
+    return false;
+}
+
+// The launcher speaks the F1 menu's language (menu_lang); unset is the Windows display language, as for that menu
+// (ui_text.c resolve_menu_lang). Russian for "ru", English for every other language.
+static void apply_lang() {
+    std::string v;
+    for (int i = 0; i < kItemCount; i++)
+        if (!strcmp(g_items[i].key, "menu_lang")) v = eff(g_items[i]);
+    lang::english = v.empty() ? PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_RUSSIAN : _strnicmp(v.c_str(), "ru", 2) != 0;
+}
 
 // ---------------------------------------------------------------------------------------------------- game folder
 
@@ -255,11 +305,12 @@ struct Game {
     std::wstring dir, ini_path;
     IniFile ini;
     bool ini_ok = true;
-    std::vector<std::string> problems;   // missing files, in Russian, empty when ready
+    std::vector<std::string> problems;   // missing files, in the launcher's language, empty when ready
     bool has_dlss = false;     // DLSS can run: nvngx_dlss.dll beside the game and an NVIDIA adapter (has_nvidia)
     bool has_dlss_dll = false; // nvngx_dlss.dll beside the game
     bool has_nvidia = false;   // an NVIDIA adapter (DXGI VendorId 0x10DE); NGX does not load on AMD or Intel
     bool installed = false;   // lumen.exe, ExeFS, RomFS and its index are in place: the setup has nothing left to do
+    bool outdated = false;     // the setup's game was built by another release (its files were unpacked over an old one)
 };
 static Game g_game;
 
@@ -305,14 +356,21 @@ static std::wstring fonts_dir() {
     return path_setting("romfs", L"romfs") + L"\\..\\..\\firmware\\shared-fonts";
 }
 
+static std::string read_text(const std::wstring &path);
+
 static void check_files() {
     Game &g = g_game;
     g.problems.clear();
-    if (!g.ini_ok) g.problems.push_back("lumen.ini не читается (занят или нет прав)");
-    if (!file_exists(game_exe_in(g.dir))) g.problems.push_back("нет lumen.exe в папке лаунчера");
-    if (!file_exists(path_setting("exefs", L"exefs") + L"\\main.npdm")) g.problems.push_back("нет exefs\\main.npdm");
-    if (!file_exists(path_setting("romfs", L"romfs") + L"\\romfs.bin")) g.problems.push_back("нет romfs\\romfs.bin");
-    if (!file_exists(path_setting("romfs_index", L"romfs-index.bin"))) g.problems.push_back("нет romfs-index.bin");
+    if (!g.ini_ok) g.problems.push_back(tr("lumen.ini не читается (занят или нет прав)",
+                "cannot read lumen.ini (in use or no permission)"));
+    if (!file_exists(game_exe_in(g.dir))) g.problems.push_back(tr("нет lumen.exe в папке лаунчера",
+                "no lumen.exe in the launcher folder"));
+    if (!file_exists(path_setting("exefs", L"exefs") + L"\\main.npdm")) g.problems.push_back(tr("нет exefs\\main.npdm",
+                "no exefs\\main.npdm"));
+    if (!file_exists(path_setting("romfs", L"romfs") + L"\\romfs.bin")) g.problems.push_back(tr("нет romfs\\romfs.bin",
+                "no romfs\\romfs.bin"));
+    if (!file_exists(path_setting("romfs_index", L"romfs-index.bin"))) g.problems.push_back(tr("нет romfs-index.bin",
+                "no romfs-index.bin"));
     // The system fonts (0-standard.bfttf) are not asked for: Z-A starts and plays without them (only Chinese and Korean
     // text would need them), and the setup does not make them, so a missing font file must not block "Играть".
     g.installed = file_exists(game_exe_in(g.dir)) && file_exists(path_setting("exefs", L"exefs") + L"\\main.npdm") &&
@@ -322,6 +380,15 @@ static void check_files() {
     if (g.dir.size() >= 13 && g.dir.compare(g.dir.size() - 13, 13, L"lumen-prepare") == 0 &&
         !file_exists(g.dir + L"\\.lumen-ready"))
         g.installed = false;
+    // .lumen-ready holds the VERSION of the release that built the game (0.3.13 and older wrote "ready"). A new release
+    // unpacked over the old folder keeps that game, so it is told: only "Reinstall" brings the new engine.
+    g.outdated = false;
+    if (g.installed && !g_release.empty() && g.dir.size() >= 13 &&
+        g.dir.compare(g.dir.size() - 13, 13, L"lumen-prepare") == 0) {
+        std::string built = read_text(g.dir + L"\\.lumen-ready");
+        while (!built.empty() && (built.back() == '\n' || built.back() == '\r' || built.back() == ' ')) built.pop_back();
+        g.outdated = built != g_release;
+    }
     g.has_dlss_dll = file_exists(g.dir + L"\\nvngx_dlss.dll");
     g.has_nvidia = nvidia_adapter();
     g.has_dlss = g.has_dlss_dll && g.has_nvidia;
@@ -368,6 +435,7 @@ static void load_model() {
         for (int i = 0; i < kItemCount; i++)
             if (!strcmp(g_items[i].key, "output_res")) snprintf(g_items[i].buf, sizeof g_items[i].buf, "%s", "");
     }
+    apply_lang();
     check_files();
 }
 
@@ -378,9 +446,10 @@ static bool save_model(std::string *err) {
     if (!fresh.load(g_game.ini_path)) {
         g_game.ini_ok = false;
         check_files();
-        *err = "Не удалось прочитать " + narrow(g_game.ini_path) +
-               ". Сохранение отменено, чтобы не стереть ваши настройки. Закройте программу, которая держит файл, "
-               "или проверьте права.";
+        *err = tr("Не удалось прочитать ", "Could not read ") + narrow(g_game.ini_path) +
+               tr(". Сохранение отменено, чтобы не стереть ваши настройки. Закройте программу, которая держит файл, "
+               "или проверьте права.",
+               ". Nothing was saved, so your settings are not erased. Close the program that holds the file, or check the permissions.");
         return false;
     }
     g_game.ini = fresh;
@@ -401,8 +470,8 @@ static bool save_model(std::string *err) {
         if (it.value == it.loaded) continue;
         if (it.value.empty()) ini.unset(it.key);
         else ini.set(it.key, it.value, it.section);
-        if (!strcmp(it.key, "fps_limit") && (it.value == "30" || it.value == "60"))   // exact caps need FPS60 to match
-            ini.set("fps60", it.value == "60" ? "1" : "0", "frame rate");
+        if (!strcmp(it.key, "fps_limit") && (it.value == "30" || it.value == "40" || it.value == "45" || it.value == "60"))   // exact caps need FPS60 to match
+            ini.set("fps60", it.value == "30" ? "0" : "1", "frame rate");
         if (!strcmp(it.key, "output_res")) {   // the window follows the game size, as run.bat did
             if (it.value.empty()) {
                 ini.unset("window_size");
@@ -412,6 +481,12 @@ static bool save_model(std::string *err) {
                 ini.unset("output_res_auto");
             }
         }
+    }
+    // FSR 3.1 runs under the runtime's "dlaa" switch, whose box is NVIDIA's alone: choosing FSR or its mode turns it on.
+    for (int i = 0; i < kItemCount && !g_game.has_dlss && fsr3_on(); i++) {
+        const Item &it = g_items[i];
+        if ((!strcmp(it.key, "scene_upscaler") || !strcmp(it.key, "dlss")) && it.value != it.loaded)
+            ini.set("dlaa", "1", "display");
     }
     bind_store(g_binds, ini);   // only the rows changed here: bind_ lines the F1 menu wrote meanwhile stay
     // The shader translator the runtime runs (gfx_shader.c): the copy next to LumenRecast.exe. Without the copy the key is
@@ -426,8 +501,9 @@ static bool save_model(std::string *err) {
         return true;
     }
     if (!ini.save(g_game.ini_path)) {
-        *err = "Не удалось записать " + narrow(g_game.ini_path) + ". Изменения остались в окне: снимите защиту с "
-               "файла и нажмите «Сохранить» ещё раз.";
+        *err = tr("Не удалось записать ", "Could not write ") + narrow(g_game.ini_path) + tr(". Изменения остались в окне: снимите защиту с "
+               "файла и нажмите «Сохранить» ещё раз.",
+                ". Your changes are still in the window: remove the file's write protection and press “Save” again.");
         g_game.ini.load(g_game.ini_path);   // the file as it is; the values on screen stay unsaved
         check_files();
         return false;
@@ -513,8 +589,10 @@ static bool cpu_runs_game() {
     __builtin_cpu_init();
     return __builtin_cpu_supports("avx2") && __builtin_cpu_supports("fma") && __builtin_cpu_supports("bmi2");
 }
-static const char *kNoCpu =
-    "Процессор не поддерживает AVX2, FMA и BMI2 (нужен x86-64-v3). Игра на этом компьютере не запустится.";
+static const char *no_cpu() {
+    return tr("Процессор не поддерживает AVX2, FMA и BMI2 (нужен x86-64-v3). Игра на этом компьютере не запустится.",
+    "This processor does not support AVX2, FMA and BMI2 (x86-64-v3 is required). The game will not run on this computer.");
+}
 
 // The setup (installer\prepare_za.py in the bundled Python) runs without a window; its output goes to logs\prepare.log
 // and the reason it stopped to logs\prepare-error.txt. Exit codes: 0 ready, 1 missing, 2 not 2.0.2, 3 build failed,
@@ -555,7 +633,7 @@ static bool prepare_start(const std::wstring &tail, PrepareProc *p, std::string 
     const std::wstring &dir = g_root;
     *code = 5;
     if (!cpu_runs_game()) {
-        *err = kNoCpu;
+        *err = no_cpu();
         return false;
     }
     std::wstring cmd = L"\"" + dir + L"\\python\\python.exe\" -X utf8 \"" + dir + L"\\installer\\prepare_za.py\" --root \"" +
@@ -565,7 +643,8 @@ static bool prepare_start(const std::wstring &tail, PrepareProc *p, std::string 
     HANDLE log = CreateFileW((dir + L"\\logs\\prepare.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                              &inherit, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (log == INVALID_HANDLE_VALUE) {
-        *err = "Нет прав на запись в папку Lumen Recast. Распакуйте её в обычную папку, не в Program Files.";
+        *err = tr("Нет прав на запись в папку Lumen Recast. Распакуйте её в обычную папку, не в Program Files.",
+               "No permission to write to the Lumen Recast folder. Unpack it into an ordinary folder, not Program Files.");
         return false;
     }
     DeleteFileW((dir + L"\\logs\\prepare-error.txt").c_str());
@@ -575,6 +654,8 @@ static bool prepare_start(const std::wstring &tail, PrepareProc *p, std::string 
     FreeEnvironmentStringsW(block);
     static const wchar_t kUnbuf[] = L"PYTHONUNBUFFERED=1";
     env.insert(env.end(), kUnbuf, kUnbuf + wcslen(kUnbuf) + 1);
+    const wchar_t *ui = lang::english ? L"LUMEN_UI_LANG=en" : L"LUMEN_UI_LANG=ru";   // prepare_za.py's messages
+    env.insert(env.end(), ui, ui + wcslen(ui) + 1);
     env.push_back(0);
     std::vector<wchar_t> buf(cmd.begin(), cmd.end());
     buf.push_back(0);
@@ -588,7 +669,8 @@ static bool prepare_start(const std::wstring &tail, PrepareProc *p, std::string 
                                   dir.c_str(), &si, &pi);
     CloseHandle(log);
     if (!started) {
-        *err = "Не удалось запустить установщик: нет python\\python.exe в папке Lumen Recast.";
+        *err = tr("Не удалось запустить установщик: нет python\\python.exe в папке Lumen Recast.",
+               "Could not start the setup: python\\python.exe is missing from the Lumen Recast folder.");
         *code = 1;
         return false;
     }
@@ -607,7 +689,7 @@ static std::string prepare_why(DWORD code) {
         why.assign(text, fread(text, 1, sizeof text, f));
         fclose(f);
     }
-    if (why.empty()) why = "Установка не удалась (код " + std::to_string(code) + ").";
+    if (why.empty()) why = tr("Установка не удалась (код ", "The setup failed (code ") + std::to_string(code) + ").";
     return why;
 }
 
@@ -639,12 +721,12 @@ static Item *profile_item();
 
 static bool launch_game(std::string *err) {
     if (blocked("game start", nullptr)) {   // tests start the game only through their own launcher
-        *err = "Тестовый режим: игра не запускается.";
+        *err = tr("Тестовый режим: игра не запускается.", "Test mode: the game is not started.");
         return false;
     }
     Game &g = g_game;
     if (!cpu_runs_game()) {
-        *err = kNoCpu;
+        *err = no_cpu();
         return false;
     }
     note_running_slot();
@@ -663,7 +745,8 @@ static bool launch_game(std::string *err) {
         if (!picked) g.ini.set("window_size", v, "display");
         g.ini.set("output_res_auto", "1", "display");
         if (g.ini.dirty() && !g.ini.save(g.ini_path)) {
-            *err = "Не удалось записать " + narrow(g.ini_path) + " с авто-размером окна. Снимите защиту с файла.";
+            *err = tr("Не удалось записать ", "Could not write ") + narrow(g.ini_path) + tr(" с авто-размером окна. Снимите защиту с файла.",
+                " with the automatic window size. Remove the file's write protection.");
             return false;
         }
     }
@@ -675,7 +758,7 @@ static bool launch_game(std::string *err) {
     std::wstring profile = g.dir + L"\\profile";
     if (!g.ini.get("profile_dir", &set_profile) && !dir_exists(profile) &&
         !CreateDirectoryW(profile.c_str(), nullptr)) {
-        *err = "Не удалось создать папку профиля " + narrow(profile);
+        *err = tr("Не удалось создать папку профиля ", "Could not create the profile folder ") + narrow(profile);
         return false;
     }
     // A full path to a folder inside the game folder (an older launcher wrote slots so) stops working when the game
@@ -703,16 +786,18 @@ static bool launch_game(std::string *err) {
     std::string why;
     ProfileHold hold(used);
     if (hold.busy()) {
-        *err = "Этот профиль сохранений уже занят другой копией игры или лаунчера. Закройте её и нажмите «Играть» ещё "
-               "раз.";
+        *err = tr("Этот профиль сохранений уже занят другой копией игры или лаунчера. Закройте её и нажмите «Играть» ещё "
+               "раз.",
+               "This save profile is in use by another copy of the game or launcher. Close it and press “Play” again.");
         return false;
     }
     const bool copied = backup_saves(used, build, stamp_now(), &made, &why);
     hold.drop();   // the game takes it for itself
     if (!copied) {
-        *err = "Не удалось сделать копию сохранений в " + narrow(used) +
-               "\\backups. Закройте программы, которые могут держать файлы сохранений (антивирус, облачная "
-               "синхронизация), и проверьте свободное место. Игра не запущена.";
+        *err = tr("Не удалось сделать копию сохранений в ", "Could not back up the saves to ") + narrow(used) +
+               tr("\\backups. Закройте программы, которые могут держать файлы сохранений (антивирус, облачная "
+               "синхронизация), и проверьте свободное место. Игра не запущена.",
+               "\\backups. Close programs that may hold the save files (antivirus, cloud sync) and check the free space. The game was not started.");
         return false;
     }
     CreateDirectoryW((g.dir + L"\\logs").c_str(), nullptr);
@@ -729,7 +814,7 @@ static bool launch_game(std::string *err) {
         if (log == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_EXISTS) break;
     }
     if (log == INVALID_HANDLE_VALUE) {
-        *err = "Не удалось создать лог " + narrow(g_run.log);
+        *err = tr("Не удалось создать лог ", "Could not create the log ") + narrow(g_run.log);
         return false;
     }
     // The environment without TOTK_* (lumen.ini is the one place the settings come from).
@@ -773,7 +858,7 @@ static bool launch_game(std::string *err) {
                              g.dir.c_str(), &si, &pi);
     CloseHandle(log);
     if (!ok) {
-        *err = "Не удалось запустить игру (ошибка " + std::to_string(GetLastError()) + ")";
+        *err = tr("Не удалось запустить игру (ошибка ", "Could not start the game (error ") + std::to_string(GetLastError()) + ")";
         CloseHandle(g_run.job);
         g_run.job = nullptr;
         return false;
@@ -1105,12 +1190,15 @@ static bool unsaved() {
     return bind_changed(g_binds);
 }
 
+static bool mods_busy();
 static void play() {
     std::string err;
+    if (mods_busy()) return say(tr("Дождитесь конца установки мода.", "Wait for the mod installation to finish."), true);
     if (!save_model(&err)) return say(err, true);
-    if (!g_game.problems.empty()) return say("Игру нельзя запустить: не хватает файлов (см. список).", true);
+    if (!g_game.problems.empty()) return say(tr("Игру нельзя запустить: не хватает файлов (см. список).",
+                "The game cannot start: files are missing (see the list)."), true);
     if (!launch_game(&err)) return say(err, true);
-    say("Игра запущена. Лог: " + narrow(g_run.log), false);
+    say(tr("Игра запущена. Лог: ", "The game is running. Log: ") + narrow(g_run.log), false);
     if (g_hwnd) ShowWindow(g_hwnd, SW_HIDE);
 }
 
@@ -1126,17 +1214,21 @@ static void message_line() {
 // The status under the start buttons: files found, DLAA, the last game's exit, the missing files and the message line.
 // x is the left edge of the block, wrap its width.
 static void start_status(float x, float wrap) {
-    if (!g_game.installed) pill("игра не установлена", C_WARN, IM_COL32(74, 46, 26, 230));
-    else if (g_game.problems.empty()) pill("файлы игры найдены", C_OK, IM_COL32(32, 69, 47, 230));
-    else pill("не хватает файлов", C_WARN, IM_COL32(74, 46, 26, 230));
+    if (!g_game.installed) pill(tr("игра не установлена", "game not installed"), C_WARN, IM_COL32(74, 46, 26, 230));
+    else if (g_game.problems.empty() && g_game.outdated)
+        pill(tr("игра собрана другой версией: установите заново", "built by another version: reinstall"), C_WARN,
+             IM_COL32(74, 46, 26, 230));
+    else if (g_game.problems.empty()) pill(tr("файлы игры найдены", "game files found"), C_OK, IM_COL32(32, 69, 47, 230));
+    else pill(tr("не хватает файлов", "files missing"), C_WARN, IM_COL32(74, 46, 26, 230));
     ImGui::SameLine();
-    std::string dlaa = !g_game.has_dlss_dll ? "DLAA: нет nvngx_dlss.dll"
-                       : !g_game.has_nvidia ? "DLAA: нужна видеокарта NVIDIA"
-                       : eff(g_items[4]) == "1" ? "DLAA включён" : "DLAA выключен";
+    std::string dlaa = fsr3_on() && eff(g_items[4]) == "1" ? tr("FSR 3.1 включён", "FSR 3.1 on")
+                       : !g_game.has_dlss_dll ? tr("DLAA: нет nvngx_dlss.dll", "DLAA: no nvngx_dlss.dll")
+                       : !g_game.has_nvidia ? tr("DLAA: нужна видеокарта NVIDIA", "DLAA: needs an NVIDIA card")
+                       : eff(g_items[4]) == "1" ? tr("DLAA включён", "DLAA on") : tr("DLAA выключен", "DLAA off");
     pill(dlaa.c_str(), C_INK, IM_COL32(51, 57, 63, 230));
     if (g_run.finished) {
         ImGui::SameLine();
-        std::string r = g_run.code == 0 ? "игра закрыта" : "игра завершилась с кодом " + std::to_string(g_run.code);
+        std::string r = g_run.code == 0 ? tr("игра закрыта", "game closed") : tr("игра завершилась с кодом ", "game exited with code ") + std::to_string(g_run.code);
         pill(r.c_str(), g_run.code == 0 ? C_INK : C_WARN, IM_COL32(51, 57, 63, 230));
     }
     if (g_game.installed && !g_game.problems.empty()) {   // one wrapped line, so the block stays under the picture's logo
@@ -1145,12 +1237,13 @@ static void start_status(float x, float wrap) {
         ImGui::PushFont(f_small);
         ImGui::PushTextWrapPos(x + wrap);
         ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_WARN).Value);
-        ImGui::TextWrapped("%s. Положите файлы в папку игры, см. README.md.", all.c_str());
+        ImGui::TextWrapped(tr("%s. Положите файлы в папку игры, см. README.md.",
+                "%s. Put the files into the game folder, see README.md."), all.c_str());
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
         ImGui::PopFont();
     }
-    if (g_run.finished && g_run.code != 0 && ImGui::SmallButton("Открыть лог"))
+    if (g_run.finished && g_run.code != 0 && ImGui::SmallButton(tr("Открыть лог", "Open log")))
         open_path(g_run.log.c_str());
     ImGui::PushTextWrapPos(x + wrap);
     message_line();
@@ -1158,14 +1251,15 @@ static void start_status(float x, float wrap) {
 }
 
 static void screen_start(ImVec2 size, float s) {
+    const std::string version = version_line();
     ImDrawList *bg = ImGui::GetBackgroundDrawList();
     draw_background(bg, size, 0);
     // left shade under the text: dark at the edge, clear past the middle
     bg->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(size.x * 0.62f, size.y), IM_COL32(6, 8, 16, 225),
                                 IM_COL32(6, 8, 16, 0), IM_COL32(6, 8, 16, 0), IM_COL32(6, 8, 16, 225));
-    ImVec2 vs = f_small->CalcTextSizeA(f_small->FontSize, FLT_MAX, 0, g_version.c_str());
+    ImVec2 vs = f_small->CalcTextSizeA(f_small->FontSize, FLT_MAX, 0, version.c_str());
     bg->AddText(f_small, f_small->FontSize, ImVec2(size.x - vs.x - 18 * s, 14 * s), IM_COL32(207, 200, 182, 255),
-                g_version.c_str());
+                version.c_str());
 
     float left = std::max(32 * s, size.x * 0.06f), bw = 300 * s;
     float block = f_title->FontSize + f_body->FontSize * 1.6f + (ImGui::GetFrameHeight() + 10 * s) * 3 +
@@ -1178,19 +1272,19 @@ static void screen_start(ImVec2 size, float s) {
     ImGui::TextUnformatted("Lumen Recast");
     ImGui::PopFont();
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.81f, 0.78f, 0.71f, 1));
-    ImGui::TextUnformatted("Неофициальный PC-порт Pokémon Legends Z-A");
+    ImGui::TextUnformatted(tr("Неофициальный PC-порт Pokémon Legends Z-A", "Unofficial PC port of Pokémon Legends Z-A"));
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, 10 * s));
     ImGui::BeginDisabled(g_run.running);
     if (!g_game.installed) {
-        if (button("Установить игру", true, bw)) g_screen = S_SETUP;
-    } else if (button(g_run.running ? "Игра запущена" : "Играть", true, bw)) play();
+        if (button(tr("Установить игру", "Install the game"), true, bw)) g_screen = S_SETUP;
+    } else if (button(g_run.running ? tr("Игра запущена", "Game is running") : tr("Играть", "Play"), true, bw)) play();
     ImGui::EndDisabled();
-    if (button("Настройки перед игрой", false, bw)) g_screen = S_SETTINGS;
-    if (button("Выход", false, bw)) PostQuitMessage(0);
+    if (button(tr("Настройки перед игрой", "Settings before playing"), false, bw)) g_screen = S_SETTINGS;
+    if (button(tr("Выход", "Exit"), false, bw)) PostQuitMessage(0);
     ImGui::Dummy(ImVec2(0, 4 * s));
     start_status(left, 640 * s);
-    if (g_game.installed && !g_run.running && ImGui::SmallButton("Установить заново")) g_screen = S_SETUP;
+    if (g_game.installed && !g_run.running && ImGui::SmallButton(tr("Установить заново", "Reinstall"))) g_screen = S_SETUP;
     ImGui::EndGroup();
 }
 
@@ -1199,6 +1293,7 @@ static void screen_start(ImVec2 size, float s) {
 // "Настройки" below it and a quiet status line; the window's own close button is the way out. The block is placed by
 // fractions of the picture's height, so it follows the picture's cover fit, and lifted when the window is short.
 static void screen_start_art(ImVec2 size, float s) {
+    const std::string version = version_line();
     ImDrawList *bg = ImGui::GetBackgroundDrawList();
     float k = std::max(size.x / g_bg_w, size.y / g_bg_h), top = (size.y - g_bg_h * k) * 0.5f, ih = g_bg_h * k;
     // A column anchored under the logo: the subtitle just below the logo's underline (about 0.75 of the picture's
@@ -1208,6 +1303,8 @@ static void screen_start_art(ImVec2 size, float s) {
     float sub_px = f_body->FontSize, stat_px = f_status->FontSize;
     float sub_gap = 26 * s, play_h0 = 48 * s, gap0 = 10 * s, set_h0 = ImGui::GetFrameHeight(), st_gap0 = 14 * s;
     float msg = g_message.empty() ? 0 : (f_small->FontSize + ImGui::GetStyle().ItemSpacing.y) * 2;
+    // the small button under the status, which was drawn past the bottom edge of a 1280x720 window
+    if (g_game.installed && !g_run.running) msg += ImGui::GetFontSize() + 6 * s + ImGui::GetStyle().ItemSpacing.y;
     float need = sub_px + sub_gap + play_h0 + gap0 + set_h0 + st_gap0 + stat_px + msg + 16 * s;
     float sub_y = top + ih * 0.752f, avail = size.y - sub_y;
     // gaps shrink freely; text and buttons stay at least 0.9 of their size, so they stay readable
@@ -1231,11 +1328,11 @@ static void screen_start_art(ImVec2 size, float s) {
         bg->AddRectFilledMultiColor(ImVec2(0, edge - 70 * s), ImVec2(size.x, edge), clear, clear, solid, solid);
         bg->AddRectFilled(ImVec2(0, edge), size, solid);
     }
-    ImVec2 vs = f_small->CalcTextSizeA(f_small->FontSize, FLT_MAX, 0, g_version.c_str());
+    ImVec2 vs = f_small->CalcTextSizeA(f_small->FontSize, FLT_MAX, 0, version.c_str());
     bg->AddText(f_small, f_small->FontSize, ImVec2(size.x - vs.x - 18 * s, size.y - vs.y - 12 * s),
-                IM_COL32(170, 168, 160, 255), g_version.c_str());
+                IM_COL32(170, 168, 160, 255), version.c_str());
 
-    const char *sub = "Неофициальный PC-порт Pokémon Legends Z-A";
+    const char *sub = tr("Неофициальный PC-порт Pokémon Legends Z-A", "Unofficial PC port of Pokémon Legends Z-A");
     ImVec2 ts = f_body->CalcTextSizeA(sub_px * cf, FLT_MAX, 0, sub);
     bg->AddText(f_body, sub_px * cf, ImVec2((size.x - ts.x) * 0.5f, sub_y), IM_COL32(236, 232, 222, 255), sub);
 
@@ -1248,28 +1345,32 @@ static void screen_start_art(ImVec2 size, float s) {
     ImGui::BeginDisabled(g_run.running);
     ImGui::PushFont(f_button);
     if (!g_game.installed) {
-        if (button("Установить игру", true, play_w, play_h)) g_screen = S_SETUP;
-    } else if (button(g_run.running ? "Игра запущена" : "Играть", true, play_w, play_h)) play();
+        if (button(tr("Установить игру", "Install the game"), true, play_w, play_h)) g_screen = S_SETUP;
+    } else if (button(g_run.running ? tr("Игра запущена", "Game is running") : tr("Играть", "Play"), true, play_w, play_h)) play();
     ImGui::SetItemDefaultFocus();   // a gamepad's A starts the game without moving first
     ImGui::PopFont();
     ImGui::EndDisabled();
 
     // the secondary action: dark, with a thin see-through outline
     ImGui::SetCursorPos(ImVec2((size.x - set_w) * 0.5f, by + play_h + gap));
-    if (button("Настройки", false, set_w, set_h)) g_screen = S_SETTINGS;
+    if (button(tr("Настройки", "Settings"), false, set_w, set_h)) g_screen = S_SETTINGS;
     ImGui::SetWindowFontScale(1);
 
     // one calm status line; the file details only when something is missing
-    std::string st = g_game.problems.empty() ? "Готово к запуску" : "Не хватает:";
+    std::string st = g_game.problems.empty() ? tr("Готово к запуску", "Ready to play") : tr("Не хватает:", "Missing:");
     for (size_t i = 0; i < g_game.problems.size(); i++) {   // each problem without its leading "нет "
         const std::string &p = g_game.problems[i];
-        st += (i ? ", " : " ") + (p.compare(0, 7, "нет ") == 0 ? p.substr(7) : p);
+        st += (i ? ", " : " ") + (p.compare(0, 7, tr("нет ", "no ")) == 0 ? p.substr(7) : p);
     }
-    if (!g_game.installed) st = "Игра не установлена";
+    if (!g_game.installed) st = tr("Игра не установлена", "The game is not installed");
+    else if (g_game.outdated && g_game.problems.empty())
+        st = tr("Игра собрана другой версией: нажмите «Установить заново»",
+                "The game was built by another version: press “Reinstall”");
+    else if (fsr3_on() && eff(g_items[4]) == "1") st += " · FSR 3.1";
     else if (g_game.has_dlss && eff(g_items[4]) == "1") st += " · DLAA";   // DLAA is on by default: no note without it
     if (g_run.finished)
-        st += g_run.code == 0 ? " · игра закрыта" : " · игра завершилась с кодом " + std::to_string(g_run.code);
-    ImU32 dot = g_game.problems.empty() && (!g_run.finished || g_run.code == 0) ? IM_COL32(126, 200, 150, 255) : C_WARN;
+        st += g_run.code == 0 ? tr(" · игра закрыта", " · game closed") : tr(" · игра завершилась с кодом ", " · game exited with code ") + std::to_string(g_run.code);
+    ImU32 dot = g_game.problems.empty() && !g_game.outdated && (!g_run.finished || g_run.code == 0) ? IM_COL32(126, 200, 150, 255) : C_WARN;
     float sy = by + play_h + gap + set_h + st_gap0 * c, r = 4 * s * cf;
     ImVec2 sts = f_status->CalcTextSizeA(stat_px * cf, FLT_MAX, 0, st.c_str());
     float sx = (size.x - (sts.x + r * 2 + 8 * s)) * 0.5f;
@@ -1278,9 +1379,13 @@ static void screen_start_art(ImVec2 size, float s) {
     float wrap = std::min(560 * s, size.x - 48 * s), wx = (size.x - wrap) * 0.5f;
     ImGui::SetCursorPos(ImVec2(wx, sy + sts.y + 6 * s));
     ImGui::BeginGroup();
-    if (g_run.finished && g_run.code != 0 && ImGui::SmallButton("Открыть лог"))
+    if (g_run.finished && g_run.code != 0 && ImGui::SmallButton(tr("Открыть лог", "Open log")))
         open_path(g_run.log.c_str());
-    if (g_game.installed && !g_run.running && ImGui::SmallButton("Установить заново")) g_screen = S_SETUP;
+    if (g_game.installed && !g_run.running) {   // centred like the rest of the column
+        const char *again = tr("Установить заново", "Reinstall");
+        ImGui::SetCursorPosX((size.x - ImGui::CalcTextSize(again).x - ImGui::GetStyle().FramePadding.x * 2) * 0.5f);
+        if (ImGui::SmallButton(again)) g_screen = S_SETUP;
+    }
     ImGui::PushTextWrapPos(wx + wrap);
     message_line();
     ImGui::PopTextWrapPos();
@@ -1313,7 +1418,8 @@ static bool pick_zip(std::string *out) {
     if (blocked("file dialog", nullptr)) return false;
     IFileOpenDialog *d = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
-    static const COMDLG_FILTERSPEC kZip[] = {{L"Сохранение (zip, lumensave)", L"*.zip;*.lumensave"}, {L"Все файлы", L"*.*"}};
+    const COMDLG_FILTERSPEC kZip[] = {{tr(L"Сохранение (zip, lumensave)", L"Save (zip, lumensave)"), L"*.zip;*.lumensave"}, {tr(L"Все файлы",
+                L"All files"), L"*.*"}};
     d->SetFileTypes(2, kZip);
     DWORD opt = 0;
     d->GetOptions(&opt);
@@ -1338,7 +1444,7 @@ static void row_label(const Item &it) {
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y * 0.7f);   // hint under its label
     ImGui::PushFont(f_small);
     ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_DIM).Value);
-    ImGui::TextWrapped("%s", it.hint);
+    ImGui::TextWrapped("%s", it.hint.get());
     ImGui::PopStyleColor();
     ImGui::PopFont();
 }
@@ -1352,26 +1458,30 @@ static void row_widget(Item &it, float s) {
         bool on = cur == "1";
         bool dis = !strcmp(it.key, "dlaa") && !g_game.has_dlss;
         ImGui::BeginDisabled(dis);
-        if (ImGui::Checkbox(on ? "Включено" : "Выключено", &on)) it.value = on ? "1" : "0";
+        if (ImGui::Checkbox(on ? tr("Включено", "On") : tr("Выключено", "Off"), &on)) it.value = on ? "1" : "0";
         ImGui::EndDisabled();
         if (dis) {
             ImGui::PushFont(f_small);
-            ImGui::TextColored(ImColor(C_WARN).Value, !g_game.has_dlss_dll ? "нет nvngx_dlss.dll рядом с игрой"
-                                                                         : "нужна видеокарта NVIDIA RTX");
+            ImGui::TextColored(ImColor(C_WARN).Value, "%s", !g_game.has_dlss_dll ? tr("нет nvngx_dlss.dll рядом с игрой",
+                "no nvngx_dlss.dll next to the game")
+                                                                         : tr("нужна видеокарта NVIDIA RTX",
+                "needs an NVIDIA RTX graphics card"));
             ImGui::PopFont();
         }
         break;
     }
     case K_CHOICE: {
+        bool mode = !strcmp(it.key, "dlss"), fsr = mode && fsr3_on();
+        const Choice *choices = fsr ? kFsrModes : it.choices;
         const char *preview = cur.c_str();
         for (int i = 0; i < it.n_choices; i++)
-            if (cur == it.choices[i].value) preview = it.choices[i].label;
-        bool dis = !strcmp(it.key, "dlss") && !g_game.has_dlss;   // DLSS needs nvngx_dlss.dll and an NVIDIA adapter
+            if (cur == choices[i].value) preview = choices[i].label;
+        bool dis = mode && !fsr && !g_game.has_dlss;   // DLSS needs nvngx_dlss.dll and an NVIDIA adapter
         ImGui::BeginDisabled(dis);
         if (ImGui::BeginCombo("##v", preview)) {
             for (int i = 0; i < it.n_choices; i++) {
-                bool sel = cur == it.choices[i].value;
-                if (ImGui::Selectable(it.choices[i].label, sel)) it.value = it.choices[i].value;
+                bool sel = cur == choices[i].value;
+                if (ImGui::Selectable(choices[i].label, sel)) it.value = choices[i].value;
                 if (sel) ImGui::SetItemDefaultFocus();
             }
             ImGui::EndCombo();
@@ -1379,7 +1489,8 @@ static void row_widget(Item &it, float s) {
         ImGui::EndDisabled();
         if (dis) {
             ImGui::PushFont(f_small);
-            ImGui::TextColored(ImColor(C_WARN).Value, "нет nvngx_dlss.dll рядом с игрой");
+            ImGui::TextColored(ImColor(C_WARN).Value, "%s", tr("для DLSS нужны NVIDIA RTX и nvngx_dlss.dll; можно FSR 3.1",
+                "DLSS needs NVIDIA RTX and nvngx_dlss.dll; FSR 3.1 works"));
             ImGui::PopFont();
         }
         break;
@@ -1399,18 +1510,19 @@ static void row_widget(Item &it, float s) {
         break;
     }
     case K_PATH: {
-        float browse = ImGui::CalcTextSize("Обзор…").x + ImGui::GetStyle().FramePadding.x * 2;
+        float browse = ImGui::CalcTextSize(tr("Обзор…", "Browse…")).x + ImGui::GetStyle().FramePadding.x * 2;
         ImGui::SetNextItemWidth(-browse - ImGui::GetStyle().ItemSpacing.x);
-        if (ImGui::InputTextWithHint("##v", "по умолчанию", it.buf, sizeof it.buf)) it.value = it.buf;
+        if (ImGui::InputTextWithHint("##v", tr("по умолчанию", "default"), it.buf, sizeof it.buf)) it.value = it.buf;
         ImGui::SameLine();
         std::string picked;
-        if (ImGui::Button("Обзор…") && pick_folder(&picked)) {
+        if (ImGui::Button(tr("Обзор…", "Browse…")) && pick_folder(&picked)) {
             it.value = picked;
             snprintf(it.buf, sizeof it.buf, "%s", picked.c_str());
         }
         if (!strcmp(it.key, "profile_dir") && it.value != it.loaded) {
             ImGui::PushFont(f_small);
-            ImGui::TextColored(ImColor(C_WARN).Value, "Сохранения из старой папки будут не видны.");
+            ImGui::TextColored(ImColor(C_WARN).Value, "%s", tr("Сохранения из старой папки будут не видны.",
+                "Saves from the old folder will not be visible."));
             ImGui::PopFont();
         }
         break;
@@ -1445,7 +1557,7 @@ static void leave_settings(bool save) {
     if (save) {
         std::string err;
         if (!save_model(&err)) return say(err, true);   // stay, with the changes still on screen
-        say("Настройки сохранены", false);
+        say(tr("Настройки сохранены", "Settings saved"), false);
     } else {
         load_model();   // drop what was not saved
         g_message.clear();
@@ -1517,13 +1629,13 @@ static void capture_poll() {
     if (!done && g_cap.slot < 2 && got_key) {   // a pad press does not end a key wait, nor a key a pad wait
         int lost = input_map_set_key(&g_binds.map, g_cap.action, g_cap.slot, got_key);
         say(bind_key_label(got_key) + " → " + bind_action_label(g_cap.action) +
-                (lost >= 0 ? std::string(" (снято с «") + bind_action_label(lost) + "»)" : std::string()),
+                (lost >= 0 ? std::string(tr(" (снято с «", " (removed from “")) + bind_action_label(lost) + tr("»)", "”)") : std::string()),
             false);
         done = true;
     } else if (!done && g_cap.slot == 2 && got_pad) {
         int lost = input_map_set_pad(&g_binds.map, g_cap.action, shown_pad_layout(), got_pad);
         say(std::string(bind_pad_label(got_pad)) + " → " + bind_action_label(g_cap.action) +
-                (lost >= 0 ? std::string(" (обмен с «") + bind_action_label(lost) + "»)" : std::string()),
+                (lost >= 0 ? std::string(tr(" (обмен с «", " (swapped with “")) + bind_action_label(lost) + tr("»)", "”)") : std::string()),
             false);
         done = true;
     }
@@ -1541,20 +1653,25 @@ static void binds_block(float s) {
     int layout = shown_pad_layout();
     ImGui::Dummy(ImVec2(0, 8 * s));
     ImGui::PushFont(f_head);
-    ImGui::TextUnformatted("Назначение кнопок");
+    ImGui::TextUnformatted(tr("Назначение кнопок", "Button mapping"));
     ImGui::PopFont();
-    page_note(g_padv.connected ? ("Геймпад: " + g_padv.name + (layout == PAD_LAYOUT_NINTENDO ? " (раскладка Nintendo)"
-                                                                                           : " (раскладка Xbox)")).c_str()
-              : g_padv.sdl ? "Геймпад не подключён: колонка «Геймпад» меняется и без него, по позиции кнопки."
-                           : ("Геймпад недоступен (" + g_pad_why + "): клавиши и мышь назначаются как обычно.").c_str());
-    page_note("Нажмите на ячейку и затем клавишу, кнопку мыши или геймпада. Esc — отмена, правый клик — очистить.");
+    page_note(g_padv.connected ? (tr("Геймпад: ", "Gamepad: ") + g_padv.name + (layout == PAD_LAYOUT_NINTENDO ? tr(" (раскладка Nintendo)",
+                " (Nintendo layout)")
+                                                                                           : tr(" (раскладка Xbox)",
+                " (Xbox layout)"))).c_str()
+              : g_padv.sdl ? tr("Геймпад не подключён: колонка «Геймпад» меняется и без него, по позиции кнопки.",
+                "No gamepad connected: the “Gamepad” column can still be changed, by button position.")
+                           : (tr("Геймпад недоступен (", "Gamepad unavailable (") + g_pad_why + tr("): клавиши и мышь назначаются как обычно.",
+                "): keys and mouse can be assigned as usual.")).c_str());
+    page_note(tr("Нажмите на ячейку и затем клавишу, кнопку мыши или геймпада. Esc — отмена, правый клик — очистить.",
+              "Click a cell, then press a key, mouse button or gamepad button. Esc cancels, right click clears."));
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(6 * s, 4 * s));
     ImVec2 outer(ImGui::GetContentRegionAvail().x - 12 * s, 0);
     if (ImGui::BeginTable("binds", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH, outer)) {
-        ImGui::TableSetupColumn("Действие", ImGuiTableColumnFlags_WidthStretch, 1.2f);
-        ImGui::TableSetupColumn("Клавиша 1", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Клавиша 2", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-        ImGui::TableSetupColumn("Геймпад", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+        ImGui::TableSetupColumn(tr("Действие", "Action"), ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn(tr("Клавиша 1", "Key 1"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn(tr("Клавиша 2", "Key 2"), ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn(tr("Геймпад", "Gamepad"), ImGuiTableColumnFlags_WidthStretch, 1.3f);
         ImGui::TableHeadersRow();
         for (int a = 0; a < ACTION_COUNT; a++) {
             ImGui::PushID(a);
@@ -1569,8 +1686,9 @@ static void binds_block(float s) {
                 ImGui::TableSetColumnIndex(c + 1);
                 ImGui::PushID(c);
                 bool waiting = g_cap.action == a && g_cap.slot == c;
-                std::string text = waiting ? "… нажмите" : c < 2 ? (c < nk ? bind_key_label(keys[c]) : "—")
-                                                                 : !bind_pad_allowed(a) ? "только клавиатура"
+                std::string text = waiting ? tr("… нажмите", "… press") : c < 2 ? (c < nk ? bind_key_label(keys[c]) : "—")
+                                                                 : !bind_pad_allowed(a) ? tr("только клавиатура",
+                "keyboard only")
                                                                  : np ? bind_pad_label(pads[0]) : "—";
                 bool off = (c == 2 && !bind_pad_allowed(a)) || (g_cap.action >= 0 && !waiting) || g_cap_settle;
                 ImGui::BeginDisabled(off);
@@ -1590,8 +1708,9 @@ static void binds_block(float s) {
         ImGui::EndTable();
     }
     ImGui::PopStyleVar();
-    page_note("Сохраняется в lumen.ini (строки bind_) и применяется при следующем запуске игры; в игре то же меняется в F1, «Управление». "
-              "Значки подсказок в игре показывают стандартные кнопки, а не переназначенные.");
+    page_note(tr("Сохраняется в lumen.ini (строки bind_) и применяется при следующем запуске игры; в игре то же меняется в F1, «Управление». "
+              "Значки подсказок в игре показывают стандартные кнопки, а не переназначенные.",
+              "Saved in lumen.ini (bind_ lines) and applied the next time the game starts; in the game the same is changed in F1, “Controls”. Button prompts in the game show the standard buttons, not your remapped ones."));
 }
 
 // The settings screen: nearly opaque panels over a dark picture, sections on the left (the active one with a gold bar),
@@ -1654,8 +1773,10 @@ static SlotStore &slots_store() {
         g_slots = new SlotStore(std::filesystem::path(g_game.dir) / L"saves",
                                 [](const std::string &) { return game_process_running() || g_run.running; });
         if (!g_slots->load()) {
-            g_slot_msg = "Список слотов не прочитан и не изменён: " + g_slots->last_error() +
-                         ". Сохранения на месте. Исправьте или переименуйте saves\\slots.txt и перезапустите лаунчер.";
+            g_slot_msg = tr("Список слотов не прочитан и не изменён: ",
+                "The slot list was not read and was not changed: ") + g_slots->last_error() +
+                         tr(". Сохранения на месте. Исправьте или переименуйте saves\\slots.txt и перезапустите лаунчер.",
+                ". Your saves are untouched. Fix or rename saves\\slots.txt and restart the launcher.");
             g_slot_msg_bad = true;
         }
         if (!g_slots->recovery_note().empty()) {   // an import a crash interrupted was finished or rolled back
@@ -1667,7 +1788,7 @@ static SlotStore &slots_store() {
     // The player's current save becomes slot 1; tried again while a game has it.
     if (g_adopt) {
         std::filesystem::path prof = std::filesystem::path(g_game.dir) / L"profile";
-        g_adopt = std::filesystem::is_directory(prof) && !g_slots->adopt_existing(prof, "Основной", stamp_now()) &&
+        g_adopt = std::filesystem::is_directory(prof) && !g_slots->adopt_existing(prof, tr("Основной", "Main"), stamp_now()) &&
                   g_slots->busy();
     }
     return *g_slots;
@@ -1680,7 +1801,7 @@ static void slot_say(const std::string &m, bool bad) {
 
 static void slot_store_save() {
     SlotStore &st = slots_store();
-    if (!st.save()) slot_say("Не удалось записать список слотов: " + st.last_error(), true);
+    if (!st.save()) slot_say(tr("Не удалось записать список слотов: ", "Could not write the slot list: ") + st.last_error(), true);
 }
 
 // Note which slot the game starts with: the one whose folder is the profile the page would save.
@@ -1709,11 +1830,12 @@ static bool settle_imports(std::string *err) {
             !pi || pi->value.empty() ? dir / L"profile" : dir / std::filesystem::path(widen(pi->value)), &note);
         if (!note.empty()) slot_say(note, true);
         if (ok) return true;
-        *err = "Не удалось завершить прерванный импорт сохранения. " + note;
+        *err = tr("Не удалось завершить прерванный импорт сохранения. ",
+               "Could not finish the interrupted save import. ") + note;
         return false;
     }
     if (g_running_slot.empty() || !slots_store().import_unfinished(g_running_slot)) return true;
-    *err = "Не удалось завершить прерванный импорт сохранения. " + done;
+    *err = tr("Не удалось завершить прерванный импорт сохранения. ", "Could not finish the interrupted save import. ") + done;
     return false;
 }
 
@@ -1728,7 +1850,8 @@ static bool profile_is(const std::string &value, const std::filesystem::path &fo
 static void slots_block(float s) {
     SlotStore &st = slots_store();
     Item *pi = profile_item();
-    ImGui::TextWrapped("Слоты: отдельные профили со своими сохранениями. Выберите слот и нажмите «Сделать активным».");
+    ImGui::TextWrapped("%s", tr("Слоты: отдельные профили со своими сохранениями. Выберите слот и нажмите «Сделать активным».",
+                "Slots are separate profiles with their own saves. Pick a slot and press “Make active”."));
     std::vector<const char *> labels;
     int sel = -1;
     for (size_t i = 0; i < st.slots().size(); i++) {
@@ -1743,53 +1866,62 @@ static void slots_block(float s) {
     if (!labels.empty()) {
         if (ImGui::ListBox("##slots", &sel, labels.data(), (int)labels.size(), 4)) g_slot_pick = st.slots()[sel].id;
     } else {
-        ImGui::TextDisabled("Слотов пока нет. Введите название и нажмите «Новый слот».");
+        ImGui::TextDisabled("%s", tr("Слотов пока нет. Введите название и нажмите «Новый слот».",
+                "No slots yet. Type a name and press “New slot”."));
     }
     const Slot *pick = st.find(g_slot_pick);
     if (pick) {
         bool active = pi && profile_is(pi->value, pick->folder);
-        ImGui::TextDisabled("%s", active ? "Активный слот: этот" : "Этот слот не активен");
+        ImGui::TextDisabled("%s", active ? tr("Активный слот: этот", "This is the active slot") : tr("Этот слот не активен", "This slot is not active"));
     }
     ImGui::SetNextItemWidth(360 * s);
-    ImGui::InputText("Название", g_slot_name, sizeof g_slot_name);
-    ImGui::TextDisabled("Чтобы удалить слот, впишите сюда его название и нажмите «Удалить».");
+    ImGui::InputText(tr("Название", "Name"), g_slot_name, sizeof g_slot_name);
+    ImGui::TextDisabled("%s", tr("Чтобы удалить слот, впишите сюда его название и нажмите «Удалить».",
+                "To delete a slot, type its name here and press “Delete”."));
     std::string name = g_slot_name;
-    if (button("Сделать активным", true, 180 * s) && pick && pi) {
+    if (button(tr("Сделать активным", "Make active"), true, 180 * s) && pick && pi) {
         pi->value = path_inside(std::filesystem::path(g_game.dir), pick->folder).u8string();
         strncpy(pi->buf, pi->value.c_str(), sizeof pi->buf - 1);
         pi->buf[sizeof pi->buf - 1] = 0;
-        slot_say("Слот «" + pick->name + "» выбран. Нажмите «Сохранить и назад».", false);
+        slot_say(tr("Слот «", "Slot “") + pick->name + tr("» выбран. Нажмите «Сохранить и назад».",
+                "” selected. Press “Save and back”."), false);
     }
     ImGui::SameLine();
-    if (button("Новый слот", false, 140 * s)) {
-        if (!valid_slot_name(name)) slot_say("Введите название слота (до 40 знаков, без табуляции).", true);
-        else if (g_adopt) slot_say("Сначала закройте игру: текущее сохранение ещё не добавлено в список слотов.", true);
-        else if (st.create(name)) { slot_store_save(); g_slot_pick = st.slots().back().id; slot_say("Слот «" + name + "» создан.", false); }
+    if (button(tr("Новый слот", "New slot"), false, 140 * s)) {
+        if (!valid_slot_name(name)) slot_say(tr("Введите название слота (до 40 знаков, без табуляции).",
+                "Type a slot name (up to 40 characters, no tabs)."), true);
+        else if (g_adopt) slot_say(tr("Сначала закройте игру: текущее сохранение ещё не добавлено в список слотов.",
+                "Close the game first: the current save is not in the slot list yet."), true);
+        else if (st.create(name)) { slot_store_save(); g_slot_pick = st.slots().back().id; slot_say(tr("Слот «",
+                "Slot “") + name + tr("» создан.",
+                "” created."), false); }
         else slot_say(st.last_error(), true);
     }
     ImGui::SameLine();
-    if (button("Переименовать", false, 150 * s) && pick) {
+    if (button(tr("Переименовать", "Rename"), false, 150 * s) && pick) {
         if (!st.rename(pick->id, name)) slot_say(st.last_error(), true);
-        else { slot_store_save(); slot_say("Название изменено.", false); }
+        else { slot_store_save(); slot_say(tr("Название изменено.", "Name changed."), false); }
     }
-    if (button("Копировать", false, 140 * s) && pick) {
-        if (!valid_slot_name(name)) slot_say("Введите название для копии.", true);
+    if (button(tr("Копировать", "Duplicate"), false, 140 * s) && pick) {
+        if (!valid_slot_name(name)) slot_say(tr("Введите название для копии.", "Type a name for the copy."), true);
         else if (!st.duplicate(pick->id, name)) slot_say(st.last_error(), true);
-        else { slot_store_save(); slot_say("Слот скопирован.", false); }
+        else { slot_store_save(); slot_say(tr("Слот скопирован.", "Slot duplicated."), false); }
     }
     ImGui::SameLine();
     // Deleting the slot the game starts with takes a second click: the next start would begin a new game.
     static std::string remove_armed;
-    if (button("Удалить", false, 120 * s) && pick) {
+    if (button(tr("Удалить", "Delete"), false, 120 * s) && pick) {
         const bool active = !pick->adopted && pi &&
                             (profile_is(pi->value, pick->folder) || profile_is(pi->loaded, pick->folder));
         if (active && name == pick->name && remove_armed != pick->id) {
             remove_armed = pick->id;
-            slot_say("Это активный слот: после удаления игра начнётся заново, пока вы не выберете другой слот. "
-                     "Чтобы всё равно удалить, нажмите «Удалить» ещё раз.", true);
+            slot_say(tr("Это активный слот: после удаления игра начнётся заново, пока вы не выберете другой слот. "
+                     "Чтобы всё равно удалить, нажмите «Удалить» ещё раз.",
+                "This is the active slot: after deleting it the game starts from scratch until you pick another slot. To delete it anyway, press “Delete” again."), true);
         }
         else if (!st.remove(pick->id, name, stamp_now())) slot_say(st.last_error(), true);
-        else { slot_store_save(); g_slot_pick.clear(); slot_say("Слот удалён (папка в _deleted).", false); }
+        else { slot_store_save(); g_slot_pick.clear(); slot_say(tr("Слот удалён (папка в _deleted).",
+                "Slot deleted (the folder is in _deleted)."), false); }
     }
     // Save files: open the folder, export to a folder the player picks, import from one (replaces the slot's save,
     // after a backup; the first click only arms it). Both need the game closed (checked in SlotStore).
@@ -1797,36 +1929,39 @@ static void slots_block(float s) {
     static std::string import_armed_for;
     if (import_armed && (!pick || import_armed_for != pick->id)) import_armed = false;
     ImGui::Dummy(ImVec2(0, 4 * s));
-    if (button("Открыть папку", false, 160 * s) && pick) {
+    if (button(tr("Открыть папку", "Open folder"), false, 160 * s) && pick) {
         open_path(widen(pick->folder.u8string()).c_str());
     }
     ImGui::SameLine();
-    if (button("Экспорт в ZIP", false, 180 * s) && pick) {
+    if (button(tr("Экспорт в ZIP", "Export to ZIP"), false, 180 * s) && pick) {
         std::string dest;
-        if (!pick_folder(&dest)) slot_say("Папка для экспорта не выбрана.", true);
+        if (!pick_folder(&dest)) slot_say(tr("Папка для экспорта не выбрана.", "No export folder was picked."), true);
         else if (!st.export_zip(pick->id, std::filesystem::path(widen(dest)), stamp_now())) slot_say(st.last_error(), true);
-        else slot_say("Сохранение записано в ZIP в папке " + dest + ".", false);
+        else slot_say(tr("Сохранение записано в ZIP в папке ", "The save was written to a ZIP in the folder ") + dest + ".", false);
     }
     ImGui::SameLine();
     // Import: the first click arms it, the second picks the source. A source is a ZIP, a folder or a JKSV / Checkpoint /
     // Ryujinx / yuzu backup; SlotStore finds the Z-A save in it and refuses anything else.
-    const bool zip_click = button(import_armed ? "Заменить: выбрать ZIP" : "Импорт из ZIP", false, 240 * s);
+    const bool zip_click = button(import_armed ? tr("Заменить: выбрать ZIP", "Replace: pick a ZIP") : tr("Импорт из ZIP", "Import from ZIP"), false, 240 * s);
     ImGui::SameLine();
-    const bool dir_click = button(import_armed ? "Заменить: выбрать папку" : "Импорт из папки", false, 260 * s);
+    const bool dir_click = button(import_armed ? tr("Заменить: выбрать папку", "Replace: pick a folder") : tr("Импорт из папки", "Import from folder"), false, 260 * s);
     if ((zip_click || dir_click) && pick) {
         if (!import_armed) {
             import_armed = true;
             import_armed_for = pick->id;
-            slot_say("Текущее сохранение слота будет заменено (копия сохранится в backup). Нажмите ещё раз и выберите источник: ZIP или папку (подойдёт и бэкап JKSV, Checkpoint, Ryujinx, yuzu).", true);
+            slot_say(tr("Текущее сохранение слота будет заменено (копия сохранится в backup). Нажмите ещё раз и выберите источник: ZIP или папку (подойдёт и бэкап JKSV, Checkpoint, Ryujinx, yuzu).",
+                "The slot's current save will be replaced (a copy is kept in backup). Press again and pick the source: a ZIP or a folder (JKSV, Checkpoint, Ryujinx and yuzu backups work too)."), true);
         } else {
             import_armed = false;
             std::string src;
             bool picked = zip_click ? pick_zip(&src) : pick_folder(&src);
-            if (!picked) slot_say("Источник не выбран.", true);
+            if (!picked) slot_say(tr("Источник не выбран.", "No source was picked."), true);
             else if (!st.import_save(pick->id, std::filesystem::path(widen(src)), stamp_now())) slot_say(st.last_error(), true);
             else {
-                std::string m = "Сохранение (" + st.import_source_kind() + ") загружено в слот «" + pick->name + "». Прежнее сохранение в backup.";
-                if (!st.import_warning().empty()) m += " Внимание: " + st.import_warning();
+                std::string m = tr("Сохранение (", "Save (") + st.import_source_kind() + tr(") загружено в слот «",
+                ") loaded into slot “") + pick->name + tr("». Прежнее сохранение в backup.",
+                "”. The previous save is in backup.");
+                if (!st.import_warning().empty()) m += tr(" Внимание: ", " Warning: ") + st.import_warning();
                 slot_say(m, !st.import_warning().empty());
             }
         }
@@ -1861,7 +1996,7 @@ static void slots_block(float s) {
             return when + "  " + c.origin;
         };
         ImGui::SetNextItemWidth(360 * s);
-        if (ImGui::BeginCombo("Копии", label(copies[copy_sel]).c_str())) {
+        if (ImGui::BeginCombo(tr("Копии", "Backups"), label(copies[copy_sel]).c_str())) {
             for (int i = 0; i < (int)copies.size(); i++) {
                 ImGui::PushID(i);
                 if (ImGui::Selectable(label(copies[i]).c_str(), i == copy_sel)) copy_sel = i, restore_armed = false;
@@ -1870,14 +2005,16 @@ static void slots_block(float s) {
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        if (button(restore_armed ? "Точно восстановить" : "Восстановить", false, 240 * s)) {
+        if (button(restore_armed ? tr("Точно восстановить", "Confirm restore") : tr("Восстановить", "Restore"), false, 240 * s)) {
             if (!restore_armed) {
                 restore_armed = true;
-                slot_say("Сохранение слота будет заменено выбранной копией. Нажмите ещё раз.", true);
+                slot_say(tr("Сохранение слота будет заменено выбранной копией. Нажмите ещё раз.",
+                "The slot's save will be replaced with the selected copy. Press again."), true);
             } else {
                 restore_armed = false;
                 if (!st.import_save(pick->id, copies[copy_sel].dir, stamp_now())) slot_say(st.last_error(), true);
-                else slot_say("Копия восстановлена. Прежнее сохранение тоже сохранено в копиях.", false);
+                else slot_say(tr("Копия восстановлена. Прежнее сохранение тоже сохранено в копиях.",
+                "Copy restored. The previous save was also kept among the copies."), false);
                 copies_for.clear();
             }
         }
@@ -1901,12 +2038,245 @@ struct Pick {
     bool ok = false;
 };
 static Pick g_pick[3];   // 0 the base game, 1 the 2.0.2 update, 2 prod.keys
+// ---------------------------------------------------------------------------------------------------- mods
+// The Mods section: installs a mod from a .zip (mods/mod_install.hpp) into the folder the game reads. Order and on/off
+// stay in the game's F1 menu (docs/mods.md).
+static struct ModsUi {
+    std::wstring zip;            // the archive picked
+    mods::Plan plan;             // what is in it; shown when confirm is set
+    bool confirm = false, running = false;
+    std::thread thread;
+    mods::Progress progress;
+    mods::Result result;         // written by the thread, read after finished
+    std::atomic<bool> finished{false};
+    uint64_t total = 0;
+    std::string msg;
+    bool msg_bad = false;
+    std::vector<std::string> rows;   // the installed mods, refreshed every other second
+    double next_scan = 0;
+    ~ModsUi() {   // the launcher closes while unpacking: stop, which leaves mods as it was
+        progress.cancel = true;
+        if (thread.joinable()) thread.join();
+    }
+} g_mods;
+static bool mods_busy() { return g_mods.running && !g_mods.finished; }
+
+static std::filesystem::path mods_folder() { return path_setting("mods_dir", L"mods"); }
+
+static void mods_say(const std::string &m, bool bad) { g_mods.msg = m, g_mods.msg_bad = bad; }
+
+static std::string mods_why(mods::Status st, const std::string &detail) {
+    using S = mods::Status;
+    const char *t = "";
+    switch (st) {
+    case S::ok: return "";
+    case S::not_zip: t = tr("Это не .zip. Архивы .7z и .rar распакуйте сами в отдельную папку внутри папки модов.",
+                            "This is not a .zip. Unpack .7z and .rar archives yourself into a folder of their own inside the mods folder."); break;
+    case S::unreadable: t = tr("Не удалось прочитать архив.", "The archive cannot be read."); break;
+    case S::corrupt: t = tr("Архив повреждён. Скачайте его заново.", "The archive is damaged. Download it again."); break;
+    case S::unsafe: t = tr("Архив не установлен: в нём есть опасный или повторяющийся путь.",
+                           "Not installed: the archive holds an unsafe or repeated path."); break;
+    case S::too_big: t = tr("Архив не установлен: слишком много файлов или больше 16 ГБ после распаковки.",
+                            "Not installed: too many files, or more than 16 GB unpacked."); break;
+    case S::encrypted: t = tr("Архив с паролем или с неподдерживаемым сжатием. Распакуйте его сами.",
+                              "The archive has a password or an unsupported compression. Unpack it yourself."); break;
+    case S::other_game: t = tr("Этот мод для другой игры: в нём нет файлов для Pokémon Legends: Z-A.",
+                               "This mod is for another game: it holds no files for Pokémon Legends: Z-A."); break;
+    case S::no_mod: t = tr("Мод не найден: в архиве нет папки romfs или exefs.",
+                           "No mod found: the archive has no romfs or exefs folder."); break;
+    case S::no_space: t = tr("Не хватает места на диске.", "Not enough free disk space."); break;
+    case S::write_failed: t = tr("Не удалось записать файлы. Закройте игру и программы, открывшие папку модов.",
+                                 "The files could not be written. Close the game and programs using the mods folder."); break;
+    case S::cancelled: t = tr("Отменено, ничего не изменено.", "Cancelled, nothing was changed."); break;
+    }
+    return detail.empty() ? std::string(t) : std::string(t) + "\n" + detail;
+}
+
+static bool pick_mod_zip(std::wstring *out) {
+    if (blocked("file dialog", nullptr)) return false;
+    IFileOpenDialog *d = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
+    const COMDLG_FILTERSPEC kind[] = {{tr(L"Архив мода (zip)", L"Mod archive (zip)"), L"*.zip"},
+                                      {tr(L"Все файлы", L"All files"), L"*.*"}};
+    d->SetFileTypes(2, kind);
+    DWORD opt = 0;
+    d->GetOptions(&opt);
+    d->SetOptions(opt | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
+    bool ok = false;
+    if (SUCCEEDED(d->Show(g_hwnd))) {
+        IShellItem *it = nullptr;
+        wchar_t *path = nullptr;
+        if (SUCCEEDED(d->GetResult(&it)) && SUCCEEDED(it->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+            *out = path;
+            CoTaskMemFree(path);
+            ok = true;
+        }
+        if (it) it->Release();
+    }
+    d->Release();
+    return ok;
+}
+
+static void mods_picked(const std::wstring &zip) {
+    g_mods.zip = zip;
+    g_mods.msg.clear();
+    g_mods.plan = mods::probe(zip, mods_folder());
+    g_mods.confirm = g_mods.plan.status == mods::Status::ok;
+    if (!g_mods.confirm) mods_say(mods_why(g_mods.plan.status, g_mods.plan.detail), true);
+}
+
+static void mods_start() {
+    if (g_run.running || game_process_running())
+        return mods_say(tr("Сначала закройте игру.", "Close the game first."), true);
+    g_mods.total = 0;
+    for (const mods::Item &it : g_mods.plan.items)
+        if (it.install) g_mods.total += it.bytes;
+    g_mods.progress.done = 0;
+    g_mods.progress.cancel = false;
+    g_mods.finished = false;
+    g_mods.confirm = false;
+    g_mods.running = true;
+    g_mods.msg.clear();
+    const std::filesystem::path zip = g_mods.zip, dir = mods_folder();
+    const mods::Plan plan = g_mods.plan;
+    g_mods.thread = std::thread([zip, dir, plan] {
+        g_mods.result = mods::apply(zip, dir, plan, &g_mods.progress);
+        g_mods.finished = true;
+    });
+}
+
+static void mods_poll() {
+    if (!g_mods.running || !g_mods.finished) return;
+    g_mods.thread.join();
+    g_mods.running = false;
+    g_mods.next_scan = 0;
+    const mods::Result &r = g_mods.result;
+    std::string names;
+    for (const std::string &n : r.installed) names += (names.empty() ? "" : ", ") + n;
+    if (r.status == mods::Status::ok)
+        mods_say(std::string(tr("Установлено: ", "Installed: ")) + names, false);
+    else
+        mods_say(mods_why(r.status, r.detail) +
+                     (names.empty() ? "" : std::string(tr("\nУже установлено: ", "\nAlready installed: ")) + names),
+                 r.status != mods::Status::cancelled);
+}
+
+static void mods_scan_rows() {
+    g_mods.rows.clear();
+    std::string off;
+    g_game.ini.get("mods_disabled", &off);
+    off = "|" + off + "|";
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(mods_folder(), ec), end; !ec && it != end; it.increment(ec)) {
+        std::error_code is_dir;
+        if (!it->is_directory(is_dir)) continue;
+        const std::string name = narrow(it->path().filename().wstring());
+        g_mods.rows.push_back(off.find("|" + name + "|") != std::string::npos
+                                  ? name + tr("  (выключен)", "  (off)")
+                                  : name);
+    }
+    std::sort(g_mods.rows.begin(), g_mods.rows.end());
+}
+
+static void mods_confirm(float s) {
+    mods::Plan &p = g_mods.plan;
+    ImGui::TextWrapped("%s %s", tr("Архив:", "Archive:"),
+                       narrow(std::filesystem::path(g_mods.zip).filename().wstring()).c_str());
+    bool any = false, code = false;
+    for (size_t i = 0; i < p.items.size(); i++) {
+        mods::Item &it = p.items[i];
+        ImGui::PushID((int)i);
+        char size[64];
+        snprintf(size, sizeof size, it.bytes >= (1u << 20) ? tr("%.0f МБ", "%.0f MB") : tr("%.0f КБ", "%.0f KB"),
+                 it.bytes >= (1u << 20) ? it.bytes / 1048576.0 : std::ceil(it.bytes / 1024.0));
+        const std::string label =
+            std::string(it.exists ? tr("Заменить установленный мод «", "Replace the installed mod \"")
+                                  : tr("Поставить «", "Install \"")) +
+            it.name + tr("»  (файлов: ", "\"  (files: ") + std::to_string(it.files) +
+            ", " + size + ")###item";
+        ImGui::BeginDisabled(!it.files);
+        ImGui::Checkbox(label.c_str(), &it.install);
+        ImGui::EndDisabled();
+        if (it.exists && !it.install) {
+            ImGui::PushFont(f_small);
+            ImGui::TextDisabled("%s", tr("Мод с таким именем уже есть. Без отметки он останется как был.",
+                                         "A mod of this name is installed. Unchecked, it stays as it is."));
+            ImGui::PopFont();
+        }
+        any = any || it.install;
+        code = code || (it.install && it.code);
+        ImGui::PopID();
+    }
+    ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_WARN).Value);
+    if (code)
+        ImGui::TextWrapped("%s", tr("Мод меняет код игры (exefs). В этой версии такой мод целиком остаётся выключенным.",
+                                    "This mod changes the game's code (exefs). In this version such a mod stays off as a whole."));
+    if (!p.blocked.empty()) {
+        std::string list;
+        for (size_t i = 0; i < p.blocked.size() && i < 5; i++) list += "\n  " + p.blocked[i];
+        if (p.blocked.size() > 5) list += "\n  +" + std::to_string(p.blocked.size() - 5);
+        ImGui::TextWrapped("%s%s", tr("В архиве есть программы. Моду они не нужны и установлены не будут:",
+                                      "The archive holds programs. A mod does not need them; they will not be installed:"),
+                           list.c_str());
+    }
+    ImGui::PopStyleColor();
+    ImGui::BeginDisabled(!any);
+    if (button(tr("Установить", "Install"), true, 180 * s)) mods_start();
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if (button(tr("Не устанавливать", "Do not install"), false, 200 * s)) g_mods.confirm = false;
+}
+
+static void mods_block(float s) {
+    mods_poll();
+    if (ImGui::GetTime() >= g_mods.next_scan) mods_scan_rows(), g_mods.next_scan = ImGui::GetTime() + 2.0;
+    ImGui::Spacing();
+    if (g_mods.running) {
+        const uint64_t done = g_mods.progress.done;
+        ImGui::TextUnformatted(tr("Устанавливаю мод…", "Installing the mod…"));
+        ImGui::ProgressBar(g_mods.total ? (float)((double)done / (double)g_mods.total) : 0, ImVec2(360 * s, 0));
+        if (button(tr("Отмена установки", "Cancel install"), false, 220 * s)) g_mods.progress.cancel = true;
+    } else if (g_mods.confirm) {
+        mods_confirm(s);
+    } else {
+        if (button(tr("Поставить мод из .zip…", "Install a mod from .zip…"), true, 280 * s)) {
+            std::wstring zip;
+            if (pick_mod_zip(&zip)) mods_picked(zip);
+        }
+        ImGui::SameLine();
+        if (button(tr("Открыть папку модов", "Open mods folder"), false, 240 * s)) {
+            std::error_code ec;
+            if (!g_script) std::filesystem::create_directories(mods_folder(), ec);
+            open_path(mods_folder().c_str());
+        }
+    }
+    if (!g_mods.msg.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImColor(g_mods.msg_bad ? C_BAD : C_OK).Value);
+        ImGui::TextWrapped("%s", g_mods.msg.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::Spacing();
+    ImGui::Separator();
+    ImGui::Spacing();
+    ImGui::TextUnformatted(tr("Установленные моды", "Installed mods"));
+    if (g_mods.rows.empty()) ImGui::TextDisabled("%s", tr("Пока нет.", "None yet."));
+    for (const std::string &row : g_mods.rows) ImGui::BulletText("%s", row.c_str());
+    ImGui::Spacing();
+    ImGui::PushFont(f_small);
+    ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_DIM).Value);
+    ImGui::TextWrapped("%s", tr("Порядок модов и включение: в игре F1, вкладка «Моды». Изменения действуют после перезапуска игры.",
+                                "Order and on/off: in the game, F1, Mods tab. Changes apply after the game restarts."));
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+}
+
 static std::wstring g_dlc;   // --dlc <file>: the Mega Dimension DLC, passed on to prepare_za.py (no row on the screen yet)
 enum SetupState { SU_IDLE, SU_RUNNING, SU_DONE, SU_FAILED };
 static SetupState g_su = SU_IDLE;
 static PrepareProc g_su_proc;
 static double g_su_started;
 static std::string g_su_error;
+static std::string g_su_dlc;   // what the setup said about the DLC (logs\prepare-dlc.txt), "" without --dlc
 static int g_su_level, g_su_n, g_su_total, g_su_pct = -1;   // pct: an unpacking step's percent, -1 when none
 static bool g_su_ooz, g_autosetup;
 
@@ -1928,47 +2298,51 @@ static void check_pick(int which) {
     std::error_code ec;
     unsigned long long size = std::filesystem::file_size(k.path, ec);
     if (ec) {
-        k.note = "Файл не найден или не читается.";
+        k.note = tr("Файл не найден или не читается.", "The file was not found or cannot be read.");
         return;
     }
     if (which == 2) {
         if (size > (4u << 20)) {
-            k.note = "Это не prod.keys: файл слишком большой.";
+            k.note = tr("Это не prod.keys: файл слишком большой.", "This is not prod.keys: the file is too large.");
             return;
         }
         std::string text(size, '\0');
         if (!read_at(k.path, 0, &text[0], size)) {
-            k.note = "Файл не читается.";
+            k.note = tr("Файл не читается.", "The file cannot be read.");
             return;
         }
         if (text.find("header_key") == std::string::npos || text.find("master_key") == std::string::npos) {
-            k.note = "Это не prod.keys: в файле нет нужных строк.";
+            k.note = tr("Это не prod.keys: в файле нет нужных строк.",
+                "This is not prod.keys: the required lines are missing.");
             return;
         }
         k.ok = true;
-        k.note = "Подходит.";
+        k.note = tr("Подходит.", "OK.");
         return;
     }
     std::wstring ext = std::filesystem::path(k.path).extension().wstring();
     for (wchar_t &c : ext) c = (wchar_t)towlower(c);
     bool xci = ext == L".xci";
     if (ext != L".nsp" && ext != L".nsz" && !(xci && which == 0)) {
-        k.note = which == 0 ? "Нужен файл игры: .nsp, .nsz или .xci." : "Нужен файл обновления: .nsp или .nsz.";
+        k.note = which == 0 ? tr("Нужен файл игры: .nsp, .nsz или .xci.", "A game file is needed: .nsp, .nsz or .xci.") : tr("Нужен файл обновления: .nsp или .nsz.",
+                "An update file is needed: .nsp or .nsz.");
         return;
     }
     if (size < (which == 0 ? 1000000000ull : 50000000ull)) {
-        k.note = "Файл слишком маленький: похоже, это не то. Игра и обновление занимают гигабайты.";
+        k.note = tr("Файл слишком маленький: похоже, это не то. Игра и обновление занимают гигабайты.",
+                "The file is too small: probably not the right one. The game and the update take gigabytes.");
         return;
     }
     char magic[4] = {};
     if (!read_at(k.path, xci ? 0x100 : 0, magic, 4) || memcmp(magic, xci ? "HEAD" : "PFS0", 4)) {
-        k.note = "Это не архив игры: файл повреждён или другого формата.";
+        k.note = tr("Это не архив игры: файл повреждён или другого формата.",
+                "This is not a game archive: the file is damaged or in another format.");
         return;
     }
     char gb[32];
     snprintf(gb, sizeof gb, "%.1f", size / 1073741824.0);
     k.ok = true;
-    k.note = std::string("Подходит (") + gb + " ГБ).";
+    k.note = std::string(tr("Подходит (", "OK (")) + gb + tr(" ГБ).", " GB).");
 }
 
 static void check_all() {
@@ -1976,7 +2350,8 @@ static void check_all() {
     if (!g_pick[0].path.empty() && g_pick[0].path == g_pick[1].path)
         for (int i = 0; i < 2; i++) {
             g_pick[i].ok = false;
-            g_pick[i].note = "Для игры и обновления выбран один и тот же файл.";
+            g_pick[i].note = tr("Для игры и обновления выбран один и тот же файл.",
+                "The same file is picked for the game and the update.");
         }
 }
 
@@ -1986,11 +2361,13 @@ static bool pick_file(int which, std::wstring *out) {
     if (blocked("file dialog", nullptr)) return false;
     IFileOpenDialog *d = nullptr;
     if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&d)))) return false;
-    static const COMDLG_FILTERSPEC kBase[] = {{L"Игра (nsp, nsz, xci)", L"*.nsp;*.nsz;*.xci"}, {L"Все файлы", L"*.*"}},
-                                   kUpdate[] = {{L"Обновление (nsp, nsz)", L"*.nsp;*.nsz"}, {L"Все файлы", L"*.*"}},
-                                   kKeys[] = {{L"Ключи (prod.keys)", L"*.keys"}, {L"Все файлы", L"*.*"}};
+    const COMDLG_FILTERSPEC kBase[] = {{tr(L"Игра (nsp, nsz, xci)", L"Game (nsp, nsz, xci)"), L"*.nsp;*.nsz;*.xci"}, {tr(L"Все файлы",
+                L"All files"), L"*.*"}},
+                                   kUpdate[] = {{tr(L"Обновление (nsp, nsz)", L"Update (nsp, nsz)"), L"*.nsp;*.nsz"}, {tr(L"Все файлы",
+                L"All files"), L"*.*"}},
+                                   kKeys[] = {{tr(L"Ключи (prod.keys)", L"Keys (prod.keys)"), L"*.keys"}, {tr(L"Все файлы", L"All files"), L"*.*"}};
     d->SetFileTypes(2, which == 0 ? kBase : which == 1 ? kUpdate : kKeys);
-    d->SetTitle(which == 0 ? L"Базовая игра" : which == 1 ? L"Обновление 2.0.2" : L"prod.keys");
+    d->SetTitle(which == 0 ? tr(L"Базовая игра", L"Base game") : which == 1 ? tr(L"Обновление 2.0.2", L"Update 2.0.2") : L"prod.keys");
     DWORD opt = 0;
     d->GetOptions(&opt);
     d->SetOptions(opt | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
@@ -2054,7 +2431,7 @@ static void setup_progress() {
     int level = 0;
     if (t.find("2.0.2 confirmed") != std::string::npos) level = 1;
     if (t.find("lifting the ExeFS") != std::string::npos) level = 2;
-    if (t.find("\xD0\xA1\xD0\xBA\xD0\xB0\xD1\x87\xD0\xB8\xD0\xB2\xD0\xB0\xD1\x8E ooz") != std::string::npos) level = 3;   // "Скачиваю ooz"
+    if (t.find("fetching ooz") != std::string::npos) level = 3;
     for (size_t p = t.rfind("\n["); p != std::string::npos; p = p ? t.rfind("\n[", p - 1) : std::string::npos) {
         int a, b;
         if (sscanf(t.c_str() + p + 1, "[%d/%d]", &a, &b) == 2) {
@@ -2099,6 +2476,7 @@ static void setup_poll() {
     close_job(&g_su_proc);
     if (code == 0 && file_exists(g_root + L"\\build\\lumen-prepare\\.lumen-ready")) {
         g_su = SU_DONE;
+        g_su_dlc = g_dlc.empty() ? std::string() : read_text(g_root + L"\\logs\\prepare-dlc.txt");
         reload_game();
     } else {
         g_su = SU_FAILED;
@@ -2116,7 +2494,7 @@ static void setup_row(int i, const char *title, const char *hint, float w, float
     ImGui::SetNextItemWidth(w - bw - 10 * s);
     ImGui::InputTextWithHint("##path", hint, buf, sizeof buf, ImGuiInputTextFlags_ReadOnly);
     ImGui::SameLine();
-    if (button("Выбрать", false, bw)) {
+    if (button(tr("Выбрать", "Choose"), false, bw)) {
         std::wstring p;
         if (pick_file(i, &p)) {
             k.path = p;
@@ -2125,7 +2503,7 @@ static void setup_row(int i, const char *title, const char *hint, float w, float
     }
     ImGui::PopID();
     ImGui::PushFont(f_small);
-    if (k.path.empty()) ImGui::TextDisabled("Не выбрано");
+    if (k.path.empty()) ImGui::TextDisabled("%s", tr("Не выбрано", "Not selected"));
     else {
         ImGui::PushStyleColor(ImGuiCol_Text, ImColor(k.ok ? C_OK : C_BAD).Value);
         ImGui::TextWrapped("%s", k.note.c_str());
@@ -2141,20 +2519,25 @@ static void screen_setup(ImVec2 size, float s) {
     ImGui::SetCursorPos(ImVec2((size.x - cw) * 0.5f, y0));
     ImGui::BeginChild("setup", ImVec2(cw, size.y - y0 - 12 * s), ImGuiChildFlags_None);
     ImGui::PushFont(f_head);
-    ImGui::TextUnformatted("Установка игры");
+    ImGui::TextUnformatted(tr("Установка игры", "Game setup"));
     ImGui::PopFont();
     ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_DIM).Value);
-    ImGui::TextWrapped("Lumen Recast собирает игру из ваших файлов: нужны базовая игра, обновление 2.0.2 и ваш "
+    ImGui::TextWrapped("%s", tr("Lumen Recast собирает игру из ваших файлов: нужны базовая игра, обновление 2.0.2 и ваш "
                        "prod.keys. Ваши файлы не изменяются. Понадобится около 20 ГБ свободного места на диске и около "
-                       "10 минут.");
+                       "10 минут.",
+                "Lumen Recast builds the game from your own files: you need the base game, update 2.0.2 and your prod.keys. Your files are not changed. It takes about 20 GB of free disk space and about 10 minutes."));
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, 10 * s));
     float w = ImGui::GetContentRegionAvail().x - 14 * s;
     if (g_su == SU_RUNNING) {
-        static const char *const kStages[] = {"Проверка файлов",
-                                              "Версия 2.0.2 подтверждена. Распаковка данных игры (самая долгая часть)",
-                                              "Подготовка кода игры (около 5 минут)", "Загрузка ooz", "Сборка игры"};
-        ImGui::TextWrapped("%s", kStages[g_su_level]);
+        static const Text kStages[] = {{"Проверка файлов", "Checking the files"},
+                                              {"Версия 2.0.2 подтверждена. Распаковка данных игры (самая долгая часть)",
+                "Version 2.0.2 confirmed. Unpacking the game data (the longest part)"},
+                                              {"Подготовка кода игры (около 5 минут)",
+                "Preparing the game code (about 5 minutes)"}, {"Загрузка ooz",
+                "Downloading ooz"}, {"Сборка игры",
+                "Building the game"}};
+        ImGui::TextWrapped("%s", kStages[g_su_level].get());
         ImVec2 p = ImGui::GetCursorScreenPos();
         float h = 14 * s;
         ImDrawList *dl = ImGui::GetWindowDrawList();
@@ -2169,17 +2552,19 @@ static void screen_setup(ImVec2 size, float s) {
         }
         ImGui::Dummy(ImVec2(w, h));
         int sec = (int)(now_s() - g_su_started);
-        ImGui::TextDisabled("Прошло %d:%02d", sec / 60, sec % 60);
+        ImGui::TextDisabled(tr("Прошло %d:%02d", "Elapsed %d:%02d"), sec / 60, sec % 60);
         ImGui::Dummy(ImVec2(0, 8 * s));
-        ImGui::TextWrapped("Не закрывайте окно. Если закрыть его, установка остановится; потом её можно запустить заново.");
+        ImGui::TextWrapped("%s", tr("Не закрывайте окно. Если закрыть его, установка остановится; потом её можно запустить заново.",
+                "Do not close the window. If you close it, the setup stops; you can start it again later."));
         ImGui::Dummy(ImVec2(0, 10 * s));
-        if (button("Отмена", false, 160 * s)) setup_cancel();
+        if (button(tr("Отмена", "Cancel"), false, 160 * s)) setup_cancel();
     } else if (g_su == SU_DONE) {
         ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_OK).Value);
-        ImGui::TextWrapped("Готово: игра собрана. Её можно запускать.");
+        ImGui::TextWrapped("%s", tr("Готово: игра собрана. Её можно запускать.", "Done: the game is built and ready to play."));
         ImGui::PopStyleColor();
+        if (!g_su_dlc.empty()) ImGui::TextWrapped("%s", g_su_dlc.c_str());
         ImGui::Dummy(ImVec2(0, 10 * s));
-        if (button("Играть", true, 220 * s)) {
+        if (button(tr("Играть", "Play"), true, 220 * s)) {
             g_su = SU_IDLE;
             g_screen = S_START;
         }
@@ -2188,28 +2573,30 @@ static void screen_setup(ImVec2 size, float s) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_BAD).Value);
             ImGui::TextWrapped("%s", g_su_error.c_str());
             ImGui::PopStyleColor();
-            if (ImGui::SmallButton("Открыть лог"))
+            if (ImGui::SmallButton(tr("Открыть лог", "Open log")))
                 open_path((g_root + L"\\logs\\prepare.log").c_str());
             ImGui::Dummy(ImVec2(0, 10 * s));
         }
-        setup_row(0, "1. Базовая игра (.nsp, .nsz или .xci)", "Файл игры", w, s);
-        setup_row(1, "2. Обновление 2.0.2 (.nsp или .nsz)", "Файл обновления", w, s);
-        setup_row(2, "3. Ключи prod.keys (ваши, с вашей консоли)", "prod.keys", w, s);
+        setup_row(0, tr("1. Базовая игра (.nsp, .nsz или .xci)", "1. Base game (.nsp, .nsz or .xci)"), tr("Файл игры", "Game file"), w, s);
+        setup_row(1, tr("2. Обновление 2.0.2 (.nsp или .nsz)", "2. Update 2.0.2 (.nsp or .nsz)"), tr("Файл обновления", "Update file"), w, s);
+        setup_row(2, tr("3. Ключи prod.keys (ваши, с вашей консоли)", "3. prod.keys (your own, from your console)"), "prod.keys", w, s);
         if (!file_exists(ooz_path())) {
-            ImGui::Checkbox("Скачать распаковщик ooz для прогрева шейдеров (рекомендуется)", &g_su_ooz);
+            ImGui::Checkbox(tr("Скачать распаковщик ooz для прогрева шейдеров (рекомендуется)",
+                "Download the ooz unpacker to warm up shaders (recommended)"), &g_su_ooz);
             ImGui::PushFont(f_small);
             ImGui::PushStyleColor(ImGuiCol_Text, ImColor(C_DIM).Value);
-            ImGui::TextWrapped("ooz (лицензия GPLv3) скачают с официального PyPI (pyooz 0.0.8) и проверят контрольную "
-                               "сумму. Без него шейдеры соберутся уже во время игры.");
+            ImGui::TextWrapped("%s", tr("ooz (лицензия GPLv3) скачают с официального PyPI (pyooz 0.0.8) и проверят контрольную "
+                               "сумму. Без него шейдеры соберутся уже во время игры.",
+                "ooz (GPLv3 licence) is downloaded from the official PyPI (pyooz 0.0.8) and its checksum is verified. Without it shaders are built while you play."));
             ImGui::PopStyleColor();
             ImGui::PopFont();
             ImGui::Dummy(ImVec2(0, 8 * s));
         }
         ImGui::BeginDisabled(!setup_ready());
-        if (button(g_su == SU_FAILED ? "Повторить" : "Установить", true, 220 * s)) setup_start();
+        if (button(g_su == SU_FAILED ? tr("Повторить", "Retry") : tr("Установить", "Install"), true, 220 * s)) setup_start();
         ImGui::EndDisabled();
         ImGui::SameLine();
-        if (button("Назад", false, 140 * s)) g_screen = S_START;
+        if (button(tr("Назад", "Back"), false, 140 * s)) g_screen = S_START;
     }
     ImGui::EndChild();
 }
@@ -2224,7 +2611,7 @@ static void screen_settings(ImVec2 size, float s) {
 
     ImGui::SetCursorPos(ImVec2(x0, y0));
     ImGui::PushFont(f_head);
-    ImGui::TextUnformatted("Настройки");
+    ImGui::TextUnformatted(tr("Настройки", "Settings"));
     ImGui::PopFont();
     ImGui::SameLine();
     ImGui::SetCursorPosX(x0 + panel_w - ImGui::CalcTextSize("Lumen Recast").x);
@@ -2238,7 +2625,8 @@ static void screen_settings(ImVec2 size, float s) {
     ImGui::Dummy(ImVec2(0, 6 * s));
     for (int p = 0; p < P_COUNT; p++) {
         ImGui::SetCursorPosX(6 * s);
-        if (ImGui::Selectable(kPageNames[p], g_page == p, 0, ImVec2(side_w - 12 * s, 0))) g_page = p;
+        const char *name = kPageNames[p];
+        if (ImGui::Selectable(name, g_page == p, 0, ImVec2(side_w - 12 * s, 0))) g_page = p;
         if (g_page == p) {   // the gold bar of the active section
             ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
             ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(a.x, a.y + 3 * s), ImVec2(a.x + 3 * s, b.y - 3 * s),
@@ -2254,8 +2642,8 @@ static void screen_settings(ImVec2 size, float s) {
     ImGui::PushFont(f_head);
     ImGui::TextUnformatted(kPageNames[g_page]);
     ImGui::PopFont();
-    if (g_page != P_FIXES) {   // a small text button at the right of the title
-        const char *label = "Сбросить раздел";
+    if (g_page != P_FIXES && g_page != P_MODS) {   // a small text button at the right of the title
+        const char *label = tr("Сбросить раздел", "Reset section");
         float w = ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2;
         ImGui::SameLine(ImGui::GetContentRegionMax().x - w - 10 * s);
         ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
@@ -2267,6 +2655,7 @@ static void screen_settings(ImVec2 size, float s) {
     }
     ImGui::Separator();
     if (g_page == P_PATHS) slots_block(s);
+    if (g_page == P_MODS) mods_block(s);
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(8 * s, 10 * s));
     ImGui::PushStyleColor(ImGuiCol_TableBorderLight, ImVec4(0.21f, 0.23f, 0.28f, 1));
     // the table stops short of the scroll bar, so fields do not touch it
@@ -2288,23 +2677,26 @@ static void screen_settings(ImVec2 size, float s) {
     ImGui::PopStyleVar();
     ImGui::Dummy(ImVec2(0, 6 * s));
     switch (g_page) {
-    case P_GFX: page_note("FSR, цвет, HDR и тени меняются в игре: F1."); break;
-    case P_LANG: page_note("Русский текст игры ставится модом."); break;
+    case P_GFX: page_note(tr("FSR, цвет, HDR и тени меняются в игре: F1.",
+                "FSR, colour, HDR and shadows are changed in the game: F1.")); break;
+    case P_LANG: page_note(tr("Русский текст игры ставится модом.", "Russian game text is installed with a mod.")); break;
     case P_INPUT: binds_block(s); break;
-    case P_PATHS: page_note("Относительный путь считается от папки игры."); break;
-    case P_FIXES: page_note("Лаунчер записывает их при каждом сохранении."); break;
+    case P_PATHS: page_note(tr("Относительный путь считается от папки игры.",
+                "A relative path starts from the game folder.")); break;
+    case P_FIXES: page_note(tr("Лаунчер записывает их при каждом сохранении.",
+                "The launcher writes these on every save.")); break;
     default: break;
     }
     ImGui::EndChild();
 
     ImGui::SetCursorPos(ImVec2(x0, size.y - margin - bar_h + 14 * s));
-    if (button("Сохранить и назад", true, 230 * s)) leave_settings(true);
+    if (button(tr("Сохранить и назад", "Save and back"), true, 230 * s)) leave_settings(true);
     ImGui::SameLine();
-    if (button("Отмена", false, 150 * s) ||
+    if (button(tr("Отмена", "Cancel"), false, 150 * s) ||
         (ImGui::IsKeyPressed(ImGuiKey_Escape) && !ImGui::IsAnyItemActive() && g_cap.action < 0 && !g_cap_settle))
         leave_settings(false);
     ImGui::SameLine();
-    if (unsaved()) ImGui::TextColored(ImColor(C_WARN).Value, "есть несохранённые изменения");
+    if (unsaved()) ImGui::TextColored(ImColor(C_WARN).Value, "%s", tr("есть несохранённые изменения", "unsaved changes"));
     else message_line();
 }
 
@@ -2369,7 +2761,8 @@ static bool update_in_progress() {
 static bool update_start(const wchar_t *args, const wchar_t *log_name, PrepareProc *p) {
     const std::wstring py = g_root + L"\\python\\python.exe", script = g_root + L"\\updater\\lumen_updater.py";
     if (!file_exists(py) || !file_exists(script)) {
-        up_note("В папке лаунчера не хватает файлов. Скачайте Lumen Recast заново.", true, true);
+        up_note(tr("В папке лаунчера не хватает файлов. Скачайте Lumen Recast заново.",
+                "Files are missing from the launcher folder. Download Lumen Recast again."), true, true);
         return false;
     }
     CreateDirectoryW(updates_dir().c_str(), nullptr);
@@ -2378,7 +2771,8 @@ static bool update_start(const wchar_t *args, const wchar_t *log_name, PreparePr
     HANDLE log = CreateFileW(log_path.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
                              CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (log == INVALID_HANDLE_VALUE) {
-        up_note("Нет прав на запись в папку Lumen Recast. Перенесите её в обычную папку, не в Program Files.", true);
+        up_note(tr("Нет прав на запись в папку Lumen Recast. Перенесите её в обычную папку, не в Program Files.",
+                "No permission to write to the Lumen Recast folder. Move it to an ordinary folder, not Program Files."), true);
         return false;
     }
     // the folder with its last backslash: "D:" alone would mean the current folder of that drive
@@ -2394,7 +2788,8 @@ static bool update_start(const wchar_t *args, const wchar_t *log_name, PreparePr
                              (g_root + L"\\").c_str(), &si, &pi);
     CloseHandle(log);
     if (!ok) {
-        up_note("Не удалось запустить программу обновления. Возможно, её блокирует антивирус.", true);
+        up_note(tr("Не удалось запустить программу обновления. Возможно, её блокирует антивирус.",
+                "Could not start the updater. An antivirus may be blocking it."), true);
         return false;
     }
     if (p) p->process = pi.hProcess, p->job = kill_job(pi.hProcess);
@@ -2406,7 +2801,7 @@ static bool update_start(const wchar_t *args, const wchar_t *log_name, PreparePr
 
 static void update_check() {
     if (blocked("update check", nullptr)) return;
-    if (!upd::has_key(read_text(g_root + L"\\updater\\update-pubkey.txt"))) return up_note(upd::kNoKey, false, true);
+    if (!upd::has_key(read_text(g_root + L"\\updater\\update-pubkey.txt"))) return up_note(upd::no_key(), false, true);
     if (update_start(L"check", L"check.log", &g_up_proc)) g_up = UP_CHECK;
 }
 
@@ -2461,10 +2856,10 @@ static void update_done(const std::wstring &log_path) {
     }
     if (g_up == UP_DOWNLOAD) {
         if (upd::str(f, "status") == "downloaded") g_up = UP_READY;
-        else up_note("У вас уже последняя версия.", false);
+        else up_note(tr("У вас уже последняя версия.", "You already have the latest version."), false);
         return;
     }
-    if (!upd::flag(f, "update_available")) return up_note("У вас последняя версия.", false);
+    if (!upd::flag(f, "update_available")) return up_note(tr("У вас последняя версия.", "You have the latest version."), false);
     g_up_latest = upd::shown_version(upd::str(f, "latest"));
     g_up_repair = g_up_latest == upd::shown_version(upd::str(f, "current"));
     g_up_rebuild = upd::flag(f, "requires_rebuild");
@@ -2515,64 +2910,71 @@ static void update_controls(float s) {
         ImGui::TextWrapped("%s", t.c_str());
         ImGui::PopStyleColor();
     };
-    static const char *const kKept = "Сохранения, моды и настройки останутся.";
+    const char *const kept = tr("Сохранения, моды и настройки останутся.", "Saves, mods and settings are kept.");
     switch (g_up) {
     case UP_IDLE:
         if (g_up_disk.interrupted)
-            line("Прошлое обновление прервалось. Верните прошлую версию, затем обновитесь ещё раз.", C_WARN);
+            line(tr("Прошлое обновление прервалось. Верните прошлую версию, затем обновитесь ещё раз.",
+                "The last update was interrupted. Go back to the previous version, then update again."), C_WARN);
         else if (g_up_disk.damaged)
-            line("Прошлое обновление прервалось, часть файлов лаунчера может быть повреждена. Проверьте обновления: "
-                 "файлы поставятся заново.", C_WARN);
-        if (!g_up_disk.interrupted && ImGui::SmallButton("Проверить обновления")) update_check();
-        if ((g_up_disk.done || g_up_disk.interrupted) && ImGui::SmallButton("Вернуть прошлую версию")) g_up = UP_ASK_BACK;
+            line(tr("Прошлое обновление прервалось, часть файлов лаунчера может быть повреждена. Проверьте обновления: "
+                 "файлы поставятся заново.",
+                "The last update was interrupted and some launcher files may be damaged. Check for updates: the files will be installed again."), C_WARN);
+        if (!g_up_disk.interrupted && ImGui::SmallButton(tr("Проверить обновления", "Check for updates"))) update_check();
+        if ((g_up_disk.done || g_up_disk.interrupted) && ImGui::SmallButton(tr("Вернуть прошлую версию",
+                "Go back to previous version"))) g_up = UP_ASK_BACK;
         break;
     case UP_CHECK:
-        line("Проверяю обновления…", C_INK);
-        if (ImGui::SmallButton("Отмена")) update_cancel();
+        line(tr("Проверяю обновления…", "Checking for updates…"), C_INK);
+        if (ImGui::SmallButton(tr("Отмена", "Cancel"))) update_cancel();
         break;
     case UP_FOUND: {
         char mb[32];
-        snprintf(mb, sizeof mb, " (%lld МБ)", (g_up_size + (1 << 20) - 1) >> 20);
-        line((g_up_repair ? "Файлы версии " + g_up_latest + " можно поставить заново" : "Есть новая версия " + g_up_latest) +
+        snprintf(mb, sizeof mb, tr(" (%lld МБ)", " (%lld MB)"), (g_up_size + (1 << 20) - 1) >> 20);
+        line((g_up_repair ? tr("Файлы версии ", "The files of version ") + g_up_latest + tr(" можно поставить заново", " can be installed again") : tr("Есть новая версия ",
+                "A new version is available: ") + g_up_latest) +
                  (g_up_size > 0 ? mb : "") + ".", C_OK);
         if (!g_up_notes.empty()) line(g_up_notes, C_INK);
-        line(std::string("Лаунчер скачает её, закроется на пару минут и откроется снова. ") + kKept, C_INK);
-        if (g_up_rebuild) line("После этого игру нужно будет установить заново.", C_WARN);
-        if (button("Обновить", true, half)) update_download();
+        line(std::string(tr("Лаунчер скачает её, закроется на пару минут и откроется снова. ",
+                "The launcher will download it, close for a couple of minutes and open again. ")) + kept, C_INK);
+        if (g_up_rebuild) line(tr("После этого игру нужно будет установить заново.",
+                "After that the game has to be installed again."), C_WARN);
+        if (button(tr("Обновить", "Update"), true, half)) update_download();
         ImGui::SameLine();
-        if (button("Позже", false, half)) g_up = UP_IDLE;
+        if (button(tr("Позже", "Later"), false, half)) g_up = UP_IDLE;
         break;
     }
     case UP_DOWNLOAD:
     case UP_READY: {
-        line("Скачиваю обновление: " + std::to_string((int)(g_up_part * 100)) + " %", C_INK);
+        line(tr("Скачиваю обновление: ", "Downloading the update: ") + std::to_string((int)(g_up_part * 100)) + " %", C_INK);
         ImVec2 p = ImGui::GetCursorScreenPos();
         float w = 346 * s, h = 8 * s;
         ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w, p.y + h), IM_COL32(255, 255, 255, 30), h / 2);
         if (g_up_part > 0.02f)
             ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w * g_up_part, p.y + h), C_GOLD, h / 2);
         ImGui::Dummy(ImVec2(w, h));
-        line("Потом лаунчер закроется и откроется снова сам.", C_DIM);
-        if (ImGui::SmallButton("Отмена")) update_cancel();
+        line(tr("Потом лаунчер закроется и откроется снова сам.",
+             "The launcher will then close and open again by itself."), C_DIM);
+        if (ImGui::SmallButton(tr("Отмена", "Cancel"))) update_cancel();
         break;
     }
     case UP_ASK_BACK:
-        line(std::string(g_up_disk.from.empty() ? "Вернуть прошлую версию?"
-                                                : "Вернуть версию " + upd::shown_version(g_up_disk.from) + "?") +
-                 " Лаунчер закроется и откроется снова. " + kKept, C_INK);
-        if (button("Вернуть", true, half)) {
+        line(std::string(g_up_disk.from.empty() ? tr("Вернуть прошлую версию?", "Go back to the previous version?")
+                                                : tr("Вернуть версию ", "Go back to version ") + upd::shown_version(g_up_disk.from) + "?") +
+                 tr(" Лаунчер закроется и откроется снова. ", " The launcher will close and open again. ") + kept, C_INK);
+        if (button(tr("Вернуть", "Go back"), true, half)) {
             g_up = UP_IDLE;
             update_hand_over(L"rollback");
         }
         ImGui::SameLine();
-        if (button("Отмена", false, half)) g_up = UP_IDLE;
+        if (button(tr("Отмена", "Cancel"), false, half)) g_up = UP_IDLE;
         break;
     case UP_NOTE:
         line(g_up_note.text, g_up_note.bad ? C_BAD : C_INK);
-        if (g_up_note.rebuild && ImGui::SmallButton("Установить заново")) g_up = UP_IDLE, g_screen = S_SETUP;
-        if (g_up_note.page && ImGui::SmallButton("Открыть страницу проекта")) open_path(kReleasePage);
-        if (!g_up_log.empty() && ImGui::SmallButton("Открыть журнал")) open_path(g_up_log.c_str());
-        if (ImGui::SmallButton("Понятно")) g_up = UP_IDLE;
+        if (g_up_note.rebuild && ImGui::SmallButton(tr("Установить заново", "Reinstall"))) g_up = UP_IDLE, g_screen = S_SETUP;
+        if (g_up_note.page && ImGui::SmallButton(tr("Открыть страницу проекта", "Open the project page"))) open_path(kReleasePage);
+        if (!g_up_log.empty() && ImGui::SmallButton(tr("Открыть журнал", "Open log"))) open_path(g_up_log.c_str());
+        if (ImGui::SmallButton(tr("Понятно", "OK"))) g_up = UP_IDLE;
         break;
     }
     ImGui::PopFont();
@@ -2589,7 +2991,7 @@ static void update_demo(const std::wstring &state) {
     if (state == L"check") g_up = UP_CHECK;
     if (state == L"found") g_up = UP_FOUND;
     if (state == L"download") g_up = UP_DOWNLOAD, g_up_part = 0.37f;
-    if (state == L"nokey") up_note(upd::kNoKey, false, true);
+    if (state == L"nokey") up_note(upd::no_key(), false, true);
     if (state == L"offline") up_note(upd::why("download failed").text, true), g_up_log = L"check.log";
     if (state == L"back") g_up = UP_ASK_BACK, g_up_disk.from = "0.3.13";
     if (state == L"damaged") g_up_disk.damaged = true;
@@ -2603,6 +3005,15 @@ static void frame(ImVec2 size, float s) {
     ImGui::Begin("##root", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoBackground |
                      ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
+    apply_lang();   // the Language page's choice shows at once
+    static bool shown = lang::english;
+    if (shown != lang::english) {   // the texts that are kept rather than built each frame
+        shown = lang::english;
+        check_files();
+        check_all();
+        g_message.clear();
+        g_mods.msg.clear();
+    }
     static double next_check;
     if (g_screen == S_START && !g_run.running && ImGui::GetTime() >= next_check) {   // files may appear or go away
         check_files();
@@ -2616,6 +3027,7 @@ static void frame(ImVec2 size, float s) {
     }
     setup_poll();
     update_poll();
+    mods_poll();
     if (g_screen == S_START) g_bg ? screen_start_art(size, s) : screen_start(size, s);
     if (g_screen == S_START) {
         if (!g_run.running) report_controls(size, s), update_controls(s);
@@ -2631,14 +3043,15 @@ static void frame(ImVec2 size, float s) {
 // path, or "" with the reason in *why. Dumps are included only when the player chose the extended level.
 static std::wstring build_report(const std::wstring &session, const wchar_t *level, std::wstring *why) {
     if (blocked("report", nullptr)) {   // it would run Python
-        *why = L"Тестовый режим: отчёт не собирается.";
+        *why = tr(L"Тестовый режим: отчёт не собирается.", L"Test mode: no report is made.");
         return L"";
     }
     const std::wstring &dir = g_game.dir;
     std::wstring py = exe_dir() + L"\\python\\python.exe";
     std::wstring script = exe_dir() + L"\\installer\\report_collect.py";
     if (!file_exists(py) || !file_exists(script)) {
-        *why = L"Не найден python\\python.exe или installer\\report_collect.py.";
+        *why = tr(L"Не найден python\\python.exe или installer\\report_collect.py.",
+               L"python\\python.exe or installer\\report_collect.py was not found.");
         return L"";
     }
     SYSTEMTIME t;
@@ -2662,7 +3075,7 @@ static std::wstring build_report(const std::wstring &session, const wchar_t *lev
                                   dir.c_str(), &si, &pi);
     if (log != INVALID_HANDLE_VALUE) CloseHandle(log);
     if (!started) {
-        *why = L"Не удалось запустить сборщик отчёта.";
+        *why = tr(L"Не удалось запустить сборщик отчёта.", L"Could not start the report collector.");
         return L"";
     }
     CloseHandle(pi.hThread);
@@ -2671,7 +3084,7 @@ static std::wstring build_report(const std::wstring &session, const wchar_t *lev
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hProcess);
     if (code != 0) {
-        *why = L"Сборщик остановился с кодом " + std::to_wstring(code) + L". Подробности: " + session + L"\\collect.log";
+        *why = tr(L"Сборщик остановился с кодом ", L"The collector stopped with code ") + std::to_wstring(code) + tr(L". Подробности: ", L". Details: ") + session + L"\\collect.log";
         return L"";
     }
     return out;
@@ -2780,21 +3193,24 @@ static void crash_window(ImVec2 size, float s) {
         const explain::Text t = explain::text(g_crash.kind);
         line(f_head, t.head, C_BAD);
         line(f_body, t.advice, C_INK);
-        if (!g_crash.code.empty()) line(f_small, "Код для разработчика: " + g_crash.code, C_DIM);
+        if (!g_crash.code.empty()) line(f_small, tr("Код для разработчика: ", "Code for the developer: ") + g_crash.code, C_DIM);
         ImGui::Spacing();
         if (!g_crash.zip.empty()) {
-            line(f_small, "Отчёт сохранён: " + narrow(g_crash.zip), C_OK);
-            line(f_small, "Он никуда не отправлен. Приложите этот файл, когда будете писать о проблеме.", C_DIM);
+            line(f_small, tr("Отчёт сохранён: ", "Report saved: ") + narrow(g_crash.zip), C_OK);
+            line(f_small, tr("Он никуда не отправлен. Приложите этот файл, когда будете писать о проблеме.",
+                "It has not been sent anywhere. Attach this file when you write about the problem."), C_DIM);
         } else if (g_crash.build_in) {
-            line(f_small, "Собираю отчёт…", C_INK);
+            line(f_small, tr("Собираю отчёт…", "Making the report…"), C_INK);
         } else {
             if (!g_crash.error.empty()) line(f_small, g_crash.error, C_WARN);
             line(f_small,
                  report::dump_consent(g_game.dir)
-                     ? "В архив попадут журналы, сведения о компьютере и дамп памяти игры (в нём могут быть фрагменты "
-                       "её данных). Сохранений, ключей и файлов игры там нет. Само ничего не отправляется."
-                     : "В архив попадут журналы и сведения о компьютере. Сохранений, ключей и файлов игры там нет. "
+                     ? tr("В архив попадут журналы, сведения о компьютере и дамп памяти игры (в нём могут быть фрагменты "
+                       "её данных). Сохранений, ключей и файлов игры там нет. Само ничего не отправляется.",
+                "The archive will hold logs, information about the computer and a memory dump of the game (it may contain fragments of its data). No saves, keys or game files. Nothing is sent automatically.")
+                     : tr("В архив попадут журналы и сведения о компьютере. Сохранений, ключей и файлов игры там нет. "
                        "Само ничего не отправляется.",
+                "The archive will hold logs and information about the computer. No saves, keys or game files. Nothing is sent automatically."),
                  C_DIM);
         }
         ImGui::Spacing();
@@ -2803,17 +3219,17 @@ static void crash_window(ImVec2 size, float s) {
         bool close = false;
         if (g_crash.session.empty()) ImGui::BeginDisabled();
         if (!g_crash.zip.empty()) {
-            if (button("Открыть папку", true, third)) open_path((g_game.dir + L"\\reports").c_str());
-        } else if (button("Собрать отчёт", true, third) && !g_crash.build_in) {
+            if (button(tr("Открыть папку", "Open folder"), true, third)) open_path((g_game.dir + L"\\reports").c_str());
+        } else if (button(tr("Собрать отчёт", "Make report"), true, third) && !g_crash.build_in) {
             g_crash.build_in = 3;
         }
         if (g_crash.session.empty()) ImGui::EndDisabled();
         ImGui::SameLine();
         if (g_crash.log.empty()) ImGui::BeginDisabled();
-        if (button("Открыть журнал", false, third)) open_path(g_crash.log.c_str());
+        if (button(tr("Открыть журнал", "Open log"), false, third)) open_path(g_crash.log.c_str());
         if (g_crash.log.empty()) ImGui::EndDisabled();
         ImGui::SameLine();
-        if (button("Закрыть", false, third) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close = true;
+        if (button(tr("Закрыть", "Close"), false, third) || ImGui::IsKeyPressed(ImGuiKey_Escape, false)) close = true;
         ImGui::PopFont();
         if (close) {
             g_crash.open = false;
@@ -2892,17 +3308,19 @@ static std::wstring newest_session() {
 static void report_problem() {
     std::wstring session = newest_session();
     if (session.empty()) {
-        message_box(g_hwnd, L"Записей о запусках игры ещё нет. Сначала запустите игру.", L"Lumen Recast",
+        message_box(g_hwnd, tr(L"Записей о запусках игры ещё нет. Сначала запустите игру.",
+                L"There are no records of game runs yet. Start the game first."), L"Lumen Recast",
                     MB_OK | MB_ICONINFORMATION);
         return;
     }
     std::wstring why;
     std::wstring zip = build_report(session, L"standard", &why);
     if (zip.empty()) {
-        message_box(g_hwnd, why.c_str(), L"Lumen Recast: отчёт не собран", MB_OK | MB_ICONWARNING);
+        message_box(g_hwnd, why.c_str(), tr(L"Lumen Recast: отчёт не собран", L"Lumen Recast: report not made"), MB_OK | MB_ICONWARNING);
         return;
     }
-    std::wstring text = L"Отчёт сохранён:\n" + zip + L"\n\nОткрыть папку с отчётами?";
+    std::wstring text = tr(L"Отчёт сохранён:\n", L"Report saved:\n") + zip + tr(L"\n\nОткрыть папку с отчётами?",
+                L"\n\nOpen the reports folder?");
     if (message_box(g_hwnd, text.c_str(), L"Lumen Recast", MB_YESNO | MB_ICONINFORMATION) == IDYES)
         open_path((g_game.dir + L"\\reports").c_str());
 }
@@ -2927,7 +3345,7 @@ static void report_controls(ImVec2 size, float s) {
         loaded = true;
     }
     // Right-aligned to the measured width, so the label never runs off the window, on a dark plate for the bright sky.
-    const char *dump_label = "Дампы при сбое и зависании (большие файлы)";
+    const char *dump_label = tr("Дампы при сбое и зависании (большие файлы)", "Dumps on crash and hang (large files)");
     const ImGuiStyle &st = ImGui::GetStyle();
     float w = ImGui::GetFrameHeight() + st.ItemInnerSpacing.x + ImGui::CalcTextSize(dump_label).x;
     float pad = 10 * s;
@@ -2937,10 +3355,11 @@ static void report_controls(ImVec2 size, float s) {
                                               IM_COL32(8, 12, 28, 170), 8 * s);
     ImGui::SetCursorPos(ImVec2(at.x + pad, at.y + pad));
     ImGui::BeginGroup();
-    if (ImGui::SmallButton("Сообщить о проблеме")) report_problem();
+    if (ImGui::SmallButton(tr("Сообщить о проблеме", "Report a problem"))) report_problem();
     if (ImGui::Checkbox(dump_label, &consent)) write_consent(consent);
     if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Дамп содержит фрагменты памяти игры и строки окружения. Включайте, если разработчик попросил.");
+        ImGui::SetTooltip("%s", tr("Дамп содержит фрагменты памяти игры и строки окружения. Включайте, если разработчик попросил.",
+                "A dump holds fragments of the game's memory and environment strings. Turn it on if the developer asks."));
     ImGui::EndGroup();
 }
 
@@ -3152,8 +3571,9 @@ static int run_prepare(int argc, wchar_t **argv) {
     // the release does not carry it). Asked once: when ooz\ooz.pyd is already there, nothing is asked.
     if (!file_exists(g_root + L"\\build\\lumen-prepare\\ooz\\ooz.pyd")) {
         int yes = message_box(nullptr,
-            L"Для прогрева шейдеров нужен распаковщик ooz (лицензия GPLv3). Его скачают с официального PyPI "
+            tr(L"Для прогрева шейдеров нужен распаковщик ooz (лицензия GPLv3). Его скачают с официального PyPI "
             L"(pyooz 0.0.8), проверят контрольную сумму и положат в папку игры вместе с текстом лицензии. Скачать?",
+            L"Warming up shaders needs the ooz unpacker (GPLv3 licence). It is downloaded from the official PyPI (pyooz 0.0.8), its checksum is verified and it is put into the game folder with the licence text. Download it?"),
             L"Lumen Recast", MB_YESNO | MB_ICONQUESTION);
         if (yes == IDYES) tail += L" --ooz-consent";
     }
@@ -3170,7 +3590,7 @@ static int run_prepare(int argc, wchar_t **argv) {
     CloseHandle(p.process);
     CloseHandle(p.job);
     if (exit_code) {
-        std::string why = prepare_why(exit_code) + "\n\nПодробности: " + narrow(g_root) + "\\logs\\prepare.log";
+        std::string why = prepare_why(exit_code) + tr("\n\nПодробности: ", "\n\nDetails: ") + narrow(g_root) + "\\logs\\prepare.log";
         message_box(nullptr, widen(why).c_str(), L"Lumen Recast", MB_OK | MB_ICONERROR);
     }
     return (int)exit_code;
@@ -3200,6 +3620,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (a == L"--update" && more) g_pick[1].path = argv[++i];
         else if (a == L"--keys" && more) g_pick[2].path = argv[++i];
         else if (a == L"--dlc" && more) g_dlc = argv[++i];
+        else if (a == L"--modzip" && more) g_mods.zip = argv[++i];
         else if (a == L"--ooz") g_su_ooz = true;
         else if (a == L"--autosetup") g_autosetup = true;
         else if (a == L"--demo" && more) demo = argv[++i];
@@ -3214,6 +3635,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         else if (a == L"--smoke" && more) smoke = std::max(1, _wtoi(argv[++i]));
     }
     g_root = exe_dir();
+    apply_lang();   // no lumen.ini read yet: the Windows language
     check_all();   // files named on the command line (--base, --update, --keys)
     if (FILE *vf = _wfopen((g_root + L"\\VERSION").c_str(), L"rb")) {   // the release's version, e.g. 0.3.13
         char v[32] = {};
@@ -3221,7 +3643,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         fclose(vf);
         std::string ver(v, n);
         while (!ver.empty() && (ver.back() == '\n' || ver.back() == '\r' || ver.back() == ' ')) ver.pop_back();
-        if (!ver.empty() && ver.size() < 16) g_version = "версия " + ver + " · игра 2.0.2";
+        if (!ver.empty() && ver.size() < 32) g_release = ver;
     }
     if (argc > 1 && std::wstring(argv[1]) == L"--prepare") {
         int code = run_prepare(argc, argv);
@@ -3242,10 +3664,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
         for (int i = 0; eq != std::string::npos && i < kItemCount; i++)
             if (kv.compare(0, eq, g_items[i].key) == 0 && g_items[i].kind != K_FIXED) g_items[i].value = kv.substr(eq + 1);
     }
+    apply_lang();
+    check_files();
     if (!headless.empty()) return run_headless(headless, result);
+    if (!g_mods.zip.empty()) mods_picked(std::wstring(g_mods.zip));
     if (demo == L"running") g_su = SU_RUNNING, g_su_started = now_s() - 125, g_su_level = 4, g_su_n = 120, g_su_total = 342;
     if (demo == L"unpack") g_su = SU_RUNNING, g_su_started = now_s() - 40, g_su_level = 0, g_su_pct = 55;
-    if (demo == L"failed") g_su = SU_FAILED, g_su_error = "В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли (прошивка не старее той, что нужна обновлению 2.0.2).";
+    if (demo == L"failed") g_su = SU_FAILED, g_su_error = tr("В prod.keys не хватает нужных ключей. Снимите свежий prod.keys со своей консоли (прошивка не старее той, что нужна обновлению 2.0.2).",
+                "prod.keys lacks the needed keys. Dump a fresh prod.keys from your console (firmware no older than update 2.0.2 requires).");
     if (demo == L"done") g_su = SU_DONE;
     if (demo.compare(0, 6, L"crash-") == 0) crash_demo(demo.substr(6));
     if (demo.compare(0, 7, L"update-") == 0) update_demo(demo.substr(7));
@@ -3254,13 +3680,14 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
     if (!script.empty())   // only on a folder named on the command line, so that a test never edits the player's own
         return dir_given ? run_script(script, result, sw, sh, page, section, shot_scale) : 6;
     if (update_in_progress()) {   // before the lock below: the updater's own launcher must find it free
-        message_box(nullptr, L"Сейчас ставится обновление. Лаунчер откроется сам, когда оно закончится.", L"Lumen Recast",
+        message_box(nullptr, tr(L"Сейчас ставится обновление. Лаунчер откроется сам, когда оно закончится.",
+                L"An update is being installed. The launcher will open by itself when it is finished."), L"Lumen Recast",
                     MB_OK | MB_ICONINFORMATION);
         return 0;
     }
     void *instance = report::single_instance_lock();
     if (!instance) {
-        message_box(nullptr, L"Lumen Recast уже запущен.", L"Lumen Recast", MB_OK | MB_ICONINFORMATION);
+        message_box(nullptr, tr(L"Lumen Recast уже запущен.", L"Lumen Recast is already running."), L"Lumen Recast", MB_OK | MB_ICONINFORMATION);
         return 0;
     }
     report::log_line(g_game.dir, "launcher started");
@@ -3285,7 +3712,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int show) {
                            pos_x != INT_MIN ? pos_y : work.top + (work.bottom - work.top - wh) / 2,
                            ww, wh, nullptr, nullptr, inst, nullptr);
     if (!make_device(g_hwnd)) {
-        message_box(g_hwnd, L"Не удалось запустить Direct3D 11.", L"Lumen Recast", MB_ICONERROR);
+        message_box(g_hwnd, tr(L"Не удалось запустить Direct3D 11.", L"Could not start Direct3D 11."), L"Lumen Recast", MB_ICONERROR);
         return 1;
     }
     load_background();

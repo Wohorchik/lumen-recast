@@ -18,6 +18,8 @@
 #include "za_check.hpp"
 #include "zip.hpp"
 
+#include "../lang.hpp"
+
 namespace fs = std::filesystem;
 
 // slots.txt format (UTF-8, one slot per line, fields separated by a tab):
@@ -65,7 +67,10 @@ std::string local_from_utc(const std::string &stamp) {
     return u == (std::time_t)-1 ? stamp : format_stamp(local_tm(u));
 }
 
-const char *kBusy = "этот профиль сейчас занят другой копией игры или лаунчера, закройте её и повторите";
+const char *busy_text() {
+    return tr("этот профиль сейчас занят другой копией игры или лаунчера, закройте её и повторите",
+                "this profile is in use by another copy of the game or launcher, close it and try again");
+}
 
 const char *kHeader = "# TotK launcher slots v1";
 
@@ -100,17 +105,17 @@ std::string SlotStore::profile_dir(const std::string &id) const {
 
 bool SlotStore::take(const fs::path &profile, ProfileHold *hold) {
     busy_ = !hold->take(profile);
-    if (busy_) error_ = kBusy;
+    if (busy_) error_ = busy_text();
     return !busy_;
 }
 
 bool SlotStore::guard(const std::string &id, ProfileHold *hold) {
     if (!find(id)) {
-        error_ = "такого слота нет";
+        error_ = tr("такого слота нет", "there is no such slot");
         return false;
     }
     if (is_running_ && is_running_(id)) {
-        error_ = "игра сейчас запущена, закройте её и повторите";
+        error_ = tr("игра сейчас запущена, закройте её и повторите", "the game is running, close it and try again");
         return false;
     }
     return take(find(id)->folder, hold);
@@ -155,7 +160,7 @@ bool SlotStore::load() {
     if (!in) {
         std::error_code ec;
         if (!fs::exists(root_ / "slots.txt", ec) && !ec) return true;   // no list yet: nothing registered
-        error_ = "файл slots.txt не читается";
+        error_ = tr("файл slots.txt не читается", "cannot read slots.txt");
         broken_ = true;
         return false;
     }
@@ -171,7 +176,7 @@ bool SlotStore::load() {
         std::string part;
         while (std::getline(ss, part, '\t')) f.push_back(part);
         if (f.size() != 4) {
-            error_ = "строка " + std::to_string(lineno) + " в slots.txt повреждена";
+            error_ = tr("строка ", "line ") + std::to_string(lineno) + tr(" в slots.txt повреждена", " of slots.txt is damaged");
             slots_.clear();
             broken_ = true;
             return false;
@@ -210,7 +215,7 @@ std::string SlotStore::recover() {
         if (!import_unfinished(s.id)) continue;
         ProfileHold hold;
         if (!hold.take(s.folder)) {
-            all += s.name + ": " + kBusy + ". ";
+            all += s.name + ": " + busy_text() + ". ";
             continue;
         }
         if (!save_tx_recover(s.folder, rescue, &note, &err)) all += s.name + ": " + err + " ";
@@ -224,12 +229,12 @@ bool SlotStore::recover_folder(const fs::path &folder, std::string *note) {
     std::error_code ec;
     ProfileHold hold;
     if (!fs::exists(folder / "save-import.journal", ec)) {
-        if (ec) *note = "Не удалось проверить журнал импорта: " + ec.message();
+        if (ec) *note = tr("Не удалось проверить журнал импорта: ", "Could not check the import journal: ") + ec.message();
         else note->clear();
         return !ec;
     }
     if (!hold.take(folder)) {
-        *note = kBusy;
+        *note = busy_text();
         return false;
     }
     if (save_tx_recover(folder, rescue_dir("unlisted"), note, &err)) return true;
@@ -239,7 +244,8 @@ bool SlotStore::recover_folder(const fs::path &folder, std::string *note) {
 
 // A list that could not be read is never written over: its slots would be forgotten.
 bool SlotStore::list_broken() {
-    if (broken_) error_ = "файл slots.txt не прочитан: исправьте или переименуйте его и перезапустите лаунчер";
+    if (broken_) error_ = tr("файл slots.txt не прочитан: исправьте или переименуйте его и перезапустите лаунчер",
+                "slots.txt was not read: fix or rename it and restart the launcher");
     return broken_;
 }
 
@@ -249,14 +255,14 @@ bool SlotStore::save() {
     std::error_code ec;
     fs::create_directories(root_, ec);
     if (ec) {
-        error_ = "не удалось создать папку " + root_.u8string();
+        error_ = tr("не удалось создать папку ", "could not create folder ") + root_.u8string();
         return false;
     }
     const fs::path tmp = root_ / "slots.txt.tmp";
     {
         std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
         if (!out) {
-            error_ = "не удалось записать " + tmp.u8string();
+            error_ = tr("не удалось записать ", "could not write ") + tmp.u8string();
             return false;
         }
         out << kHeader << "\n";
@@ -264,13 +270,13 @@ bool SlotStore::save() {
             out << s.id << '\t' << s.name << '\t' << path_inside(root_.parent_path(), s.folder).u8string() << '\t' << (s.adopted ? "1" : "0") << "\n";
         out.close();   // a full disk shows up only when the buffer is written out
         if (!out) {
-            error_ = "не удалось записать " + tmp.u8string();
+            error_ = tr("не удалось записать ", "could not write ") + tmp.u8string();
             return false;
         }
     }
     fs::rename(tmp, root_ / "slots.txt", ec);   // replaces the old list in one step
     if (ec) {
-        error_ = "не удалось заменить slots.txt";
+        error_ = tr("не удалось заменить slots.txt", "could not replace slots.txt");
         return false;
     }
     return true;
@@ -280,16 +286,16 @@ bool SlotStore::adopt_existing(const fs::path &profile_dir, const std::string &n
     error_.clear();
     if (list_broken()) return false;
     if (!slots_.empty()) {
-        error_ = "в списке уже есть слоты";
+        error_ = tr("в списке уже есть слоты", "the list already has slots");
         return false;
     }
     if (!valid_slot_name(name)) {
-        error_ = "недопустимое название слота";
+        error_ = tr("недопустимое название слота", "invalid slot name");
         return false;
     }
     std::error_code ec;
     if (!fs::is_directory(profile_dir, ec)) {
-        error_ = "папка профиля не найдена: " + profile_dir.u8string();
+        error_ = tr("папка профиля не найдена: ", "profile folder not found: ") + profile_dir.u8string();
         return false;
     }
     ProfileHold hold;
@@ -299,7 +305,7 @@ bool SlotStore::adopt_existing(const fs::path &profile_dir, const std::string &n
     fs::create_directories(backup.parent_path(), ec);
     fs::copy(profile_dir, backup, fs::copy_options::recursive, ec);
     if (ec) {
-        error_ = "не удалось сделать копию, ничего не изменено: " + ec.message();
+        error_ = tr("не удалось сделать копию, ничего не изменено: ", "could not make a copy, nothing was changed: ") + ec.message();
         return false;
     }
     Slot s;
@@ -315,19 +321,19 @@ bool SlotStore::create(const std::string &name) {
     error_.clear();
     if (list_broken()) return false;
     if (!valid_slot_name(name)) {
-        error_ = "недопустимое название слота";
+        error_ = tr("недопустимое название слота", "invalid slot name");
         return false;
     }
     const std::string id = new_id();
     const fs::path folder = root_ / "slots" / id;
     std::error_code ec;
     if (fs::exists(folder, ec)) {
-        error_ = "такая папка уже есть: " + folder.u8string();
+        error_ = tr("такая папка уже есть: ", "that folder already exists: ") + folder.u8string();
         return false;
     }
     fs::create_directories(folder, ec);
     if (ec) {
-        error_ = "не удалось создать папку " + folder.u8string();
+        error_ = tr("не удалось создать папку ", "could not create folder ") + folder.u8string();
         return false;
     }
     slots_.push_back(Slot{id, name, folder, false});
@@ -337,11 +343,11 @@ bool SlotStore::create(const std::string &name) {
 bool SlotStore::rename(const std::string &id, const std::string &name) {
     error_.clear();
     if (!valid_slot_name(name)) {
-        error_ = "недопустимое название слота";
+        error_ = tr("недопустимое название слота", "invalid slot name");
         return false;
     }
     if (!find(id)) {
-        error_ = "такого слота нет";
+        error_ = tr("такого слота нет", "there is no such slot");
         return false;
     }
     for (Slot &s : slots_)
@@ -355,7 +361,8 @@ bool SlotStore::remove(const std::string &id, const std::string &typed_name, con
     if (!guard(id, &hold)) return false;
     const Slot *s = find(id);
     if (typed_name != s->name) {
-        error_ = "чтобы удалить слот, впишите в поле «Название» его точное название";
+        error_ = tr("чтобы удалить слот, впишите в поле «Название» его точное название",
+                "to delete a slot, type its exact name in the “Name” field");
         return false;
     }
     std::error_code ec;
@@ -365,7 +372,7 @@ bool SlotStore::remove(const std::string &id, const std::string &typed_name, con
         hold.drop();   // Windows renames no folder with an open file in it; a game starting now has one open and wins
         fs::rename(s->folder, dest, ec);   // same volume: one step, nothing copied
         if (ec) {
-            error_ = "не удалось переместить папку в _deleted: " + ec.message();
+            error_ = tr("не удалось переместить папку в _deleted: ", "could not move the folder to _deleted: ") + ec.message();
             return false;
         }
     }
@@ -381,7 +388,7 @@ bool SlotStore::remove(const std::string &id, const std::string &typed_name, con
 bool SlotStore::duplicate(const std::string &id, const std::string &name) {
     error_.clear();
     if (!valid_slot_name(name)) {
-        error_ = "недопустимое название слота";
+        error_ = tr("недопустимое название слота", "invalid slot name");
         return false;
     }
     ProfileHold hold;
@@ -391,12 +398,12 @@ bool SlotStore::duplicate(const std::string &id, const std::string &name) {
     const fs::path dest = root_ / "slots" / new_slot;
     std::error_code ec;
     if (fs::exists(dest, ec)) {
-        error_ = "такая папка уже есть: " + dest.u8string();
+        error_ = tr("такая папка уже есть: ", "that folder already exists: ") + dest.u8string();
         return false;
     }
     fs::copy(src->folder, dest, fs::copy_options::recursive, ec);
     if (ec) {
-        error_ = "не удалось скопировать: " + ec.message();
+        error_ = tr("не удалось скопировать: ", "could not copy: ") + ec.message();
         return false;
     }
     slots_.push_back(Slot{new_slot, name, dest, false});
@@ -436,28 +443,30 @@ bool SlotStore::export_save(const std::string &id, const fs::path &dest_parent, 
         return false;
     }
     if (pending_commit(profile)) {
-        error_ = "есть недописанное сохранение: запустите игру, закройте её и повторите экспорт";
+        error_ = tr("есть недописанное сохранение: запустите игру, закройте её и повторите экспорт",
+                "there is a half-written save: start the game, close it and export again");
         return false;
     }
     const std::string name = save_dir_name(profile);
     if (name.empty()) {
-        error_ = "в этом слоте нет account.uid: сначала один раз запустите игру";
+        error_ = tr("в этом слоте нет account.uid: сначала один раз запустите игру",
+                "this slot has no account.uid: start the game once first");
         return false;
     }
     const fs::path src = profile / "save" / name;
     std::error_code ec;
     if (!fs::is_directory(src, ec)) {
-        error_ = "в этом слоте ещё нет сохранения";
+        error_ = tr("в этом слоте ещё нет сохранения", "this slot has no save yet");
         return false;
     }
     const fs::path dest = dest_parent / (stamp + "-" + id + "-export");
     if (fs::exists(dest, ec)) {
-        error_ = "папка для экспорта уже есть: " + dest.u8string();
+        error_ = tr("папка для экспорта уже есть: ", "the export folder already exists: ") + dest.u8string();
         return false;
     }
     std::string why;
     if (!copy_save_tree(src, dest, &why)) {
-        error_ = "не удалось экспортировать: " + why;
+        error_ = tr("не удалось экспортировать: ", "could not export: ") + why;
         fs::remove_all(dest, ec);
         return false;
     }
@@ -488,7 +497,7 @@ bool create_account_uid(const fs::path &profile, std::string *err) {
         out.write(reinterpret_cast<const char *>(b), 16);
         out.close();
         if (!out) {
-            if (err) *err = "не удалось создать account.uid";
+            if (err) *err = tr("не удалось создать account.uid", "could not create account.uid");
             fs::remove(tmp, ec);
             return false;
         }
@@ -496,7 +505,7 @@ bool create_account_uid(const fs::path &profile, std::string *err) {
     fs::rename(tmp, profile / "account.uid", ec);
     if (ec) {
         fs::remove(tmp, ec);
-        if (err) *err = "не удалось создать account.uid: " + ec.message();
+        if (err) *err = tr("не удалось создать account.uid: ", "could not create account.uid: ") + ec.message();
         return false;
     }
     return true;
@@ -513,25 +522,28 @@ bool SlotStore::export_zip_impl(const std::string &id, const fs::path &dest_pare
         return false;
     }
     if (pending_commit(profile)) {
-        error_ = "есть недописанное сохранение: запустите игру, закройте её и повторите экспорт";
+        error_ = tr("есть недописанное сохранение: запустите игру, закройте её и повторите экспорт",
+                "there is a half-written save: start the game, close it and export again");
         return false;
     }
     const std::string name = save_dir_name(profile);
     const fs::path src = profile / "save" / name;
     std::error_code ec;
     if (name.empty() || !fs::is_directory(src, ec)) {
-        error_ = "в этом слоте ещё нет сохранения: сначала один раз запустите игру";
+        error_ = tr("в этом слоте ещё нет сохранения: сначала один раз запустите игру",
+                "this slot has no save yet: start the game once first");
         return false;
     }
     const ZaCheck check = za_check_main(src / "main");
     if (!check.ok) {
-        error_ = "в сохранении слота нет исправного файла main, ничего не экспортировано: " + check.error;
+        error_ = tr("в сохранении слота нет исправного файла main, ничего не экспортировано: ",
+                "the slot's save has no valid main file, nothing was exported: ") + check.error;
         return false;
     }
     std::vector<TreeEntry> tree;
     std::string why;
     if (!list_save_files(src, &tree, &why)) {
-        error_ = "не удалось экспортировать: " + why;
+        error_ = tr("не удалось экспортировать: ", "could not export: ") + why;
         return false;
     }
     std::vector<ZipItem> items;
@@ -543,7 +555,7 @@ bool SlotStore::export_zip_impl(const std::string &id, const fs::path &dest_pare
         items.push_back(it);
         std::string hash;
         if (!file_sha256(f.abs, &hash)) {
-            error_ = "не удалось экспортировать: не читается " + f.rel;
+            error_ = tr("не удалось экспортировать: не читается ", "could not export: cannot read ") + f.rel;
             return false;
         }
         if (!files.empty()) files += ", ";
@@ -561,7 +573,7 @@ bool SlotStore::export_zip_impl(const std::string &id, const fs::path &dest_pare
     fs::create_directories(dest_parent, ec);
     std::string zerr;
     if (!zip_write(dest_parent / (stamp + "-" + id + ".zip"), items, &zerr)) {
-        error_ = "не удалось экспортировать: " + zerr;
+        error_ = tr("не удалось экспортировать: ", "could not export: ") + zerr;
         return false;
     }
     return true;
@@ -583,7 +595,8 @@ bool SlotStore::import_save_impl(const std::string &id, const fs::path &src, con
         return false;
     }
     if (pending_commit(profile)) {
-        error_ = "есть недописанное сохранение: запустите игру, закройте её и повторите импорт";
+        error_ = tr("есть недописанное сохранение: запустите игру, закройте её и повторите импорт",
+                "there is a half-written save: start the game, close it and import again");
         return false;
     }
     // What is it? Find the folder with a valid Z-A "main" in a folder, a ZIP or a JKSV / Checkpoint / Ryujinx / yuzu
@@ -631,11 +644,12 @@ std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
         const std::string label = it->path().filename().u8string();
         for (fs::directory_iterator u(it->path() / id / "save", e), uend; !e && u != uend; u.increment(e))
             add(u->path(), label.substr(0, 15),
-                label.find("-recovered-") != std::string::npos ? "убрано после сбоя" : "перед импортом");
+                label.find("-recovered-") != std::string::npos ? tr("убрано после сбоя", "removed after a failure") : tr("перед импортом",
+                "before import"));
         // A save moved aside by a rollback (save_tx_recover): it must stay visible so it can be restored.
         std::error_code er;
         for (fs::directory_iterator r(it->path() / id / "rescue", er), rend; !er && r != rend; r.increment(er))
-            add(r->path(), label.substr(0, 15), "спасено при откате");
+            add(r->path(), label.substr(0, 15), tr("спасено при откате", "saved during rollback"));
     }
     // Copies taken before a new build first started (backup.hpp): <profile>/backups/save-<stamp>/{save,save-tx}. A
     // finished commit waiting in save-tx/ready-<n> was newer than save/<uid>.
@@ -650,8 +664,8 @@ std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
         }
         std::error_code er;
         for (fs::directory_iterator u(it->path() / "save", er), uend; newest.empty() && !er && u != uend; u.increment(er))
-            add(u->path(), label.substr(5, 15), "перед обновлением");
-        if (!newest.empty()) add(newest, label.substr(5, 15), "перед обновлением");
+            add(u->path(), label.substr(5, 15), tr("перед обновлением", "before update"));
+        if (!newest.empty()) add(newest, label.substr(5, 15), tr("перед обновлением", "before update"));
     }
     ec.clear();
     // The game's own copies: <profile>/save-backup/<stamp>/, and unfinished-<stamp>/, a first save that was cut off
@@ -661,7 +675,8 @@ std::vector<SaveCopy> SlotStore::save_copies(const std::string &id) const {
         const std::string cut = "unfinished-";
         const bool unfinished = label.rfind(cut, 0) == 0;
         if (unfinished) label.erase(0, cut.size());
-        add(it->path(), local_from_utc(label.substr(0, 15)), unfinished ? "недописанная" : "копия игры");
+        add(it->path(), local_from_utc(label.substr(0, 15)), unfinished ? tr("недописанная", "half-written") : tr("копия игры",
+                "game's own copy"));
     }
     std::sort(out.begin(), out.end(), [](const SaveCopy &a, const SaveCopy &b) { return a.stamp > b.stamp; });
     return out;
@@ -671,7 +686,7 @@ bool SlotStore::export_zip(const std::string &id, const fs::path &dest_parent, c
     try {
         return export_zip_impl(id, dest_parent, stamp);
     } catch (const std::exception &e) {
-        error_ = std::string("не удалось экспортировать: ") + e.what();
+        error_ = std::string(tr("не удалось экспортировать: ", "could not export: ")) + e.what();
         return false;
     }
 }
@@ -680,7 +695,7 @@ bool SlotStore::import_save(const std::string &id, const fs::path &src, const st
     try {
         return import_save_impl(id, src, stamp);
     } catch (const std::exception &e) {
-        error_ = std::string("не удалось импортировать, проверьте слот: ") + e.what();
+        error_ = std::string(tr("не удалось импортировать, проверьте слот: ", "could not import, check the slot: ")) + e.what();
         return false;
     }
 }

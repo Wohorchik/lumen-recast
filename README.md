@@ -46,7 +46,8 @@ Not in the downloadable Preview:
 **Known limits:**
 
 - Windows only.
-- The launcher and the setup screen are in Russian only.
+- The launcher and the setup screen are in Russian and English: they follow the Windows display language (Russian, else
+  English) or the language picked in the settings.
 - Online and local wireless play do not work.
 - Short stutters can happen when the game shows something for the first time and its shaders are not ready yet.
 - Above 60 fps is experimental; battles can slow down, and some scenes are not tested ([docs/za-frame-timing.md](docs/za-frame-timing.md)).
@@ -109,7 +110,7 @@ Lumen Recast is an unofficial fan project. It is not made, endorsed or supported
 
 The button names are those of the current sources; in the 0.3.13 Preview the import button is «Импорт сохранения».
 
-Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them. If you unpack it into a new folder:
+Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them; then open the launcher, press «Reinstall» and pick the game, the update and `prod.keys` again, or the game stays the old build. If you unpack it into a new folder:
 
 1. Install the game in the new version, close the game.
 2. In the launcher's settings, find the save slots. If the list is empty, type a name and press «Новый слот», then «Сделать активным».

@@ -95,7 +95,10 @@ def _notice_text() -> str:
         f"SHA-256 ooz.pyd: {PYD_SHA256}\n\n"
         "Этот файл ooz.pyd не входит в состав патчера: он загружен игроком\n"
         "с официального PyPI и лежит в отдельной папке. Патчер лицензией GPL\n"
-        "на собственный код не распространяется.\n"
+        "на собственный код не распространяется.\n\n"
+        "In English: ooz.pyd (pyooz " + PYOOZ_VERSION + ", " + PYOOZ_LICENSE + ") is not part of Lumen Recast or of\n"
+        "the patcher. It was downloaded on your computer from the official PyPI, with your consent, and lies in a\n"
+        "folder of its own. The licence text and the source code are at the addresses above.\n"
     )
 
 

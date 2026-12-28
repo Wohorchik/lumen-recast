@@ -9,6 +9,8 @@
 #include <map>
 #include <string>
 
+#include "lang.hpp"
+
 namespace upd {
 
 struct Value {
@@ -175,8 +177,10 @@ inline std::string shown_version(const std::string &v) {
 // The first line of update-pubkey.txt says something: only then can a check work.
 inline bool has_key(const std::string &file) { return file.find_first_not_of(" \t\r\n") != std::string::npos; }
 
-static const char *const kNoKey =
-    "Обновление кнопкой в этой версии ещё не включено. Новые версии можно скачать на странице проекта.";
+inline const char *no_key() {
+    return tr("Обновление кнопкой в этой версии ещё не включено. Новые версии можно скачать на странице проекта.",
+    "Updating with a button is not enabled in this version yet. New versions can be downloaded from the project page.");
+}
 
 struct Why {
     std::string text;
@@ -188,29 +192,40 @@ inline Why why(const std::string &e) {
     auto has = [&](const char *part) { return e.find(part) != std::string::npos; };
     const bool space = has("not enough free disk space");
     if (has("previous version restored"))
-        return {std::string("Обновление не установилось, прежняя версия возвращена.") +
-                (space ? " Не хватило места на диске." : " Попробуйте ещё раз.")};
-    if (space) return {"Не хватает места на диске. Освободите место и попробуйте снова."};
-    if (has("no public key") || has("not a base64 Ed25519 public key")) return {kNoKey, true};
+        return {std::string(tr("Обновление не установилось, прежняя версия возвращена.",
+                "The update was not installed, the previous version is back.")) +
+                (space ? tr(" Не хватило места на диске.", " Not enough disk space.") : tr(" Попробуйте ещё раз.", " Try again."))};
+    if (space) return {tr("Не хватает места на диске. Освободите место и попробуйте снова.",
+                "Not enough disk space. Free some and try again.")};
+    if (has("no public key") || has("not a base64 Ed25519 public key")) return {no_key(), true};
     if (has("another update or the game setup is running"))
-        return {"Сейчас уже идёт обновление или установка игры. Дождитесь окончания и попробуйте снова."};
+        return {tr("Сейчас уже идёт обновление или установка игры. Дождитесь окончания и попробуйте снова.",
+                "An update or a game setup is already running. Wait for it to finish and try again.")};
     if (has("the launcher is still running"))
-        return {"Обновление не началось: лаунчер не закрылся вовремя. Попробуйте ещё раз."};
+        return {tr("Обновление не началось: лаунчер не закрылся вовремя. Попробуйте ещё раз.",
+                "The update did not start: the launcher did not close in time. Try again.")};
     if (has("download failed: HTTP Error 404"))
-        return {"На странице проекта пока нет обновления для этой кнопки. Попробуйте позже.", true};
-    if (has("download failed: HTTP Error")) return {"GitHub сейчас не отвечает как надо. Попробуйте позже.", true};
-    if (has("download failed")) return {"Нет связи с GitHub. Проверьте интернет и попробуйте снова."};
+        return {tr("На странице проекта пока нет обновления для этой кнопки. Попробуйте позже.",
+                "The project page has no update for this button yet. Try later."), true};
+    if (has("download failed: HTTP Error")) return {tr("GitHub сейчас не отвечает как надо. Попробуйте позже.",
+                "GitHub is not answering properly right now. Try later."), true};
+    if (has("download failed")) return {tr("Нет связи с GitHub. Проверьте интернет и попробуйте снова.",
+                "No connection to GitHub. Check your internet and try again.")};
     if (has("manifest signature is wrong") || has("does not match the manifest") || has("size mismatch") ||
         has("hash mismatch") || has("archive lacks"))
-        return {"Скачанное обновление не прошло проверку, поэтому не установлено. Попробуйте позже."};
+        return {tr("Скачанное обновление не прошло проверку, поэтому не установлено. Попробуйте позже.",
+                "The downloaded update failed verification, so it was not installed. Try later.")};
     if (has("nothing to roll back") || has("the state file names no backup") || has("the backup of the last update") ||
         has("the journal of the last update"))
-        return {"Вернуть прошлую версию нельзя: её копии нет или она повреждена.", true};
+        return {tr("Вернуть прошлую версию нельзя: её копии нет или она повреждена.",
+                "Cannot go back to the previous version: its copy is missing or damaged."), true};
     if (has("the cryptography module is missing"))
-        return {"В папке лаунчера не хватает файлов. Скачайте Lumen Recast заново.", true};
+        return {tr("В папке лаунчера не хватает файлов. Скачайте Lumen Recast заново.",
+                "Files are missing from the launcher folder. Download Lumen Recast again."), true};
     if (has("Errno 13") || has("WinError 5]") || has("WinError 32]"))
-        return {"Windows не дала изменить файлы. Закройте программы, которые их держат, и проверьте права на папку."};
-    return {"Обновить не получилось. Подробности в журнале.", true};
+        return {tr("Windows не дала изменить файлы. Закройте программы, которые их держат, и проверьте права на папку.",
+                "Windows did not allow changing the files. Close programs that hold them and check the folder permissions.")};
+    return {tr("Обновить не получилось. Подробности в журнале.", "The update failed. See the log for details."), true};
 }
 
 // updates\update-state.json: what the launcher offers without asking anything on the network.
@@ -250,21 +265,24 @@ inline News read_news(const std::string &text, const State &st) {
     News n;
     Fields f;
     if (!parse(text, &f) || str(f, "cmd").empty()) {
-        n.text = "Не удалось прочитать, чем закончилось обновление. Нажмите «Проверить обновления».";
+        n.text = tr("Не удалось прочитать, чем закончилось обновление. Нажмите «Проверить обновления».",
+                "Could not read how the update ended. Press “Check for updates”.");
         n.bad = true;
         return n;
     }
     const std::string status = str(f, "status"), error = str(f, "error");
     if (status == "updated") {
-        n.text = "Обновлено до версии " + shown_version(str(f, "to")) + ".";
+        n.text = tr("Обновлено до версии ", "Updated to version ") + shown_version(str(f, "to")) + ".";
         n.rebuild = flag(f, "requires_rebuild");
-        if (n.rebuild) n.text += " Чтобы обновилась и сама игра, установите её заново. Сохранения останутся.";
+        if (n.rebuild) n.text += tr(" Чтобы обновилась и сама игра, установите её заново. Сохранения останутся.",
+                " To update the game itself too, install it again. Your saves are kept.");
     } else if (status == "rolled-back") {
-        n.text = "Возвращена версия " + shown_version(str(f, "version")) + ".";
-        if (st.rebuild) n.text += " Если после обновления вы ставили игру заново, поставьте её ещё раз.";
+        n.text = tr("Возвращена версия ", "Returned to version ") + shown_version(str(f, "version")) + ".";
+        if (st.rebuild) n.text += tr(" Если после обновления вы ставили игру заново, поставьте её ещё раз.",
+                " If you reinstalled the game after the update, install it once more.");
         n.rebuild = st.rebuild;
     } else if (status == "up-to-date") {
-        n.text = "У вас уже последняя версия.";
+        n.text = tr("У вас уже последняя версия.", "You already have the latest version.");
     } else {
         Why w = why(error);
         n.text = w.text;
