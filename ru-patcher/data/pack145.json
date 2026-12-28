@@ -421,179 +421,20 @@
    "sha256": "cc51e3f270ba46849e62959c97f7d274ea0cd2b8619d2912848a93303173afdf"
   },
   {
-   "path": "romfs/ui/data/pokedex/1/common_wt_16px_00^r.png",
-   "size": 132,
-   "sha256": "8ba9d457b6e82fc893638e6b9c5ac4d1f640a17c5bf847d300599e239fbbd995"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/dummy_ofsc_pokedex_top_00^o.png",
-   "size": 48243,
-   "sha256": "dd8e01d69b9ee75d6404916752a1116791648efd2438ea63612f287a445f138e"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/grptext_pokedex_title_00^t.png",
-   "size": 192158,
-   "sha256": "822ff965a1f7b191a020a982ea264502d9374599ed8cddd05057f679ee799e3d"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_complete_00^t.png",
-   "size": 12046,
-   "sha256": "861f068d27af32e805841229e767ea5ce9fd182f880636b22ecec31ca534286e"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_icon_find^s.png",
-   "size": 753,
-   "sha256": "f9c65993a851672463e6b9fa9080fcb868d50c85595e7f6c8bf0b83ca67d5aa8"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_icon_get^t.png",
-   "size": 1044,
-   "sha256": "fde451344f182806ed666bd038d03f528f6d3a107b2ef68272a9beceeccc94a8"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_title_deco_00^t.png",
-   "size": 916,
-   "sha256": "6dc8e8201a42633407bf77154f049851f42484f6aef29963f047c96aa95efa68"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_00^o.png",
-   "size": 3383,
-   "sha256": "a6d6cf46bf6ff6d5f3e99d5bc0f5f1e69bfb9b8a1859aadb22311477b3157117"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_01^o.png",
-   "size": 13333,
-   "sha256": "12117513fa5cafc568a689e09e0c8645cf34600b767bac4b8ff9c87f0a7fee9d"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_02^o.png",
-   "size": 4389,
-   "sha256": "19be5968798cc557f7f21990d4ee885fea671d1eaccebc2518db47f92bd8dd08"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_03^o.png",
-   "size": 5566,
-   "sha256": "7d2e6b7ccb4718b37b0cfcb418744e4e1fed73f56759692923eeec21c33cf8e3"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_04^o.png",
-   "size": 9640,
-   "sha256": "dd52fc61677119d439744c1904559ba2ca4dc9e6101a973fdb43d6866f8d9376"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_10^t.png",
-   "size": 34635,
-   "sha256": "0db38cb65665a4d2ea8a44b5fd1739dbcca1a1a56e1582cf926ebef5f5fdb2e5"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_11^s.png",
-   "size": 9871,
-   "sha256": "f15ee62bcc2a8707283bf4aa7ad9235984081edab76dda260385cb1252fa8aaa"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_mask_00^s.png",
-   "size": 4639,
-   "sha256": "c8f8781109cae630b76c169102ccbf6a18b8dccde31c2e9ff1a65acb08ec8ad3"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_circle_mask_01^s.png",
-   "size": 1191,
-   "sha256": "48bfb5cfea11b9fa672f0f0244ec462f9699820323ea7d8fc6f87d05f5ddcf41"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_color_00^o.png",
-   "size": 1096,
-   "sha256": "7301dcc4654d0f59d952591d46b2960dc375f2b6366c658267d45171d2b74cfb"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_color_01^o.png",
-   "size": 1055,
-   "sha256": "0ebaa04b28f527b98d58c483829b1805165e24e5a84739e2cc28aebfad1772a0"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_color_pattern_scan_line_00^s.png",
-   "size": 143,
-   "sha256": "66118337a0bb8da377e727f6b75539adbbc7ae9419b3658e544bf5a5d6515716"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_counter_grow_00^t.png",
-   "size": 3274,
-   "sha256": "2811b0f8221bba0053626db0ff11fa1d954b345bebf0e6cafab7098b20357c12"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_00^o.png",
-   "size": 6684,
-   "sha256": "9a359a2af7b47f26f6b1ecd752070cb8e3c3defdeae2b19b03d934181709b668"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_01^o.png",
-   "size": 7354,
-   "sha256": "cdc615e6c50cbcfef796902394561a77562b4981ca49468899e907715ab89d30"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_02^o.png",
-   "size": 10140,
-   "sha256": "50ed440d478478590e3e84db215c8164e4c1b09056c31bd262e77416bf85754e"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_03^o.png",
-   "size": 9764,
-   "sha256": "795a705208f1b3891a0a38e305a45613fdd2a5c8e19d11902ac0d007fc05f2cd"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_circle_04^o.png",
-   "size": 9546,
-   "sha256": "155416d3814854f23a93837053db5b09c59fa87ea7fb7d8b90f5260723245d65"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_deco_icon_00^t.png",
-   "size": 151418,
-   "sha256": "e76163ee7ddc4f50c78998e8081b9a9b2cca17326684341ac570d0e63caeaf81"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_moji_00^s.png",
-   "size": 4334,
-   "sha256": "9501161a0e51111a7c18c858e377a56bd9dba844a75624b40e8b63f57372db08"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_dim_00^o.png",
-   "size": 10202,
-   "sha256": "9b17cae027ecb7304e0f233ff28d6aacaadb6e8f055e40b6c52b2244cf6bb687"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_line_00^o.png",
-   "size": 6264,
-   "sha256": "c95b2922f33b1f5d04a2e63215e815add873d26726c2173ab30822b1ba012dd1"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_radial_00^o.png",
-   "size": 4007,
-   "sha256": "2ebe6978b8137ba42d95a93244cc00e83c1b760b1ca5837c3ffc0b59348b3e2a"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_radial_01^o.png",
-   "size": 4216,
-   "sha256": "798a62095e4ce3a2c6bcc41a184eb4802eb98e1c6e266dd10cf9f840ee405744"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_radial_02^o.png",
-   "size": 3923,
-   "sha256": "f84814911295637f185d94f3ed0f4e975517246bf83917b10a1c12ca82eb7a77"
-  },
-  {
-   "path": "romfs/ui/data/pokedex/1/pokedex_top_vfx_l_radial_03^o.png",
-   "size": 3392,
-   "sha256": "276686a1d9ddda0170574bf46ceae38a2ec12f7b36860789eb399c8c1e0660c0"
-  },
-  {
    "path": "romfs/ui/data/pokedex/pokedex_top.arc",
    "size": 11320216,
-   "sha256": "197a2e773d9b0bdd4415938e97b6cdeae148ee1726c43791b80499028f0776dd"
+   "sha256": "197a2e773d9b0bdd4415938e97b6cdeae148ee1726c43791b80499028f0776dd",
+   "also_sha256": [
+    "d915bf96f84bdd1084649ca8656553361e28ca1fddc0526a8274838ff1b84fdb"
+   ]
   },
   {
    "path": "romfs/ui/data/pokedex/pokedex_top_eng.arc",
    "size": 11320216,
-   "sha256": "9ab05977a6434d2197b5847495e76be57c9ba805a6860a203762e31049200c24"
+   "sha256": "9ab05977a6434d2197b5847495e76be57c9ba805a6860a203762e31049200c24",
+   "also_sha256": [
+    "9f271b32f61c8d9bec07ac9180a48316818f039623d4fe502c15c34817ab097d"
+   ]
   },
   {
    "path": "romfs/ui/data/quest_info/quest_info_clear_00.arc",
@@ -726,6 +567,6 @@
    "sha256": "6d444444b24d42cfd095dcea0fdb4db2afa8d89b594ecf0a07965a1e81e5a1d7"
   }
  ],
- "count": 145,
- "total_bytes": 479542635
+ "count": 112,
+ "total_bytes": 478963884
 }

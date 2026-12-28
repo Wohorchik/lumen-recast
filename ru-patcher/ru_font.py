@@ -1,26 +1,23 @@
-"""Builds the seven Russian font_din_* files of the mod on the player's PC.
+"""Builds the eight Russian font_din_* files of the mod on the player's PC.
 
-The repository holds only a *skeleton* per font (data/fonts-skel): the container, the CMAP/CWDH tables and the
-Cyrillic glyphs (drawn from Roboto Condensed, Apache License 2.0, by this project). Every glyph that the game's own font
-has (Latin, digits, punctuation) is blank in the skeleton. build() takes the player's original font from the game's
-RomFS and draws those glyphs into the skeleton, scaled to the skeleton's cell size. The game's font is never shipped.
+The repository holds only a *skeleton* per font (data/fonts-skel): the container, the grid and metrics of the game's
+own font, the CMAP table, and the widths and pixels of the Cyrillic glyphs and numero sign (drawn from Roboto Condensed, Apache License
+2.0, by this project). Every other glyph is blank in the skeleton.
+build() takes the player's original font from the game's RomFS and copies those glyphs into the skeleton at their own
+size: the game draws the glyphs of a composite font (level label, HP) at their pixel size, so a scaled copy shows
+bigger or smaller than the original. The game's font is never shipped.
 
-Layout of the sheet: one BNTX texture, BC4, two 1024x1024 layers, block-linear. Glyphs sit in 40x48 cells, 25 per row
-and 21 rows per layer, each cell upside down; index rows count up from the bottom of the layer. CMAP maps code points
-to glyph indices, CWDH holds (left, glyph width, char width) per index.
+Layout of a sheet: a BNTX texture, BC4, block-linear, one or two layers. TGLP gives the cell size and the grid; cells
+are one pixel apart, each glyph upside down, rows counted from the bottom of the layer. CMAP maps code points to glyph
+indices, CWDH holds (left, glyph width, char width) per index.
 
-needs Pillow (resize with Lanczos)
+needs Pillow
 """
 import struct
 
 from PIL import Image
 
-CELL_W, CELL_H, COLS, ROWS = 40, 48, 25, 21
-GRID_Y0 = 16
-PER_LAYER = COLS * ROWS
 BLOCK_ROWS = 16        # 16 GOBs per block
-MOD_FINF_W = 51        # FINF width of every skeleton
-MOD_BASE = 39          # bottom row of the capital H ink in the skeleton
 
 
 # ---- block-linear layout (Tegra X1)
@@ -119,21 +116,25 @@ def encode_layer(img, w, h):
     return bytes(out)
 
 
-def cell_origin(i):
-    layer, local = divmod(i, PER_LAYER)
-    r, c = divmod(local, COLS)
-    return layer, c * CELL_W, GRID_Y0 + (ROWS - 1 - r) * CELL_H
+class Grid:
+    """Where glyph index i sits in a sheet, from TGLP."""
 
+    def __init__(self, d, tex):
+        tg = d.find(b'TGLP')
+        self.w, self.h = d[tg + 8], d[tg + 9]
+        self.base = struct.unpack_from('<H', d, tg + 16)[0]
+        self.cols, self.rows = struct.unpack_from('<HH', d, tg + 20)
+        self.sheet_h = tex['h']
 
-def flip_cells(img):
-    """Flips every 40x48 cell upside down (the sheet stores each glyph inverted)."""
-    out = img.copy()
-    for r in range(ROWS):
-        for c in range(COLS):
-            y0 = GRID_Y0 + r * CELL_H
-            box = (c * CELL_W, y0, c * CELL_W + CELL_W, y0 + CELL_H)
-            out.paste(img.crop(box).transpose(Image.FLIP_TOP_BOTTOM), box[:2])
-    return out
+    def box(self, i):
+        layer, local = divmod(i, self.cols * self.rows)
+        r, c = divmod(local, self.cols)
+        x, y = c * (self.w + 1), self.sheet_h - (self.h + 1) * (r + 1)
+        return layer, (x, y, x + self.w, y + self.h)
+
+    def cell(self, layers, i):
+        layer, box = self.box(i)
+        return layers[layer].crop(box).transpose(Image.FLIP_TOP_BOTTOM)
 
 
 # ---- FINF / CMAP / CWDH
@@ -191,55 +192,40 @@ def transplant_codes(skeleton, original):
 
 
 def build(skeleton, original):
-    """skeleton, original: bytes of the two BFFNT files. Returns the finished font and the number of glyphs drawn."""
+    """skeleton, original: bytes of the two BFFNT files. Returns the finished font and the number of glyphs copied."""
     o, m = original, skeleton
     full = bytearray(m)
-
-    # the original sheet: one layer, cells of its own size, rows from the bottom, cells upside down
-    ot = parse_tex(o)
-    oimg = decode_layers(o, ot)[0]
-    tg = o.find(b'TGLP')
-    ocw, och = o[tg + 8], o[tg + 9]
-    ocols, orows = struct.unpack_from('<HH', o, tg + 20)
-    of = _finf(o)
-    o_w = o[of + 10]
+    ot, t = parse_tex(o), parse_tex(m)
+    og, mg = Grid(o, ot), Grid(m, t)
+    olayers, layers = decode_layers(o, ot), decode_layers(m, t)
     ocmap, ocw_pos = read_cmap(o), cwdh_pos(o)
-
-    k = float(MOD_FINF_W) / o_w
-    # baseline = bottom of the capital H ink in the original
-    hi = ocmap[ord('H')]
-    hr, hc = divmod(hi, ocols)
-    hx, hy = hc * (ocw + 1), ot['h'] - (och + 1) * (hr + 1)
-    o_base = oimg.crop((hx, hy, hx + ocw, hy + och)).transpose(Image.FLIP_TOP_BOTTOM).point(
-        lambda p: 255 if p > 80 else 0).getbbox()[3]
-
-    t = parse_tex(m)
-    up = [flip_cells(l) for l in decode_layers(m, t)]
     mcmap, mcw_pos = read_cmap(m), cwdh_pos(m)
 
-    done = 0
+    # Skeletons with the original's cell size take its cells as they are. The three fonts of the composite labels keep
+    # a larger cell. There a glyph is turned over within the whole grid step (one pixel more than the cell) and the baseline of the
+    # original (bottom of the capital H) goes on the skeleton's baseline.
+    dy, tw, th = 0, mg.w, mg.h
+    if (og.w, og.h) != (mg.w, mg.h):
+        tw, th = mg.w + 1, mg.h + 1
+        dy = mg.base - og.cell(olayers, ocmap[ord('H')]).point(lambda p: 255 if p > 80 else 0).getbbox()[3]
+
+    done, touched = 0, set()
     for code in transplant_codes(m, o):
         oi, mi = ocmap[code], mcmap[code]
         if oi not in ocw_pos or mi not in mcw_pos:
             continue
-        r, c = divmod(oi, ocols)
-        x0, y0 = c * (ocw + 1), ot['h'] - (och + 1) * (r + 1)
-        cell = oimg.crop((x0, y0, x0 + ocw, y0 + och)).transpose(Image.FLIP_TOP_BOTTOM)
-        if not cell.getbbox():
-            continue
-        nw, nh = max(1, round(ocw * k)), max(1, round(och * k))
-        cell = cell.resize((nw, nh), Image.LANCZOS)
-        dy = MOD_BASE - round(o_base * k)
-        layer, mx, my = cell_origin(mi)
-        tgt = Image.new('L', (CELL_W, CELL_H), 0)
-        src_top = max(0, -dy)
-        tgt.paste(cell.crop((0, src_top, min(nw, CELL_W), min(nh, CELL_H - dy + src_top))), (0, max(0, dy)))
-        up[layer].paste(tgt, (mx, my))
-        ol, og, oc = struct.unpack_from('<bBb', o, ocw_pos[oi])
-        struct.pack_into('<bBb', full, mcw_pos[mi], round(ol * k), min(255, round(og * k)), min(127, round(oc * k)))
+        cell = og.cell(olayers, oi)
+        if cell.getbbox():
+            tgt = Image.new('L', (tw, th), 0)
+            tgt.paste(cell.crop((0, 0, mg.w, og.h)), (0, dy))
+            layer, box = mg.box(mi)
+            layers[layer].paste(tgt.transpose(Image.FLIP_TOP_BOTTOM), box[:2])
+            touched.add(layer)
+        left, width, advance = struct.unpack_from('<bBb', o, ocw_pos[oi])
+        struct.pack_into('<bBb', full, mcw_pos[mi], left, min(width, mg.w), advance)   # one sign is wider than the cell
         done += 1
 
     per = t['size'] // t['layers']
-    for kk in range(t['layers']):
-        full[t['data'] + kk * per: t['data'] + (kk + 1) * per] = encode_layer(flip_cells(up[kk]), t['w'], t['h'])
+    for n in sorted(touched):
+        full[t['data'] + n * per: t['data'] + (n + 1) * per] = encode_layer(layers[n], t['w'], t['h'])
     return bytes(full), done
