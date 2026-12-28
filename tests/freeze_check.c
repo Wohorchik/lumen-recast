@@ -33,6 +33,8 @@ int plat_mem_state(uint64_t a, uint64_t limit, uint64_t *end) {
 // What mem_guest_readable says while a mapping change is half done: probe_at is asked from inside the OS call.
 static uint64_t probe_at;
 static int probe_said = -1, held;   // held: the lock is taken for a change
+static uint64_t thaw_at;          // a region being thawed: what a reader is told when its pages turn writable
+static int thaw_said = -1;
 static void probe(void) {
     if (!probe_at) return;
     uint64_t at = probe_at;
@@ -45,6 +47,7 @@ int plat_mem_protect(uint64_t a, uint64_t n, int prot) {
     protects++;
     set(a, n, prot);
     if (prot == PLAT_PROT_NONE) probe();
+    if (prot == PLAT_PROT_RW && thaw_at >= a && thaw_at < a + n) thaw_said = mem_frozen(thaw_at), thaw_at = 0;
     return 1;
 }
 int plat_mem_commit(uint64_t a, size_t n) { return set(a, n, PLAT_PROT_RW); }
@@ -76,7 +79,11 @@ int main(void) {
     // The first freeze asks; a write thaws and the next freeze goes without a query.
     CHECK(mem_freeze(r0) == 1 && queries > 0 && all(r0, FRZ_SIZE, PLAT_PROT_READ));
     queries = 0, protects = 0;
+    thaw_at = mid;
     CHECK(thaw_fault(mid) == 1 && !mem_frozen(r0) && all(r0, FRZ_SIZE, PLAT_PROT_RW));
+    // Another thread may write as soon as the pages are writable, without a fault: the region must not count as frozen
+    // (unchanged) by then, or a snapshot taken after that write skips it for one submission.
+    CHECK(thaw_said == 0);
     CHECK(mem_freeze(r0) == 1 && mem_frozen(r0) && all(r0, FRZ_SIZE, PLAT_PROT_READ));
     CHECK(queries == 0 && protects == 2);
     // A second fault of the same write, after another thread thawed: retried, still without a query.

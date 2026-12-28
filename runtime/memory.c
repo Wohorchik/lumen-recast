@@ -100,6 +100,10 @@ static void thaw_locked(uint64_t r, int why) {
     // page of a frozen region was read-write at the freeze, and mapping changes thaw before they run, so these are all
     // ours.
     uint64_t a = r << FRZ_SHIFT, end = a + FRZ_SIZE, b;
+    // Not frozen from before the first page turns writable: another thread can write such a page without a fault, and a
+    // snapshot that still saw the region frozen after that write would leave it out of its submission. A write fault in
+    // between waits for frz_lock and finds the pages writable.
+    __atomic_store_n(&frz[r], 0, __ATOMIC_RELEASE);
     if (solid) {
         if (!plat_mem_protect(a, FRZ_SIZE, PLAT_PROT_RW))
             rt_fatal("memory: thawing %#llx+%#llx failed", (unsigned long long)a, (unsigned long long)FRZ_SIZE);
@@ -108,7 +112,6 @@ static void thaw_locked(uint64_t r, int why) {
             if (plat_mem_state(a, end, &b) == PLAT_PROT_READ && !plat_mem_protect(a, b - a, PLAT_PROT_RW))
                 rt_fatal("memory: thawing %#llx+%#llx failed", (unsigned long long)a, (unsigned long long)(b - a));
     }
-    __atomic_store_n(&frz[r], 0, __ATOMIC_RELEASE);
     plat_dec32(&nfrz);
     plat_inc64(&frz_count[why]);
 }
