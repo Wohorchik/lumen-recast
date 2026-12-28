@@ -66,9 +66,38 @@ void vk_exec_frame_written(const tex_t *t) {
 // The frame number of the latest frame line. The instance log (vk_exec_draw.c) keys its window on it.
 uint64_t vk_exec_log_frame;
 
+// TOTK_FLICKER_LOG=1: an object missing for one frame shows as a count of skipped draws that differs from both
+// neighbours while those agree. Such frames are logged (at most 2000), nothing else.
+static void flicker_note(const VkExecFrame *f, uint64_t frame) {
+    enum { N = 4 };
+    static uint64_t prev[N], mid[N], mid_frame, mid_ns;
+    static int lines;
+    uint64_t now[N] = {f->shader_skip, f->pending, f->cond_off, 0};
+    for (int a = 0; a < 3; a++)
+        for (int k = 0; k < 16; k++) now[3] += f->skip[a][k];
+    int blip = 0;
+    for (int i = 0; i < N; i++) blip |= mid[i] != prev[i] && prev[i] == now[i];
+    if (blip && mid_frame && lines < 2000) {
+        lines++;
+        rt_log("flicker: frame %llu mono_ns %llu: skipped draws (neighbours) shader %llu (%llu) pipeline %llu (%llu) "
+               "render condition %llu (%llu) other %llu (%llu)",
+               (unsigned long long)mid_frame, (unsigned long long)mid_ns,
+               (unsigned long long)mid[0], (unsigned long long)now[0], (unsigned long long)mid[1], (unsigned long long)now[1],
+               (unsigned long long)mid[2], (unsigned long long)now[2], (unsigned long long)mid[3], (unsigned long long)now[3]);
+    }
+    memcpy(prev, mid, sizeof prev), memcpy(mid, now, sizeof mid);
+    mid_frame = frame, mid_ns = kern_now_ns();
+}
+
 void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
     vk_exec_log_frame = frame;
-    if (!(rt_trace & RT_TRACE_GFX)) return;
+    static int flicker = -1;
+    if (flicker < 0) flicker = cfg_bool("TOTK_FLICKER_LOG");
+    if (flicker) flicker_note(&vk_exec_frame, frame);
+    if (!(rt_trace & RT_TRACE_GFX)) {
+        if (flicker) memset(&vk_exec_frame, 0, sizeof vk_exec_frame);
+        return;
+    }
     VkExecFrame *f = &vk_exec_frame;
     int hit = 0;
     char list[512] = "";

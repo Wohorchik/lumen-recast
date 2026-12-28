@@ -176,6 +176,7 @@ typedef struct {
     uint64_t indirect, pending;          // indirect draws recorded; draws skipped while their pipeline builds
     uint32_t skip[3][16];                // every hit of a once-logged skip, by file (0 vk_exec.c, 1 vk_exec_draw.c,
                                          // 2 vk_exec_xfer.c) and its warn_once key, not only the first
+    uint64_t shader_skip, cond_off;      // draws skipped while a shader builds; draws a render condition turned off
 } VkExecFrame;
 extern VkExecFrame vk_exec_frame;
 void vk_exec_frame_written(const tex_t *t);                    // vk_texture_gpu_written: t rendered or copied into

@@ -2451,7 +2451,8 @@ static int draw_program_present(VkExec *ex) {
 // Pass, shaders, pipeline, fixed state and resources for a draw. 0: the draw is skipped.
 static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     vk_exec_hdr_restore(ex);
-    if (ex->render_disabled || !draw_program_present(ex)) return 0;
+    if (ex->render_disabled) return vk_exec_frame.cond_off++, 0;
+    if (!draw_program_present(ex)) return 0;
     vk_exec_xfb_stop(ex);   // no pipeline bind while a capture is active
     cb_res(ex);
     dummies_init();
@@ -2492,7 +2493,7 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     // session. A draw into per-frame targets is skipped until they are ready and comes back next frame.
     int oneshot = -1, skip = pipe_skip_mode();   // -1: not looked up
     if (vs_wait || fs_wait) {
-        if (!(oneshot = !vk_exec_targets_recent(ex, skip >= 1))) return perf_count(PERF_CNT_SHADER_SKIP), 0;   // skipped until ready
+        if (!(oneshot = !vk_exec_targets_recent(ex, skip >= 1))) return vk_exec_frame.shader_skip++, perf_count(PERF_CNT_SHADER_SKIP), 0;   // skipped until ready
         perf_count(PERF_CNT_ONESHOT_WAIT);
         uint64_t waited0 = kern_now_ns();
         if (vs_wait) {
@@ -3648,7 +3649,8 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
     c0_binst = (uint32_t)d->base_instance;
     static const uint32_t isize[3] = {1, 2, 4};
     if (d->itype < 0 || d->itype > 2) return warn_once(W_INDEX, "index type %d is unknown: draw skipped", d->itype);
-    if (d->count <= 0 || ex->render_disabled) return;
+    if (d->count <= 0) return;
+    if (ex->render_disabled) { vk_exec_frame.cond_off++; return; }
     uint64_t bytes = (uint64_t)d->count * isize[d->itype];
     VkMemSpan sp;
     if (!vk_mem_resolve(d->ibuf, bytes, &sp)) return warn_once(W_INDEX, "index buffer %#llx is not backed: draws with it are skipped", (unsigned long long)d->ibuf);
