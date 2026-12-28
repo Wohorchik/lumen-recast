@@ -634,6 +634,22 @@ static void ov_system_clock_now(Cpu *c) {
     ret_x(c, plat_unix_time_ns() / 1000u);
 }
 
+// The SDK C library's real-time clock: clock_gettime(CLOCK_REALTIME), and with it time() and gettimeofday(), asks one of
+// these for a timespec once nn::time is initialized. The SDK's code asks the time service, which the host does not have.
+// Which of them Z-A reaches is not known; the log line says. (Symbols as in nxnative dm/host/hle_time.c, MIT, seedds; the
+// same symptom through other code: LZA-Recomp 4f752b6.) The monotonic clock is left as it is.
+static void ov_realtime_timespec(Cpu *c) {
+    int64_t *ts = arg_p(c, 0);   // {tv_sec, tv_nsec}, both 64-bit in the guest
+    static volatile int32_t logged;
+    if (!ts) { ret_x(c, TIME_R_INVALID); return; }
+    uint64_t ns = plat_unix_time_ns();
+    ts[0] = (int64_t)(ns / 1000000000u);
+    ts[1] = (int64_t)(ns % 1000000000u);
+    if (!plat_xchg32(&logged, 1)) rt_log("time: the C library's real-time clock answers from the host clock");
+    ret_x(c, 0);
+}
+// ---- end of the C library clocks (tests/host_clock_check.py compiles from ov_system_clock_now to here)
+
 // time_point StandardSteadyClock::now(): the int64 seconds in x0 only. The SDK caller (sdk+0x3d1d88) reads x0;
 // returning the 0x18-byte struct through x8 would write through a stale pointer (time_host.c).
 static void ov_steady_now(Cpu *c) { ret_x(c, (uint64_t)steady_now().value); }
@@ -928,6 +944,8 @@ HOST_OVERRIDE("_ZN2nn4time23StandardUserSystemClock14GetCurrentTimeEPNS0_9PosixT
 HOST_OVERRIDE("_ZN2nn4time26StandardNetworkSystemClock14GetCurrentTimeEPNS0_9PosixTimeE", ov_current_time);
 HOST_OVERRIDE("_ZN2nn4time19StandardSteadyClock3nowEv", ov_steady_now);
 HOST_OVERRIDE("_ZNSt3__16chrono12system_clock3nowEv", ov_system_clock_now);
+HOST_OVERRIDE("_ZN2nn4time41GetStandardUserSystemClockCurrentTimespecEP8timespec", ov_realtime_timespec);
+HOST_OVERRIDE("_ZN2nn4time43GetAdjustableUserSystemClockCurrentTimespecEP8timespec", ov_realtime_timespec);
 HOST_OVERRIDE("_ZN2nn4time14ToCalendarTimeEPNS0_12CalendarTimeEPNS0_22CalendarAdditionalInfoERKNS0_9PosixTimeE",
               ov_to_calendar);
 HOST_OVERRIDE("_ZN2nn4time19ToCalendarTimeInUtcERKNS0_9PosixTimeE", ov_to_calendar_utc);
