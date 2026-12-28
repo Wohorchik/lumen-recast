@@ -108,6 +108,21 @@ def test_config_summary(base: Path):
     print('config summary ok')
 
 
+def test_private_values(base: Path):
+    root, session = make_install(base)
+    with (root / 'lumen.ini').open('a', encoding='utf-8') as f:
+        f.write('mods_order = contact@example.invalid|some-mod\n'
+                'profile_dir = private-profile\n'
+                'swkbd_answer = private-answer\n')
+    out = base / 'privacy.zip'
+    rc.build(session, root, 'standard', out, rc.default_cfg_c(), [], False)
+    text = zip_text(out)
+    for secret in ('contact@example.invalid', 'private-profile', 'private-answer'):
+        assert secret not in text, secret
+    assert 'some-mod' in text and 'FPS_LIMIT' in text   # which mods are on is what a report is read for
+    print('private values ok')
+
+
 def test_binary_with_user_is_dropped(base: Path):
     root, session = make_install(base)
     write(session / 'crash.dmp', 'hello TestUser'.encode('utf-16-le'))
@@ -317,6 +332,7 @@ if __name__ == '__main__':
         os.chdir(base)
         test_allowlist_and_scrub(base / 'a')
         test_config_summary(base / 'b')
+        test_private_values(base / 'privacy')
         test_binary_with_user_is_dropped(base / 'c')
         test_binary_encodings(base / 'i')
         test_utf16_log_scrub(base / 'd')

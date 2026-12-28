@@ -45,6 +45,9 @@ TOKEN_RE = re.compile(
     r'(ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_\-]{20,}|'
     r'(?i:(token|key|secret|password)\s*[=:]\s*)[A-Za-z0-9+/_\-]{16,})'
 )
+EMAIL_RE = re.compile(r"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}")
+# Known[] says a key exists, not that its value is safe to share: these hold text the player typed or a name of theirs.
+PRIVATE_CONFIG_KEYS = {'SWKBD_ANSWER'}
 UNC_RE = re.compile(r'\\\\[^\\\s"]+\\[^\\\s"]+')
 DRIVE_USER_RE = re.compile(r'(?i)([A-Z]:[\\/]+Users[\\/]+)[^\\/\s"]+')
 
@@ -75,6 +78,7 @@ def user_names() -> list[str]:
 
 def scrub_text(text: str, root: Path, extra: list[str]) -> str:
     """Replace the user name, profile path, install folder, UNC shares and tokens in text."""
+    text = EMAIL_RE.sub('<email>', text)   # first: a user name inside an address would break the match
     replacements: list[tuple[str, str]] = []
     for var in ('USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'):
         value = os.environ.get(var)
@@ -178,7 +182,9 @@ def config_summary(ini: Path, allowed: set[str]) -> dict:
             key_up = key_up.split('_', 1)[1]
         if key_up not in allowed:
             continue
-        if re.search(r'[:\\/]', value):
+        if key_up in PRIVATE_CONFIG_KEYS:
+            value = '<redacted>'
+        elif key_up.endswith('_DIR') or re.search(r'[:\\/]', value):   # a relative folder has no separator
             value = '<path>'
         out[key_up] = value[:200]
     return dict(sorted(out.items()))
@@ -283,7 +289,7 @@ def quality_check(files: dict[str, bytes], extra: list[str]) -> list[str]:
     return problems
 
 
-PLACEHOLDER_RE = re.compile(r'<(?:userprofile|localappdata|appdata|temp|tmp|install|user|unc|token)>')
+PLACEHOLDER_RE = re.compile(r'<(?:userprofile|localappdata|appdata|temp|tmp|install|user|unc|token|email|redacted)>')
 
 
 def contains_user_text(text: str, extra: list[str]) -> bool:
