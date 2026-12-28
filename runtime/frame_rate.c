@@ -853,7 +853,7 @@ void frame_step_present(uint64_t display_ns, int interval) {
     last_ns = display_ns;
     // The game clock of untimed script lines: what the game stepped this frame, the patch page's step with the
     // real-time step (kept through a reset), whole vsyncs without it.
-    double game = step_word ? step_now : za_period && za_highfps ? (double)za_period * 1e-9 : (interval > 0 ? interval : 1) / 60.0;
+    double game = step_word ? step_now : za_script_step(za_period, interval, za_highfps, limit_hz);
     atomic_store_explicit(&game_us, atomic_load_explicit(&game_us, memory_order_relaxed) + (uint64_t)(game * 1e6 + 0.5),
                           memory_order_relaxed);
     int noplayer_za = 0;

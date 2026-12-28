@@ -115,6 +115,11 @@ int main(void) {
     CHECK(za_limit_period(16666666, 58) == 16666666, "limit 58: the step would not follow");
     CHECK(za_limit_period(33333333, 30) == 33333333, "limit 30");
     CHECK(za_limit_period(16666666, 0) == 16666666, "limit display");
+    // At 40/45 fps without the high-FPS switch, untimed scripts must follow the world.
+    CHECK(fabs(40 * za_script_step(25000000, 1, 0, 40) - 1.0) < 1e-7, "script clock 40");
+    CHECK(fabs(45 * za_script_step(22222222, 1, 0, 45) - 1.0) < 1e-7, "script clock 45");
+    CHECK(fabs(30 * za_script_step(0, 2, 0, 30) - 1.0) < 1e-7, "script clock native 30");
+    CHECK(fabs(120 * za_script_step(8333333, 1, 1, 120) - 1.0) < 1e-6, "script clock 120");
     // NPC gate B
     uint64_t r = za_gate_b_result(0.25f, 0.5f);
     float f; uint32_t b = (uint32_t)r; memcpy(&f, &b, 4);

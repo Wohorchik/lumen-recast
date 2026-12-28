@@ -17,6 +17,11 @@ static inline uint64_t za_limit_period(uint64_t interval_ns, int limit_hz) {
     return cap > interval_ns ? cap : interval_ns;
 }
 
+// Untimed script clock follows the selected Z-A world period, even below 60 Hz.
+static inline double za_script_step(uint64_t period_ns, int interval, int highfps, int limit_hz) {
+    return period_ns && (highfps || limit_hz == 40 || limit_hz == 45) ? (double)period_ns * 1e-9 : (interval > 0 ? interval : 1) / 60.0;
+}
+
 // A step from the real time since the last present: at least half the period (two presents close together), the time a
 // short step took for granted taken off the next ones, at most 33.3 ms; a longer frame's rest is made up over the next
 // frames, up to max_behind ns (more is a load).
