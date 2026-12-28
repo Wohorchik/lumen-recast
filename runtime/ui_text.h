@@ -20,6 +20,7 @@ typedef enum {
     UI_MENU_CONTINUE, UI_MENU_QUIT,
     UI_MENU_ON, UI_MENU_OFF, UI_MENU_AUTO, UI_MENU_DEFAULT_MARK,      // "default" beside the default value
     UI_MENU_AFTER_RESTART,    // note on a setting that is read at start
+    UI_MENU_PAD_LAYOUT_DESC_DIAMOND,   // added to the layout description where the move diamonds are swapped (Z-A)
     UI_MENU_SET_BY_ENV,       // note on a setting an environment variable fixes
     UI_MENU_SAVE_FAILED,
     UI_MENU_GAME_SAVE_FAILED,   // over the game while a save Commit could not be written (fs_save_failed)

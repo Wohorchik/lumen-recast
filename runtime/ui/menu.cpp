@@ -782,13 +782,19 @@ static void rows_sound(void) {
 // A confirmation is open (Controls: restart, Advanced: reset): B and Esc close it, not the menu; L / R stay on the page.
 static bool g_modal;
 
-// The note under the layout: Automatic with a gamepad connected, the layout it picked ("in use: Xbox"). NULL otherwise.
+// The note under the layout: Automatic with a gamepad connected, the layout it picked ("in use: Xbox"); Z-A's move
+// diamonds are read at start (romfs.c overlay_init) while the layout changes live, so "after restart" while the loaded
+// diamonds are not the ones the layout asks for. NULL when there is neither.
 static const char *pad_layout_note(void) {
+    int places = romfs_places();
+    bool later = places >= 0 && input_places_wanted(cfg_value("TOTK_PAD_LAYOUT"), input_prompts_resolve(PROMPTS_AUTO)) != places;
     int got = input_pad_layout();
-    if (got < 0 || strcmp(cfg_value("TOTK_PAD_LAYOUT"), "auto")) return nullptr;
-    static char note[96];
-    snprintf(note, sizeof note, menu_text(UI_MENU_PAD_LAYOUT_IN_USE),
-             menu_text(got == PAD_LAYOUT_XBOX ? UI_MENU_PAD_LAYOUT_XBOX : UI_MENU_PAD_LAYOUT_NINTENDO));
+    if (got < 0 || strcmp(cfg_value("TOTK_PAD_LAYOUT"), "auto")) return later ? menu_text(UI_MENU_AFTER_RESTART) : nullptr;
+    static char note[160];
+    int n = snprintf(note, sizeof note, menu_text(UI_MENU_PAD_LAYOUT_IN_USE),
+                     menu_text(got == PAD_LAYOUT_XBOX ? UI_MENU_PAD_LAYOUT_XBOX : UI_MENU_PAD_LAYOUT_NINTENDO));
+    if (later && n > 0 && n < (int)sizeof note)
+        snprintf(note + n, sizeof note - n, ", %s", menu_text(UI_MENU_AFTER_RESTART));
     return note;
 }
 
@@ -913,7 +919,8 @@ static bool g_ask_restart;   // a row asked for the restart confirmation; after_
 
 static void rows_controls(void) {
     static const UiTextId layout[] = {UI_MENU_PAD_LAYOUT_AUTO, UI_MENU_PAD_LAYOUT_NINTENDO, UI_MENU_PAD_LAYOUT_XBOX};
-    opt_choice("TOTK_PAD_LAYOUT", UI_MENU_PAD_LAYOUT, layout, 3, UI_MENU_PAD_LAYOUT_DESC, pad_layout_note());
+    opt_choice("TOTK_PAD_LAYOUT", UI_MENU_PAD_LAYOUT, layout, 3,
+               romfs_places() >= 0 ? UI_MENU_PAD_LAYOUT_DESC_DIAMOND : UI_MENU_PAD_LAYOUT_DESC, pad_layout_note());
     static const UiTextId prompts[] = {UI_MENU_PROMPTS_NINTENDO, UI_MENU_PROMPTS_XBOX, UI_MENU_PROMPTS_PC,
                                        UI_MENU_PROMPTS_PS, UI_MENU_PROMPTS_AUTO};
     bool restart;

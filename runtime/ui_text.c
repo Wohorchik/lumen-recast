@@ -283,6 +283,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "labelled on an Xbox controller (cross on a PlayStation controller). Automatic picks "
                                 "Nintendo for controllers with Nintendo labels and Xbox for the others. Which "
                                 "controller the game's prompts show is set under Button prompts.",
+    [UI_MENU_PAD_LAYOUT_DESC_DIAMOND] = "Which button is A. Nintendo: the right one, as on a Switch. Xbox: the bottom one, as "
+                                "labelled on an Xbox controller (cross on a PlayStation controller). Automatic picks "
+                                "Nintendo for controllers with Nintendo labels and Xbox for the others. Which "
+                                "controller the game's prompts show is set under Button prompts."
+        "\n\nThe move diamond in battle changes only after a restart.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Automatic", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A right)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A bottom)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "in use: %s",
@@ -737,6 +742,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "подписано на контроллере Xbox (крест на контроллере PlayStation). Автоматически: "
                                 "Nintendo для контроллеров с подписями Nintendo, Xbox для остальных. Кнопки какого "
                                 "контроллера показывают подсказки игры, задаётся в строке «Подсказки кнопок».",
+    [UI_MENU_PAD_LAYOUT_DESC_DIAMOND] = "Какая кнопка работает как A. Nintendo: правая, как на Switch. Xbox: нижняя, как "
+                                "подписано на контроллере Xbox (крест на контроллере PlayStation). Автоматически: "
+                                "Nintendo для контроллеров с подписями Nintendo, Xbox для остальных. Кнопки какого "
+                                "контроллера показывают подсказки игры, задаётся в строке «Подсказки кнопок»."
+        "\n\nРомб приёмов в бою меняется только после перезапуска.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Автоматически", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A справа)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A снизу)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "сейчас: %s",
@@ -1115,6 +1125,14 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                 "lugar de A, A no lugar de B, Y no lugar de X, X no lugar de Y); os ícones mudam após "
                                 "reiniciar. As letras fazem parte dos arquivos do jogo, então um botão remapeado em "
                                 "Controles continua com a letra antiga na tela.",
+    [UI_MENU_PAD_LAYOUT_DESC_DIAMOND] = "Qual botão é o A. Nintendo: o da direita, como no Switch. Xbox: o de baixo, como "
+                                "indicado no controle de Xbox (cruz no controle de PlayStation). Automático escolhe "
+                                "Nintendo para controles com os rótulos da Nintendo e Xbox para os demais. Ícones de "
+                                "Xbox: o A é o da direita, como no Nintendo, e o jogo mostra os rótulos do Xbox (B no "
+                                "lugar de A, A no lugar de B, Y no lugar de X, X no lugar de Y); os ícones mudam após "
+                                "reiniciar. As letras fazem parte dos arquivos do jogo, então um botão remapeado em "
+                                "Controles continua com a letra antiga na tela."
+        "\n\nO losango de golpes só muda após reiniciar.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Automático", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A à direita)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A embaixo)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "em uso: %s",
@@ -1636,6 +1654,14 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
                                 "B 显示为 A、X 显示为 Y、Y 显示为 X），重启后生效。"
                                 "这些字母来自游戏文件，因此在“操作”中重映射过的按键，"
                                 "屏幕上仍显示原来的字母。",
+    [UI_MENU_PAD_LAYOUT_DESC_DIAMOND] = "哪个按键是 A。Nintendo：右侧按键，与 Switch 相同。Xbox：下方按键，"
+                                "与 Xbox 手柄上的标注一致（PlayStation 手柄上为叉键）。自动："
+                                "带 Nintendo 标注的手柄使用 Nintendo 布局，其他手柄使用 Xbox 布局。"
+                                "Xbox 按键提示：A 仍是右侧键，但游戏显示 Xbox 标注（A 显示为 B、"
+                                "B 显示为 A、X 显示为 Y、Y 显示为 X），重启后生效。"
+                                "这些字母来自游戏文件，因此在“操作”中重映射过的按键，"
+                                "屏幕上仍显示原来的字母。"
+        "\n\n战斗中的招式菱形要重启后才会改变。",
     [UI_MENU_PAD_LAYOUT_AUTO] = "自动",
     [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo（A 在右）",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox（A 在下）",

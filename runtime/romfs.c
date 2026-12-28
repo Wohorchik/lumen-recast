@@ -989,6 +989,8 @@ static int prompts_off;
 static char pc_dir[64];
 
 const char *romfs_prompts(void) { return prompts_loaded; }
+static int places_state = -1;
+int romfs_places(void) { return places_state; }
 
 int romfs_prompts_ready(const char *folder) {
     for (int i = 0; i < 3; i++)
@@ -1152,6 +1154,7 @@ static void overlay_init(void) {
         overlay_load(places_dir, 1, 0);
         places = 1;
     }
+    if (plat_file_exists(places_list)) places_state = places;
     size_t mods_first = noverlay;
     if (mods && *mods && strcmp(mods, "0")) overlay_load(mods, 0, 1);
     mods_overlay_init();
