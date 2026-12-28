@@ -468,6 +468,8 @@ static uint64_t za_world_step(uint64_t display_ns) {
     if (za_rs_hz > 60.5) {
         za_rs_hz = 0;
         za_rs.ahead = za_rs.behind = 0;
+        follow.smooth = 0;   // not measured above 60: what is left is from before and could stretch the first steps
+        follow.slow = 0;
         if (nlog++ < 30) rt_log("frame rate: Z-A real-time step off, back at 60");
     }
     if (dyn && !flag) {
