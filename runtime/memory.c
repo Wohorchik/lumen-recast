@@ -334,25 +334,28 @@ uint32_t mem_set_heap_size(uint64_t size, uint64_t *addr) {
 // few dozen pointers at a time stalls the game thread for milliseconds. The game's objects live in the committed heap
 // and its globals in the modules' images, which are readable for as long as they are mapped: those answer from the
 // layout, and so do mapped pages of the alias region (alias_pages), unless a stack was moved out of them (their source
-// is then inaccessible). Any other range asks the OS. The heap only shrinks when the game asks for it (mem_set_heap_size), not while
-// it runs.
-// Every page of [a, a+n) is mapped physical memory with no moved stack's source in it. Read without the lock: an unmap
-// racing with the caller's read would race the OS query the same way.
-static int alias_readable(uint64_t a, uint64_t n) {
-    if (!n || !inside(a, n, L.alias)) return 0;
-    for (uint64_t i = (a - L.alias.base) / PAGE, end = (a + n - 1 - L.alias.base) / PAGE; i <= end; i++)
-        if (!alias_pages[i]) return 0;
-    for (unsigned i = 0; i < nstack_maps; i++)
-        if (overlaps(a, n, stack_maps[i].src, stack_maps[i].size)) return 0;
-    return 1;
+// is then inaccessible). Any other range asks the OS.
+// [a, a+n) is committed heap or mapped physical memory with no moved stack's source in it. Under the lock shared: the
+// mapping changes hold it from before the pages go to after the tables say so. It is only tried, never waited for (a
+// hang report may ask while the holder is stuck), and 0 leaves the answer to the OS.
+static int layout_readable(uint64_t a, uint64_t n) {
+    if (!plat_mutex_trylock_shared(&lock)) return 0;
+    int ok = a >= L.heap.base && a + n <= L.heap.base + heap_size;
+    if (!ok && n && inside(a, n, L.alias)) {
+        ok = 1;
+        for (uint64_t i = (a - L.alias.base) / PAGE, end = (a + n - 1 - L.alias.base) / PAGE; ok && i <= end; i++)
+            ok = alias_pages[i];
+    }
+    for (unsigned i = 0; ok && i < nstack_maps; i++)
+        if (overlaps(a, n, stack_maps[i].src, stack_maps[i].size)) ok = 0;
+    plat_mutex_unlock_shared(&lock);
+    return ok;
 }
 
 int mem_guest_readable(uint64_t a, uint64_t n) {
     static uint64_t fast, slow;
     if (a + n < a) return 0;
-    uint64_t hs = __atomic_load_n(&heap_size, __ATOMIC_ACQUIRE);
-    int ok = a >= L.heap.base && a + n <= L.heap.base + hs;
-    ok = ok || alias_readable(a, n);
+    int ok = layout_readable(a, n);
     for (int i = 0; !ok && i < ldr_count(); i++) {
         const RtLoaded *m = ldr_module(i);
         ok = a >= m->base && a + n <= m->base + m->size;

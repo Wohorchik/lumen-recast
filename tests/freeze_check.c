@@ -2,6 +2,7 @@
 // frozen again without asking the OS, and every mapping change makes the next freeze ask again.
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 
 #include "../runtime/memory.c"
 
@@ -29,17 +30,34 @@ int plat_mem_state(uint64_t a, uint64_t limit, uint64_t *end) {
     queries++;
     return v;
 }
+// What mem_guest_readable says while a mapping change is half done: probe_at is asked from inside the OS call.
+static uint64_t probe_at;
+static int probe_said = -1, held;   // held: the lock is taken for a change
+static void probe(void) {
+    if (!probe_at) return;
+    uint64_t at = probe_at;
+    probe_at = 0;
+    probe_said = mem_guest_readable(at, 8);
+}
 int plat_mem_protect(uint64_t a, uint64_t n, int prot) {
     for (uint64_t x = a; x < a + n; x += PAGE)
         if (*page(x) == PLAT_MEM_RESERVED) return 0;   // VirtualProtect refuses a range with a hole
     protects++;
-    return set(a, n, prot);
+    set(a, n, prot);
+    if (prot == PLAT_PROT_NONE) probe();
+    return 1;
 }
 int plat_mem_commit(uint64_t a, size_t n) { return set(a, n, PLAT_PROT_RW); }
-int plat_mem_decommit(uint64_t a, uint64_t n) { return set(a, n, PLAT_MEM_RESERVED); }
+int plat_mem_decommit(uint64_t a, uint64_t n) { set(a, n, PLAT_MEM_RESERVED); probe(); return 1; }
+int plat_mem_readable(uint64_t a, uint64_t n) { (void)n; return *page(a) != PLAT_MEM_RESERVED && *page(a) != PLAT_PROT_NONE; }
 uint64_t plat_now_ns(void) { return (uint64_t)now_ms * 1000000; }
-void plat_mutex_lock(PlatMutex *m) { (void)m; }
-void plat_mutex_unlock(PlatMutex *m) { (void)m; }
+void plat_mutex_lock(PlatMutex *m) { if (m == &lock) held++; }
+void plat_mutex_unlock(PlatMutex *m) { if (m == &lock) held--; }
+int plat_mutex_trylock_shared(PlatMutex *m) { (void)m; return !held; }
+void plat_mutex_unlock_shared(PlatMutex *m) { (void)m; }
+int ldr_count(void) { return 0; }
+const RtLoaded *ldr_module(int i) { (void)i; return 0; }
+void rt_log(const char *fmt, ...) { (void)fmt; }
 void rt_fatal(const char *fmt, ...) { printf("FAIL: fatal: %s\n", fmt); exit(1); }
 
 static int all(uint64_t a, uint64_t n, int v) {
@@ -92,6 +110,26 @@ int main(void) {
     CHECK(mem_freeze(r0) == 0 && !mem_frozen(r0) && *page(mid) == PLAT_PROT_NONE && all(r0, 16 * PAGE, PLAT_PROT_RW));
     protect(mid, PAGE, PLAT_PROT_RW, "rw");
     CHECK(mem_freeze(r0) == 1);
+
+    // mem_guest_readable never says yes from its own tables while the pages are already gone (TZ 41, F04).
+    // a moved stack's contents are copied for real
+    CHECK(mmap((void *)BASE, PAGES * PAGE, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) ==
+          (void *)BASE);
+    alias_pages = calloc(ALIAS_PAGES, 1);
+    L.heap = (RtRange){BASE + PAGES * PAGE, FRZ_SIZE};
+    L.alias = (RtRange){BASE + 2 * FRZ_SIZE, 2 * FRZ_SIZE};
+    L.stack = (RtRange){BASE + FRZ_SIZE + FRZ_SIZE / 2, 16 * PAGE};
+    L.pool = 1ull << 30;
+    uint64_t al = L.alias.base, st = L.stack.base;
+    CHECK(mem_map_physical(al, 4 * PAGE) == 0 && mem_guest_readable(al, 8));
+    // a stack moved out: its source is inaccessible before the table of moved stacks names it
+    probe_at = al, probe_said = -1;
+    CHECK(mem_map(st, al, PAGE) == 0 && probe_said == 0);
+    CHECK(!mem_guest_readable(al, 8) && mem_guest_readable(al + PAGE, 8));
+    CHECK(mem_unmap(st, al, PAGE) == 0 && mem_guest_readable(al, 8));
+    // unmapped: the pages are decommitted before the page map says so
+    probe_at = al, probe_said = -1;
+    CHECK(mem_unmap_physical(al, 4 * PAGE) == 0 && probe_said == 0 && !mem_guest_readable(al, 8));
 
     printf(fails ? "freeze_check: %d FAILED\n" : "freeze_check: ok\n", fails);
     return fails != 0;
