@@ -76,6 +76,17 @@ int main(void) {
         ZaRealStep c = {0, 0, 250000000ll}, d = {0, 0, 250000000ll};
         static const int64_t seq[] = {8333333, 2000000, 40000000, 8333333, 90000000, 8333333, 3000000};
         for (int i = 0; i < 7; i++) CHECK(za_high_step(&c, 0, 0, seq[i], nom) == za_high_step(&d, 0, 1, seq[i], nom), "flag down: the setting changes step %d", i);
+        {   // 50 and 10 ms frames in turn: 30 ms each on average, so the game keeps its speed
+            ZaRealStep u = {0, 0, 250000000ll};
+            uint64_t game = 0, wall = 0;
+            for (int i = 0; i < 400; i++) {
+                int64_t t = i & 1 ? 10000000 : 50000000;
+                uint64_t v = za_high_step(&u, 1, 1, t, nom);
+                if (i >= 100) game += v, wall += (uint64_t)t;
+            }
+            CHECK(game > wall * 97 / 100 && game < wall * 103 / 100, "flag, uneven frames: game %llu real %llu",
+                  (unsigned long long)game, (unsigned long long)wall);
+        }
         uint64_t one = za_high_step(&b, 1, 1, 40000000, nom);
         CHECK(one > 16666667 && one < 19000000, "flag, setting on: one long frame must not jump the step, %llu", (unsigned long long)one);
         // frames of 12 and 20 ms in turn (rolling softlocks on uneven steps): the step stays within 10% of the average

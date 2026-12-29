@@ -49,11 +49,12 @@ static inline uint64_t za_high_step(ZaRealStep *s, int flag, int flag_real, int6
         s->ahead = s->behind = s->smooth = 0;
         return nominal;
     }
-    uint64_t real = (uint64_t)dns < ZA_T_NS30 ? (uint64_t)dns : ZA_T_NS30;
-    s->smooth = s->smooth ? (s->smooth * 9 + real + 5) / 10 : real;
+    // the average takes each frame's whole time (at most the 0.1 s above): cut to 33.3 ms first, uneven frames lost time
+    s->smooth = s->smooth ? (s->smooth * 9 + (uint64_t)dns + 5) / 10 : (uint64_t)dns;
     if (flag) {
         s->ahead = s->behind = 0;
-        return flag_real && s->smooth > nominal ? s->smooth : nominal;
+        uint64_t avg = s->smooth < ZA_T_NS30 ? s->smooth : ZA_T_NS30;
+        return flag_real && avg > nominal ? avg : nominal;
     }
     return za_real_step_calc(s, (uint64_t)dns, nominal);
 }
