@@ -29,7 +29,7 @@ void slfg_start(void);
 void slfg_device_ready(VkPhysicalDevice phys);
 void slfg_shutdown(void);   // before the device and instance go
 // The present thread, before it acquires the next image: 1 when the setting changed and the swapchain must be destroyed
-// (device idle) before slfg_switch() applies it, and made again after.
+// (device idle) before slfg_switch() applies it, and made again after; 2 when slfg_switch() only needs the device idle.
 int slfg_switch_pending(void);
 void slfg_switch(void);
 

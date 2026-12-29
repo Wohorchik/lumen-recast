@@ -687,14 +687,15 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
     plat_rmutex_lock(&g_pl);
     flip_locked();
     // TOTK_FRAMEGEN changed in the menu: DLSS-G is loaded or unloaded with no swapchain around (Streamline's guide)
-    if (slfg_active() && slfg_switch_pending()) {
+    int fg_switch = slfg_active() ? slfg_switch_pending() : 0;
+    if (fg_switch) {
         kern_hang_stage(KERN_HANG_WSI, "framegen-switch");
         vk_queue_lock();
         vkDeviceWaitIdle(c->device);
-        drop_swapchain_locked(c);
+        if (fg_switch == 1) drop_swapchain_locked(c);
         slfg_switch();
         vk_queue_unlock();
-        plat_xchg32(&g_dirty, 1);
+        if (fg_switch == 1) plat_xchg32(&g_dirty, 1);
     }
     if (!g_sc || plat_cas32(&g_dirty, 0, 0)) {
         if (!wsys_minimized() && !create_swapchain() && !g_sc) goto out;
