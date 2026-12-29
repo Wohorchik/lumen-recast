@@ -731,6 +731,8 @@ def build_lumen(out, llvm):
     sdl = unpack('sdl3-devel') / f'SDL3-{SDL_VERSION}' / 'x86_64-w64-mingw32'
     flags = ['-O2', '-std=c++17', '-Wall', '-Wno-unused-function', f'-I{src}', f'-I{imgui}', f'-I{ROOT / "runtime"}',
              f'-I{sdl / "include"}', '-DUNICODE', '-D_UNICODE']
+    prefix_map = f'-ffile-prefix-map={ROOT}=lumen'   # __FILE__ of the asserts must not name the builder's folders
+    flags.append(prefix_map)
     objects = []
 
     def compile_one(source, name, extra=()):
@@ -756,14 +758,14 @@ def build_lumen(out, llvm):
     # the private report minidump, shared with the game's own crash dump (runtime/platform/minidump_privacy_win.c): C
     cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'
     obj = work / 'minidump_privacy_win.o'
-    run([cc, '-O2', '-std=c11', '-Wall', '-DUNICODE', '-D_UNICODE', '-c',
+    run([cc, '-O2', '-std=c11', '-Wall', prefix_map, '-DUNICODE', '-D_UNICODE', '-c',
          ROOT / 'runtime' / 'platform' / 'minidump_privacy_win.c', '-o', obj], env=env)
     objects.append(obj)
     compile_one(src / 'input_bindings.cpp', 'input_bindings')
     compile_one(src / 'pad_capture.cpp', 'pad_capture')
     # the game's binding tables and rules (C): the Controls page writes what the game's F1 menu would
     cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'
-    run([cc, '-O2', '-Wall', f'-I{ROOT / "runtime"}', '-c', ROOT / 'runtime' / 'input_map.c', '-o', work / 'input_map.o'],
+    run([cc, '-O2', '-Wall', prefix_map, f'-I{ROOT / "runtime"}', '-c', ROOT / 'runtime' / 'input_map.c', '-o', work / 'input_map.o'],
         env=env)
     objects.append(work / 'input_map.o')
     compile_one(src / 'launcher.cpp', 'launcher')
