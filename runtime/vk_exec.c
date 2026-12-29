@@ -93,7 +93,7 @@ static void flicker_note(const VkExecFrame *f, uint64_t frame) {
 void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
     vk_exec_log_frame = frame;
     static int flicker = -1;
-    if (flicker < 0) flicker = cfg_bool("TOTK_FLICKER_LOG");
+    if (flicker < 0) flicker = rt_knob("FLICKER_LOG", "0") == 1;
     if (flicker) flicker_note(&vk_exec_frame, frame);
     if (!(rt_trace & RT_TRACE_GFX)) {
         if (flicker) memset(&vk_exec_frame, 0, sizeof vk_exec_frame);

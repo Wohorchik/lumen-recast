@@ -42,7 +42,7 @@ static uint64_t unwatched;     // replay: no batch could be made
 
 int vk_flicker_on(void) {
     static int on = -1;
-    if (on < 0) on = cfg_bool("TOTK_FLICKER_LOG");
+    if (on < 0) on = rt_knob("FLICKER_LOG", "0") == 1;
     return on;
 }
 
