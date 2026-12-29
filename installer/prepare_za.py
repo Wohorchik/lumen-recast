@@ -30,6 +30,8 @@ Layout of --out after a successful run (the game folder):
   ui-icons-<style>.bin   the button prompt tables (pc, ps, ps-label, xbox, xbox-label: runtime/ui_icons.c), drawn by
                          tools/make_za_icons.py from the player's own RomFS; needs ooz, so only with --ooz-consent.
                          A failure here leaves the game's own prompts and does not fail the setup.
+  shared-fonts-fallback/ stand-ins for the console's system fonts, made from the PC's Windows fonts when the folder
+                         has no shared-fonts (tools/make_fallback_fonts.py)
   .lumen-ready           written last, only after the build succeeded; holds the release's VERSION, which the launcher
                          compares with its own to see a game built by another release
 
@@ -191,6 +193,21 @@ def lifter_stamp(root):
         if p.is_file() and p.suffix in ('.py', '.txt'):
             h.update(p.relative_to(root).as_posix().encode() + b'\0' + p.read_bytes())
     return h.hexdigest()
+
+
+def make_fonts(root, out):
+    """The game asks for the console's shared fonts at start and stops without them. A folder that has none gets
+    stand-ins made from this PC's Windows fonts (tools/make_fallback_fonts.py); the launcher points the game at them.
+    Fonts the player put in shared-fonts/ are left alone. A failure does not fail the setup: the game then says which
+    font is missing."""
+    if any((out / d / '0-standard.bfttf').is_file() for d in ('shared-fonts', 'shared-fonts-fallback')):
+        return
+    windows = Path(os.environ.get('SystemRoot', r'C:\Windows')) / 'Fonts'
+    cmd = [sys.executable, str(root / 'tools' / 'make_fallback_fonts.py'), '--fonts', str(windows),
+           '--out', str(out / 'shared-fonts-fallback')]
+    if subprocess.run(cmd).returncode != 0:
+        print('prepare: warning: no stand-in fonts were made; the game needs shared-fonts in its folder',
+              file=sys.stderr)
 
 
 def copy_shader_payload(root, out):
@@ -515,6 +532,7 @@ def prepare(a, root):
     if not a.no_prompts:
         make_prompt_icons(root, out, romfs)
     make_move_places(out, romfs)
+    make_fonts(root, out)
     if a.far_houses is not None:
         make_far_houses(out, romfs, a.far_houses)
 

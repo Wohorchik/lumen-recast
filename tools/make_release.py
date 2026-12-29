@@ -138,6 +138,7 @@ TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_co
 ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py', 'za_dlc.py',   # za_dlc: the optional DLC step
                   # the button prompts, the move places and the optional far houses mod, made from the player's RomFS
                   # (za_trpfs reads its packs)
+                  'make_fallback_fonts.py',   # stand-ins for the console's system fonts, from the PC's Windows fonts
                   'make_za_icons.py', 'make_za_places.py', 'make_za_far_houses.py', 'za_trpfs.py']
 # the first-start shader preparation (shader-prep/, copied next to lumen.exe by prepare_za.py): Z-A's own, not TotK's
 # ooz is not shipped: GPLv3, and the project is MIT. prepare_za.py fetches ooz/ooz.pyd on the player's PC (ooz_fetch.py).
@@ -796,7 +797,7 @@ ZA_BUNDLE = [
     'licenses/Ryujinx-LICENSE.txt', 'licenses/DearImGui-LICENSE.txt', 'licenses/ninja-COPYING.txt',
     'installer/prepare_za.py', 'installer/za_check.py', 'updater/lumen_updater.py', 'updater/folder_lock.py',
     'tools/build_game.py', 'tools/game_profile.py', 'tools/za_recon.py', 'tools/extract_game_romfs.py', 'tools/extract.py',
-    'tools/za_dlc.py', 'tools/make_za_icons.py', 'tools/make_za_places.py', 'tools/make_za_far_houses.py', 'tools/za_trpfs.py', 'tools/button_icons.py',
+    'tools/za_dlc.py', 'tools/make_fallback_fonts.py', 'tools/make_za_icons.py', 'tools/make_za_places.py', 'tools/make_za_far_houses.py', 'tools/za_trpfs.py', 'tools/button_icons.py',
     'tools/ncz.py', 'tools/romfs_index.py', 'tools/vendor/macnativegames/extract_exefs.py',
     'tools/vendor/macnativegames/extract_romfs.py',
     'recomp/gen.py', 'recomp/patches-v202.txt', 'games/za/game.toml', 'games/za/patches-v202.txt',

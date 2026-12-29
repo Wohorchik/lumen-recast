@@ -86,7 +86,7 @@ lumen.ini.example, VERSION  the default ini; the release string (the repository'
 
 ## Switch system fonts
 
-Simplified Chinese, Traditional Chinese and Korean text needs the Switch system fonts (`0-standard.bfttf` and the other nn::pl shared fonts). The base project's game does not ship them, and without them it exits before its first frame in those languages (`rt_fatal` in `runtime/ov_system.c`). Whether Z-A needs them in the same way, and which languages it offers, is not verified. Supply them from your own console: run `python tools/extract_fonts.py --firmware <dir>` with `.venv-py314` and the keys from `config.local.toml`, or point `TOTK_SHARED_FONTS` at a folder that holds the extracted fonts.
+The game asks for the console's shared fonts at start (`nn::pl`, `0-standard.bfttf` and the others) and stops without them (`rt_fatal` in `runtime/ov_system.c`). When the game folder has neither `shared-fonts/` nor `shared-fonts-fallback/`, `prepare_za.py` makes stand-ins in `shared-fonts-fallback/` from the PC's Windows fonts (`tools/make_fallback_fonts.py`), and the launcher points the game at them. They stay on the player's PC. To use the console's own fonts, run `python tools/extract_fonts.py --firmware <dir>` with `.venv-py314` and the keys from `config.local.toml`, and put them into `shared-fonts/` or set `TOTK_SHARED_FONTS`.
 
 ## Constraints
 
