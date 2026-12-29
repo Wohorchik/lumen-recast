@@ -69,7 +69,7 @@ static FlBatch *batch_get(void) {
 void vk_flicker_draw(const VkFlickerDraw *d) {
     if (!cur || cur->n == FL_BATCH) {
         FlBatch *b = batch_get();
-        if (!b) { unwatched++; return; }
+        if (!b) { __atomic_fetch_add(&unwatched, 1, __ATOMIC_RELAXED); return; }
         if (cur) cur->next = b;
         else first = b;
         cur = b;
@@ -148,7 +148,7 @@ static void batch_done(void *arg) {
             next_status = e->s.frame + FL_WINDOW;
             rt_log("flicker: watching indirect draws: frame %llu, %u in the last one; so far %u zero, %u absent, %u of them "
                    "over the line budget, %llu draws not watched", (unsigned long long)e->s.frame, st->draws, events[FB_ZERO],
-                   events[FB_ABSENT], unwritten, (unsigned long long)(st->dropped + unwatched));
+                   events[FB_ABSENT], unwritten, (unsigned long long)(st->dropped + __atomic_load_n(&unwatched, __ATOMIC_RELAXED)));
         }
         const uint8_t *m = b->map + (size_t)i * FL_ENTRY;
         memcpy(e->s.args, m, e->d.kind == 1 ? 16 : 20);

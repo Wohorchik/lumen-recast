@@ -373,7 +373,7 @@ static void za_real_step_init(void) {
     if (za_rs.max_behind < 0) {
         const char *e = cfg_get("TOTK_ZA_CATCHUP_MS");
         long long ms = e && *e ? atoll(e) : 250;
-        za_rs.max_behind = (ms < 0 ? 250 : ms) * 1000000ll;
+        za_rs.max_behind = (ms < 0 ? 250 : ms > 10000 ? 10000 : ms) * 1000000ll;
     }
 }
 
