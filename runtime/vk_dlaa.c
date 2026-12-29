@@ -412,26 +412,36 @@ static int image2d(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage, 
 // thread (vk_dlaa_swap_view goes into replay descriptors), which a device wait does not cover: they go through the
 // deferred frees, stamped with that recording's value. The DLSS feature is kept here with the same value and released
 // once the GPU has passed it (idea: Hexveil404/PokeZ-ARecomp e35fdae, MIT).
-static struct { NgxHandle *feat; uint64_t fence; } retired[16];
+typedef struct { NgxHandle *feat; uint64_t fence; } RetiredFeature;
+static RetiredFeature initial_retired[16], *retired = initial_retired;
+static size_t retired_cap = 16;
 static int nretired;   // retired[] and this: only the recording thread (under the submit lock) touches them
 static void release_retired(void) {
     if (!nretired) return;
     uint64_t done = vk_sync_fence_done();
-    for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
+    for (size_t i = 0; i < retired_cap; i++)
         if (retired[i].feat && retired[i].fence <= done) N.release(retired[i].feat), retired[i].feat = NULL, nretired--;
 }
 static void retire_feature(NgxHandle *feat) {
     uint64_t fence = vk_exec_recording_fence();
     if (!fence) fence = vk_sync_issued() + 1;
     for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
+        for (size_t i = 0; i < retired_cap; i++)
             if (!retired[i].feat) {
                 retired[i].feat = feat, retired[i].fence = fence, nretired++;
                 return;
             }
         release_retired();
     }
-    rt_log("dlss: retired feature list is full, a feature is not released");
+    if (retired_cap > SIZE_MAX / sizeof *retired / 2) rt_fatal("DLSS retirement overflow");
+    RetiredFeature *more = calloc(retired_cap * 2, sizeof *more);
+    if (!more) rt_fatal("DLSS retirement allocation failed");
+    memcpy(more, retired, retired_cap * sizeof *more);
+    if (retired != initial_retired) free(retired);
+    retired = more;
+    retired[retired_cap] = (RetiredFeature){feat, fence};
+    retired_cap *= 2;
+    nretired++;
 }
 static void free_size(struct Size *e) {
     vk_defer_view(e->out_view);
