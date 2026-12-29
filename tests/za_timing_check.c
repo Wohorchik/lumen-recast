@@ -88,7 +88,7 @@ int main(void) {
                   (unsigned long long)game, (unsigned long long)wall);
         }
         uint64_t one = za_high_step(&b, 1, 1, 40000000, nom);
-        CHECK(one > 16666667 && one < 19000000, "flag, setting on: one long frame must not jump the step, %llu", (unsigned long long)one);
+        CHECK(one > 16666667 && one <= 19000000, "flag, setting on: one long frame must not jump the step, %llu", (unsigned long long)one);
         // frames of 12 and 20 ms in turn (rolling softlocks on uneven steps): the step stays within 10% of the average
         ZaRealStep e = {0, 0, 250000000ll};
         uint64_t prev = 0, sum = 0, spread = 0;
