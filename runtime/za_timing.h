@@ -40,8 +40,9 @@ static inline uint64_t za_real_step_calc(ZaRealStep *s, uint64_t real, uint64_t 
 // The step of one present above 60 (TOTK_ZA_HIGHFPS). No measure or a gap over 0.1 s (a load) gives the nominal period,
 // and so does the game's flag (main+0x610b980: loading, pause) unless flag_real (TOTK_ZA_FLAG_REALSTEP): a frame longer
 // than nominal would then slow the game down for as long as the flag is up. The nominal period drops the debt.
-// With flag_real the flagged step is not each frame's own time but its running average (1/10 per present, followed with
-// the flag clear too), from the nominal period to 33.3 ms: LZA-Recomp and the community 60 fps patch hold one exact period
+// With flag_real the step is not each frame's own time but its running average (1/10 per present), flag up or clear (a
+// battle runs with it clear), at most 33.3 ms and under the flag at least the nominal period:
+// LZA-Recomp and the community 60 fps patch hold one exact period
 // under the flag because rolling softlocked on uneven steps, and PokeZ-ARecomp found the same stuck roll when the step
 // jumped from frame to frame and cured it with an averaged duration (runtime/hle/framepace.c, MIT, Hexveil404).
 static inline uint64_t za_high_step(ZaRealStep *s, int flag, int flag_real, int64_t dns, uint64_t nominal) {
@@ -51,10 +52,11 @@ static inline uint64_t za_high_step(ZaRealStep *s, int flag, int flag_real, int6
     }
     // the average takes each frame's whole time (at most the 0.1 s above): cut to 33.3 ms first, uneven frames lost time
     s->smooth = s->smooth ? (s->smooth * 9 + (uint64_t)dns + 5) / 10 : (uint64_t)dns;
-    if (flag) {
+    uint64_t avg = s->smooth < ZA_T_NS30 ? s->smooth : ZA_T_NS30;
+    if (flag || flag_real) {
         s->ahead = s->behind = 0;
-        uint64_t avg = s->smooth < ZA_T_NS30 ? s->smooth : ZA_T_NS30;
-        return flag_real && avg > nominal ? avg : nominal;
+        if (flag) return flag_real && avg > nominal ? avg : nominal;
+        return avg > nominal / 2 ? avg : nominal / 2;
     }
     return za_real_step_calc(s, (uint64_t)dns, nominal);
 }

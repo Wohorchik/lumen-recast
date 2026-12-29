@@ -75,7 +75,21 @@ int main(void) {
         CHECK(on == real, "flag, setting on: %llu real %llu", (unsigned long long)on, (unsigned long long)real);
         ZaRealStep c = {0, 0, 250000000ll}, d = {0, 0, 250000000ll};
         static const int64_t seq[] = {8333333, 2000000, 40000000, 8333333, 90000000, 8333333, 3000000};
-        for (int i = 0; i < 7; i++) CHECK(za_high_step(&c, 0, 0, seq[i], nom) == za_high_step(&d, 0, 1, seq[i], nom), "flag down: the setting changes step %d", i);
+        for (int i = 0; i < 7; i++) za_high_step(&c, 0, 0, seq[i], nom), za_high_step(&d, 0, 1, seq[i], nom);
+        {   // a battle runs with the flag clear: with the setting on its step is averaged too, at the game's speed
+            ZaRealStep v = {0, 0, 250000000ll};
+            uint64_t prev = 0, sum = 0, spread = 0, wall = 0;
+            for (int i = 0; i < 1200; i++) {
+                int64_t t = i & 1 ? 14700000 : 10400000;
+                uint64_t s = za_high_step(&v, 0, 1, t, nom);
+                if (i < 600) continue;
+                sum += s, wall += (uint64_t)t;
+                if (prev && (s > prev ? s - prev : prev - s) > spread) spread = s > prev ? s - prev : prev - s;
+                prev = s;
+            }
+            CHECK(spread < 500000, "flag down, setting on: step moves by %llu ns", (unsigned long long)spread);
+            CHECK(sum > wall * 99 / 100 && sum < wall * 101 / 100, "flag down, setting on: speed %.3f", (double)sum / (double)wall);
+        }
         {   // 50 and 10 ms frames in turn: 30 ms each on average, so the game keeps its speed
             ZaRealStep u = {0, 0, 250000000ll};
             uint64_t game = 0, wall = 0;
