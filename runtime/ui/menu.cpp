@@ -49,6 +49,7 @@ extern "C" {
 #include "ui/menu.h"
 #include "ui_icons.h"
 #include "ui_text.h"
+#include "vk_slfg.h"
 // host.h and vk.h pull in cpu.h, which is C only: the functions the menu needs from them, as declared there.
 void rt_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void vk_queue_lock(void);
@@ -519,6 +520,16 @@ static void row_window_size(void) {
     opt_choice_list("TOTK_WINDOW_SIZE", UI_MENU_WINDOW_SIZE, pv, pn, n, UI_MENU_WINDOW_SIZE_DESC);
 }
 
+// Frame generation switches while the game runs once Streamline is loaded (vk_slfg.cpp); else the note says what it takes.
+static void row_framegen(void) {
+    static const char *const framegen[] = {"0", "2"};
+    const char *names[] = {menu_text(UI_MENU_OFF), "2x"};
+    const char *note = slfg_active() ? nullptr
+                       : menu_text(slfg_wanted_at_start() ? UI_MENU_FRAMEGEN_UNAVAILABLE : UI_MENU_AFTER_RESTART);
+    opt_choice_list("TOTK_FRAMEGEN", UI_MENU_FRAMEGEN, framegen, names, 2, UI_MENU_FRAMEGEN_DESC, -1, note);
+    opt_toggle("TOTK_FRAMEGEN_PRELOAD", UI_MENU_FG_PRELOAD, UI_MENU_FG_PRELOAD_DESC);
+}
+
 static void row_shadow_scale(void) {
     static const char *const vals[] = {"1", "2", "3", "4"};
     static const char *const names[] = {"960 (1x)", "1920 (2x)", "2880 (3x)", "3840 (4x)"};
@@ -730,10 +741,7 @@ static void rows_screen(void) {
     opt_choice("TOTK_DLSS_CHAR_MASK", UI_MENU_DLSS_CHARS, chars, 4, UI_MENU_DLSS_CHARS_DESC);
     if (!cfg_bool("TOTK_DLAA") && !cfg_bool("TOTK_NGX_BG")) opt_disable_next(UI_MENU_NGX_BG_NEEDS);
     opt_toggle("TOTK_NGX_BG", UI_MENU_NGX_BG, UI_MENU_NGX_BG_DESC);
-    // Frame generation: interposer mode is set up at device creation, so the value applies after a restart (cfg.c RESTART).
-    static const char *const framegen[] = {"0", "2"};
-    const char *framegen_names[] = {menu_text(UI_MENU_OFF), "2x"};
-    opt_choice_list("TOTK_FRAMEGEN", UI_MENU_FRAMEGEN, framegen, framegen_names, 2, UI_MENU_FRAMEGEN_DESC);
+    row_framegen();
     opt_toggle("TOTK_FXAA", UI_MENU_FXAA, UI_MENU_FXAA_DESC);
     rows_color();
     opt_group(UI_MENU_HDR_GROUP);

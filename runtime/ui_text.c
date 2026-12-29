@@ -173,7 +173,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_FULL] = "Full",
     [UI_MENU_FRAMEGEN] = "DLSS Frame Generation",
     [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 series and newer): inserts generated frames for smoother motion. "
-        "Needs the sl.*.dll and nvngx_dlssg.dll files next to the exe (not included). Applies after a restart. Off by default.",
+        "Needs the sl.*.dll and nvngx_dlssg.dll files next to the exe (not included). Turns on and off without a restart when the game started with it on, or with the setting below. Off by default.",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "could not load, see the log",
+    [UI_MENU_FG_PRELOAD] = "Frame generation without a restart",
+    [UI_MENU_FG_PRELOAD_DESC] = "Loads NVIDIA's frame generation module when the game starts, even while frame generation is off, so it can be turned on later from this menu. It adds no frames by itself. What it costs in speed and memory is not measured yet. Off by default.",
     [UI_MENU_DLSS] = "DLSS mode",
     [UI_MENU_DLSS_DESC] = "Quality, Balanced and Performance draw the 3D scene smaller and DLSS scales it up: faster on a busy GPU, but softer, with more shimmer on outlines and leaves. New and lightly tested; Ultra Performance not at all. DLAA is recommended.",
     [UI_MENU_DLSS_DLAA] = "DLAA (native)", [UI_MENU_DLSS_QUALITY] = "Quality", [UI_MENU_DLSS_BALANCED] = "Balanced",
@@ -634,7 +637,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_FULL] = "Полностью",
     [UI_MENU_FRAMEGEN] = "Генерация кадров DLSS",
     [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 и новее): добавляет промежуточные кадры для плавности. "
-        "Нужны файлы sl.*.dll и nvngx_dlssg.dll рядом с exe (в поставку не входят). Применяется после перезапуска. По умолчанию выкл.",
+        "Нужны файлы sl.*.dll и nvngx_dlssg.dll рядом с exe (в поставку не входят). Включается и выключается без перезапуска, если игра запущена с генерацией или с настройкой ниже. По умолчанию выкл.",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "не загрузилась, причина в журнале",
+    [UI_MENU_FG_PRELOAD] = "Генерация кадров без перезапуска",
+    [UI_MENU_FG_PRELOAD_DESC] = "Загружает модуль генерации NVIDIA при запуске игры, даже пока генерация выключена, чтобы потом включить её из этого меню. Сама по себе кадров не добавляет. Сколько это стоит по скорости и памяти, ещё не замерено. По умолчанию выкл.",
     [UI_MENU_DLSS] = "Режим DLSS",
     [UI_MENU_DLSS_DESC] = "«Качество», «Баланс» и «Производительность» рисуют 3D-сцену меньше, а DLSS растягивает её: легче для видеокарты, но картинка мягче и контуры с листвой рябят сильнее. Это новое и проверено мало, «Макс. производительность» не проверялась. Советуем DLAA.",
     [UI_MENU_DLSS_DLAA] = "DLAA (родное)", [UI_MENU_DLSS_QUALITY] = "Качество", [UI_MENU_DLSS_BALANCED] = "Баланс",
@@ -1428,7 +1434,10 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_FULL] = "Total",
     [UI_MENU_FRAMEGEN] = "Geração de quadros DLSS",
     [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 e mais recentes): adiciona quadros intermediários para mais fluidez. "
-        "Precisa dos arquivos sl.*.dll e nvngx_dlssg.dll ao lado do exe (não incluídos). Vale após reiniciar. Desligado por padrão.",
+        "Precisa dos arquivos sl.*.dll e nvngx_dlssg.dll ao lado do exe (não incluídos). Liga e desliga sem reiniciar se o jogo começou com ela ou com a opção abaixo. Desligado por padrão.",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "não carregou, veja o log",
+    [UI_MENU_FG_PRELOAD] = "Geração de quadros sem reiniciar",
+    [UI_MENU_FG_PRELOAD_DESC] = "Carrega o módulo de geração da NVIDIA ao iniciar o jogo, mesmo com a geração desligada, para poder ligá-la depois neste menu. Sozinho não adiciona quadros. O custo em desempenho e memória ainda não foi medido. Desligado por padrão.",
     [UI_MENU_FXAA] = "Antisserrilhado do jogo (FXAA)",
     [UI_MENU_FXAA_DESC] = "A suavização de bordas FXAA do próprio jogo. Borra um pouco os detalhes finos; com o DLAA "
                           "ligado não é necessária.",
@@ -2013,7 +2022,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_FULL] = "强",
     [UI_MENU_FRAMEGEN] = "DLSS 帧生成",
     [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS 帧生成（RTX 40 系列及更新型号）：插入生成的中间帧，使运动更流畅。"
-        "需要 exe 旁的 sl.*.dll 与 nvngx_dlssg.dll（不随附）。重启后生效。默认关闭。",
+        "需要 exe 旁的 sl.*.dll 与 nvngx_dlssg.dll（不随附）。如果游戏启动时已开启帧生成或下面的选项，可以不重启直接开关。默认关闭。",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "加载失败，原因见日志",
+    [UI_MENU_FG_PRELOAD] = "无需重启即可开启帧生成",
+    [UI_MENU_FG_PRELOAD_DESC] = "游戏启动时加载 NVIDIA 帧生成模块，即使帧生成处于关闭状态，以便之后在此菜单中开启。它本身不增加帧数。对性能和内存的影响尚未测量。默认关闭。",
     [UI_MENU_FXAA] = "游戏抗锯齿（FXAA）",
     [UI_MENU_FXAA_DESC] = "游戏自身的 FXAA 边缘平滑。会让细节略微模糊；开启 DLAA 时不需要。",
     [UI_MENU_MODS_REBUILD] = "立即重新构建游戏",
