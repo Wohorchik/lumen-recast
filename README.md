@@ -8,19 +8,11 @@ A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game'
 
 **Windows only. Linux is not supported and has not been tested.**
 
-**Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; the Preview is on the [Releases](https://github.com/wohorchik/lumen-recast/releases) page as `v0.3.13-preview` (`LumenRecast-Preview.zip`, marked as a pre-release).
+**Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; the Preview is on the [Releases](https://github.com/wohorchik/lumen-recast/releases) page as `v0.4.0` (`LumenRecast-Preview.zip`).
 
 ## The Preview and this source tree
 
-The downloadable Preview, `v0.3.13-preview` (9 December 2026), is **older than the sources here**. The lists below describe the current `master`; to get what is newer you have to build from source.
-
-Not in the downloadable Preview:
-
-- DLSS Quality, Balanced and Performance on a smaller 3D scene (in the Preview only DLAA does anything), internal resolution, DLSS Frame Generation, FSR 3.1, ultrawide, small object distance;
-- frame limits above 60;
-- remapping keys and buttons, Xbox button prompts for Z-A, prompts that follow the gamepad, move diamonds for a pad played by label;
-- save import from a ZIP or from JKSV, Checkpoint and emulator folders, the lock that allows one game per save profile;
-- one merged file index for mods that change archived files, the DLC step of the setup, problem reports, the update button.
+The downloadable Preview, `v0.4.0` (30 December 2026), was built from these sources; `master` may move ahead of it.
 
 ## Features
 
@@ -108,7 +100,7 @@ Lumen Recast is an unofficial fan project. It is not made, endorsed or supported
 
 ## Moving saves to a new version
 
-The button names are those of the current sources; in the 0.3.13 Preview the import button is «Импорт сохранения».
+The button names are those of the current sources.
 
 Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them; then open the launcher, press «Reinstall» and pick the game, the update and `prod.keys` again, or the game stays the old build. If you unpack it into a new folder:
 
