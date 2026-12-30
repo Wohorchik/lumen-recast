@@ -29,13 +29,12 @@ int main() {
                             "  \"category\": \"ACCESS_VIOLATION\",\n  \"hang_ms\": 0\n}\n");
     CHECK(s.ok && s.state == "crash" && s.category == "ACCESS_VIOLATION", "state and category are read");
     CHECK(s.pid == 4321, "pid is read as a number");
-    CHECK(offer_after_exit(s), "a crash offers a report");
 
     Status none = parse_status("");
-    CHECK(!none.ok && !offer_after_exit(none), "an empty or missing status offers nothing");
+    CHECK(!none.ok, "an empty or missing status is not a status");
 
-    Status ok = parse_status("{\"state\":\"exited\",\"pid\":5}");
-    CHECK(!offer_after_exit(ok), "a clean exit offers nothing");
+    Status drv = parse_status("{\"state\":\"crash\",\"module\":\"nvoglv64.dll\"}");
+    CHECK(drv.module == "nvoglv64.dll", "the module of a crash is read");
 
     Status esc = parse_status("{\"state\": \"fatal\", \"category\": \"a\\\"b\"}");
     CHECK(esc.category == "a\"b", "escaped quote in a string");

@@ -107,12 +107,10 @@ def any_title_program_nca(records, update=False):
 
 
 def extract_exefs(container, keys, work, tag, update):
-    """ExeFS of the Program NCA in work/<tag>/exefs. Reuses an earlier extraction. Runs the vendored main() in
+    """ExeFS of the Program NCA in work/<tag>/exefs, extracted anew each call: the person may have picked
+    another file since the last one. Runs the vendored main() in
     this process with its TotK-only program_nca swapped for one that accepts any title."""
     out = Path(work) / tag / 'exefs'
-    if (out / 'main').is_file() and (out / 'main.npdm').is_file():
-        say(f'{tag}: ExeFS already extracted in {out}')
-        return out
     # written beside its place and renamed once complete: a run stopped half way must not leave a folder that looks like
     # an extraction, nor one that stops every later run
     part = out.with_name('exefs.partial')

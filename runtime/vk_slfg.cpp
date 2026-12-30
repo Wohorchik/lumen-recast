@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -27,7 +28,7 @@ extern "C" {
 
 namespace {
 struct {
-    int tried, active;
+    int tried, active, wanted;
     HMODULE mod;
     PFun_slInit *init;
     PFun_slShutdown *shutdown;
@@ -38,8 +39,13 @@ struct {
     PFun_slSetConstants *constants;
     PFun_slGetFeatureRequirements *reqs;
     PFun_slGetFeatureVersion *version;
+    PFun_slSetFeatureLoaded *load;
+    PFun_slFreeResources *free_res;
+    int unload;              // DLSS-G's plugin is unloaded while it is off (TOTK_FRAMEGEN_UNLOAD)
+    // DLSS-G's entry points, asked again after every load: the headers' inline wrappers keep the first ones for good
+    PFun_slDLSSGSetOptions *set_options;
+    PFun_slDLSSGGetState *get_state;
 } S;
-int g_requested = -1;
 
 void log_cb(sl::LogType type, const char *msg) {
     size_t n = strlen(msg);
@@ -70,15 +76,22 @@ sl::Result slGetFeatureFunction(sl::Feature feature, const char *name, void *&fn
 }
 }
 
+// Read again after every settings change: the menu turns frame generation on and off while the game runs.
 extern "C" int slfg_requested(void) {
-    if (g_requested < 0) {
+    // one word, so the replay and the present thread cannot pair one version with another's value:
+    // (cfg_version() + 1) << 8 | value; 0: never read
+    static uint64_t cache;
+    uint64_t v = (uint64_t)cfg_version() + 1, c = __atomic_load_n(&cache, __ATOMIC_ACQUIRE);
+    if (c >> 8 != v) {
         const char *e = cfg_get("TOTK_FRAMEGEN");
-        int v = e && *e ? atoi(e) : 0;
-        g_requested = v < 0 ? 0 : v > 4 ? 4 : v;
+        int n = e && *e ? atoi(e) : 0;
+        c = v << 8 | (uint64_t)(n < 0 ? 0 : n > 4 ? 4 : n);
+        __atomic_store_n(&cache, c, __ATOMIC_RELEASE);
     }
-    return g_requested;
+    return (int)(c & 0xff);
 }
 extern "C" int slfg_active(void) { return S.active; }
+extern "C" int slfg_wanted_at_start(void) { return S.wanted; }
 
 // The exe's imports from vulkan-1.dll pointed at sl.interposer.dll's functions of the same name (it exports the whole API;
 // what it does not intercept it forwards to vulkan-1.dll). Returns the number of imports redirected.
@@ -156,7 +169,9 @@ static void assume_focus(const wchar_t *dll) {
 extern "C" void slfg_start(void) {
     if (S.tried) return;
     S.tried = 1;
-    if (!slfg_requested()) return;
+    // TOTK_FRAMEGEN_PRELOAD: Streamline is loaded with frame generation off too, so the menu can turn it on later
+    if (!slfg_requested() && !cfg_bool("TOTK_FRAMEGEN_PRELOAD")) return;
+    S.wanted = 1;
     wchar_t dir[MAX_PATH], path[MAX_PATH + 32];
     DWORD len = GetModuleFileNameW(NULL, dir, MAX_PATH);
     while (len && dir[len - 1] != L'\\') len--;
@@ -191,6 +206,8 @@ extern "C" void slfg_start(void) {
     FN(constants, "slSetConstants");
     FN(reqs, "slGetFeatureRequirements");
     FN(version, "slGetFeatureVersion");
+    FN(load, "slSetFeatureLoaded");
+    FN(free_res, "slFreeResources");
 #undef FN
     if (!S.init || !S.shutdown || !S.supported || !S.feature_fn || !S.frame_token || !S.tag || !S.constants) {
         rt_log("framegen: sl.interposer.dll lacks entry points: off");
@@ -234,6 +251,25 @@ extern "C" void slfg_start(void) {
            SL_VERSION_MINOR, SL_VERSION_PATCH, slfg_requested());
 }
 
+static struct {
+    int mult;                            // presented frames per rendered one (2..4); below 2: frame generation off
+    int marking;                         // frames get Reflex's markers (from the first switch on until a switch off)
+    int reset;                           // the next tagged frame starts DLSS-G's history anew (after a switch)
+    int options_set, logged, errors, warned_cam;
+    int used;                            // DLSS-G's mode was on since it was last freed
+    int refused;                         // the multiplier whose plugin load failed: not tried again until it changes
+    int on;                              // DLSS-G's mode is on (off while frames come without inputs)
+    uint64_t paused;                     // times it was paused
+    // what DLSS-G reports (slDLSSGGetState, each present): the frames it put on screen, against the rendered ones
+    uint64_t shown, rendered, t0;
+    uint64_t log_shown, log_rendered, log_t0, status_or;
+    uint64_t log_paused;                 // paused since the last framegen: line
+    volatile float shown_fps;
+    sl::FrameToken *token;               // the frame being presented (slfg_frame -> slfg_present_mark)
+    uint32_t index;
+    uint32_t ow, oh, rw, rh;
+} F;
+
 extern "C" void slfg_device_ready(VkPhysicalDevice phys) {
     if (!S.active) return;
     sl::AdapterInfo ai{};
@@ -251,6 +287,18 @@ extern "C" void slfg_device_ready(VkPhysicalDevice phys) {
            (req.flags & sl::FeatureRequirementFlags::eHardwareSchedulingRequired) ? "required" : "not required",
            req.driverVersionRequired.major, req.driverVersionRequired.minor, req.driverVersionDetected.major,
            req.driverVersionDetected.minor);
+    // Before the first swapchain: the device above was made with what DLSS-G needs; while it is off its plugin is
+    // unloaded, so there is no proxy swapchain, extra present queue work or copy (Streamline's DLSS-G guide, 18.0).
+    S.unload = S.load && rt_knob("FRAMEGEN_UNLOAD", "1");
+    F.mult = slfg_requested();
+    if (S.unload && F.mult < 2) {
+        sl::Result u = S.load(sl::kFeatureDLSS_G, false);
+        if (u != sl::Result::eOk) {
+            rt_log("framegen: unloading DLSS-G failed (%d, %s): it stays loaded while off", (int)u, result_name(u));
+            S.unload = 0;
+        } else
+            rt_log("framegen: DLSS-G unloaded until it is turned on (F1 > Screen)");
+    }
 }
 
 extern "C" void slfg_shutdown(void) {
@@ -261,21 +309,6 @@ extern "C" void slfg_shutdown(void) {
 }
 
 // ---- frame generation
-static struct {
-    int mult;                            // presented frames per rendered one (2..4); 1: Streamline only
-    int options_set, logged, errors, warned_cam;
-    int on;                              // DLSS-G's mode is on (off while frames come without inputs)
-    uint64_t paused;                     // times it was paused
-    // what DLSS-G reports (slDLSSGGetState, each present): the frames it put on screen, against the rendered ones
-    uint64_t shown, rendered, t0;
-    uint64_t log_shown, log_rendered, log_t0, status_or;
-    uint64_t log_paused;                 // paused since the last framegen: line
-    volatile float shown_fps;
-    sl::FrameToken *token;               // the frame being presented (slfg_frame -> slfg_present_mark)
-    uint32_t index;
-    uint32_t ow, oh, rw, rh;
-} F;
-
 static void copy_rows(sl::float4x4 &d, const float *m) {   // a column-major array read as rows: Streamline's row-major
     for (int r = 0; r < 4; r++) d.row[r] = sl::float4(m[4 * r], m[4 * r + 1], m[4 * r + 2], m[4 * r + 3]);
 }
@@ -315,6 +348,22 @@ static void fg_fail(const char *what, sl::Result r) {
     if (F.errors++ < 8) rt_log("framegen: %s failed (%d, %s)", what, (int)r, result_name(r));
 }
 
+static sl::Result dlssg_set_options(const sl::ViewportHandle &vp, const sl::DLSSGOptions &o) {
+    if (!S.set_options) {
+        sl::Result r = slGetFeatureFunction(sl::kFeatureDLSS_G, "slDLSSGSetOptions", (void *&)S.set_options);
+        if (r != sl::Result::eOk) return r;
+    }
+    return S.set_options(vp, o);
+}
+
+static sl::Result dlssg_get_state(const sl::ViewportHandle &vp, sl::DLSSGState &st) {
+    if (!S.get_state) {
+        sl::Result r = slGetFeatureFunction(sl::kFeatureDLSS_G, "slDLSSGGetState", (void *&)S.get_state);
+        if (r != sl::Result::eOk) return r;
+    }
+    return S.get_state(vp, st, nullptr);
+}
+
 // TOTK_FRAMEGEN_KEEP (default 1; 0 turns it off): DLSS-G keeps its resources while it is off, so turning it back on does not load it again.
 static void keep_resources(sl::DLSSGOptions &o) {
     const char *e = cfg_get("TOTK_FRAMEGEN_KEEP");
@@ -333,18 +382,108 @@ static void markers_no_inputs(sl::ViewportHandle vp) {
         sl::DLSSGOptions o{};
         o.mode = sl::DLSSGMode::eOff;
         keep_resources(o);
-        r = slDLSSGSetOptions(vp, o);
-        if (r != sl::Result::eOk) fg_fail("slDLSSGSetOptions (off)", r);
+        r = dlssg_set_options(vp, o);
+        if (r != sl::Result::eOk) {   // still on: the next frame without inputs tries again
+            fg_fail("slDLSSGSetOptions (off)", r);
+            F.options_set = 0;
+            return;
+        }
         F.on = 0, F.options_set = 0;
         F.log_paused++;
         if (F.paused++ < 4) rt_log("framegen: paused for a frame without inputs");
     }
 }
 
+// TOTK_FRAMEGEN_TEST="<present>:<value>,..." (test runs, ascending): sets framegen at those presents, as the menu does
+static void test_schedule(void) {
+    static const char *next;
+    static int init;
+    static uint64_t presents;
+    if (!init) init = 1, next = cfg_get("TOTK_FRAMEGEN_TEST");
+    presents++;
+    while (next && *next) {
+        char *end;
+        unsigned long long at = strtoull(next, &end, 10);
+        if (*end != ':') { next = nullptr; break; }
+        if (presents < at) break;
+        const char *v = end + 1;
+        long n = strtol(v, &end, 10);
+        char value[8];
+        snprintf(value, sizeof value, "%ld", n < 0 ? 0 : n > 4 ? 4 : n);
+        rt_log("framegen: test: framegen = %s at present %llu", value, (unsigned long long)presents);
+        cfg_set("TOTK_FRAMEGEN", value);
+        next = *end == ',' ? end + 1 : nullptr;
+    }
+}
+
+// The setting changed between off (below 2) and on, or the multiplier did: 1 when the switch needs the swapchain gone
+// (slfg_switch, then a new one), 2 when it only needs the device idle (the plugin stays loaded), else the change is taken
+// here and by the next frame.
+extern "C" int slfg_switch_pending(void) {
+    if (!S.active) return 0;
+    test_schedule();
+    int want = slfg_requested();
+    if (want != F.refused) F.refused = 0;
+    if (F.refused || want == F.mult || (want < 2 && F.mult < 2)) return 0;
+    if ((want >= 2) != (F.mult >= 2)) return S.unload ? 1 : 2;
+    slfg_switch();
+    return 0;
+}
+
+// The present thread, between frames, the device idle when it turns on or off; with S.unload no swapchain exists then. Nothing of the other state is
+// kept: DLSS-G's resources are freed on the way off, and on the way on options, counters and history start anew.
+extern "C" void slfg_switch(void) {
+    int want = slfg_requested(), was_on = F.mult >= 2, on = want >= 2;
+    sl::ViewportHandle vp(0);
+    sl::Result r;
+    if (was_on != on) F.errors = 0;   // a switch's own failures are always logged
+    if (was_on && !on) {
+        if (F.used) {   // also after a pause, which kept the resources: off without eRetainResourcesWhenOff
+            sl::DLSSGOptions o{};
+            o.mode = sl::DLSSGMode::eOff;
+            r = dlssg_set_options(vp, o);
+            if (r != sl::Result::eOk) fg_fail("slDLSSGSetOptions (off)", r);
+        }
+        if (S.free_res && F.used) {
+            r = S.free_res(sl::kFeatureDLSS_G, vp);
+            if (r != sl::Result::eOk) fg_fail("slFreeResources", r);
+        }
+        if (F.marking) {
+            sl::ReflexOptions ro{};
+            ro.mode = sl::ReflexMode::eOff;
+            r = slReflexSetOptions(ro);
+            if (r != sl::Result::eOk) fg_fail("slReflexSetOptions (off)", r);
+        }
+    }
+    if (S.unload && was_on != on) {
+        r = S.load(sl::kFeatureDLSS_G, on);
+        S.set_options = nullptr, S.get_state = nullptr;
+        if (r != sl::Result::eOk) {
+            fg_fail("slSetFeatureLoaded", r);
+            if (on) {
+                F.refused = want;
+                rt_log("framegen: frame generation stays off; set it off and on again to retry");
+                return;
+            }
+        }
+    }
+    F.mult = want;
+    F.options_set = 0;
+    if (was_on != on) {
+        F.on = F.marking = F.logged = F.used = 0;
+        F.reset = 1;
+        F.token = nullptr;
+        F.shown = F.rendered = F.t0 = 0;
+        F.log_shown = F.log_rendered = F.log_t0 = F.status_or = F.log_paused = 0;
+        F.paused = 0;
+        F.shown_fps = 0.0f;
+    }
+    rt_log("framegen: switched to framegen = %d while running", want);
+}
+
 extern "C" void slfg_frame(VkCommandBuffer cb, const SlfgFrame *f) {
-    if (!S.active) return;
-    if (!F.mult) F.mult = slfg_requested();
-    if (F.mult < 2) return;   // Streamline only (stage 1)
+    if (!S.active || F.mult < 2) return;   // off, or Streamline only
+    F.marking = 1;
     sl::ViewportHandle vp(0);
     // Every present needs its frame's Reflex markers, or DLSS-G stops (KarPur: eDLSSGStatusFailReflexNotDetectedAtRuntime)
     if (!f) { markers_no_inputs(vp); return; }
@@ -358,11 +497,16 @@ extern "C" void slfg_frame(VkCommandBuffer cb, const SlfgFrame *f) {
         keep_resources(o);
         o.numFramesToGenerate = (uint32_t)(F.mult - 1);
         o.mvecDepthWidth = f->rw, o.mvecDepthHeight = f->rh, o.colorWidth = f->ow, o.colorHeight = f->oh;
-        r = slDLSSGSetOptions(vp, o);
-        if (r != sl::Result::eOk) fg_fail("slDLSSGSetOptions", r);
-        else rt_log("framegen: DLSS-G on, %d presented frames per rendered one; inputs %ux%u, picture %ux%u", F.mult,
+        r = dlssg_set_options(vp, o);
+        if (r != sl::Result::eOk) {   // not confirmed: ask again with the next frame's inputs
+            fg_fail("slDLSSGSetOptions", r);
+            F.options_set = 0;
+            markers_no_inputs(vp);
+            return;
+        }
+        rt_log("framegen: DLSS-G on, %d presented frames per rendered one; inputs %ux%u, picture %ux%u", F.mult,
                     f->rw, f->rh, f->ow, f->oh);
-        F.options_set = 1, F.on = 1, F.ow = f->ow, F.oh = f->oh, F.rw = f->rw, F.rh = f->rh;
+        F.options_set = 1, F.on = F.used = 1, F.ow = f->ow, F.oh = f->oh, F.rw = f->rw, F.rh = f->rh;
     }
     uint32_t idx = ++F.index;
     sl::Result r = S.frame_token(F.token, &idx);
@@ -405,12 +549,13 @@ extern "C" void slfg_frame(VkCommandBuffer cb, const SlfgFrame *f) {
     k.depthInverted = f->depth_inv ? sl::Boolean::eTrue : sl::Boolean::eFalse;
     k.cameraMotionIncluded = sl::Boolean::eTrue;
     k.motionVectors3D = sl::Boolean::eFalse;
-    k.reset = f->reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
+    k.reset = f->reset || F.reset ? sl::Boolean::eTrue : sl::Boolean::eFalse;
     k.orthographicProjection = sl::Boolean::eFalse;
     k.motionVectorsDilated = sl::Boolean::eFalse;
     k.motionVectorsJittered = sl::Boolean::eFalse;
     r = S.constants(k, *F.token, vp);
     if (r != sl::Result::eOk) fg_fail("slSetConstants", r);
+    else F.reset = 0;   // else the next frame asks for the history reset again
     slPCLSetMarker(sl::PCLMarker::eRenderSubmitEnd, *F.token);
     if (!F.logged++)
         rt_log("framegen: first frame tagged: depth and motion vectors %ux%u, HUD-less picture %ux%u (format %d); near %.3f far %.1f, "
@@ -423,7 +568,7 @@ extern "C" void slfg_frame(VkCommandBuffer cb, const SlfgFrame *f) {
 // log line (~10 s)
 static void count_shown(void) {
     sl::DLSSGState st{};
-    sl::Result r = slDLSSGGetState(sl::ViewportHandle(0), st, nullptr);
+    sl::Result r = dlssg_get_state(sl::ViewportHandle(0), st);
     if (r != sl::Result::eOk) return;
     uint64_t now = GetTickCount64();
     if (!F.t0) F.t0 = F.log_t0 = now;
@@ -455,9 +600,12 @@ extern "C" void slfg_present_mark(int end) {
 #include "vk_slfg.h"
 extern "C" int slfg_requested(void) { return 0; }
 extern "C" int slfg_active(void) { return 0; }
+extern "C" int slfg_wanted_at_start(void) { return 0; }
 extern "C" void slfg_start(void) {}
 extern "C" void slfg_device_ready(VkPhysicalDevice phys) { (void)phys; }
 extern "C" void slfg_shutdown(void) {}
+extern "C" int slfg_switch_pending(void) { return 0; }
+extern "C" void slfg_switch(void) {}
 extern "C" void slfg_frame(VkCommandBuffer cb, const SlfgFrame *f) { (void)cb, (void)f; }
 extern "C" void slfg_present_mark(int end) { (void)end; }
 extern "C" float slfg_shown_fps(void) { return 0.0f; }

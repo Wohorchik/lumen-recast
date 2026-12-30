@@ -85,6 +85,17 @@ static void frame_limit_live(void);
 static int za_on;        // Z-A 2.0.2 (set before the guest runs)
 static int za_highfps;   // TOTK_ZA_HIGHFPS=1 on Z-A 2.0.2 (experimental): the frame limit may go above 60
 static double za_effective_hz(double requested);
+static int za_limit_hz(void);   // limit_hz, or 60 while a ladder climb holds a limit of 31..56
+
+// TOTK_ZA_DYNSTEP (default on): the Z-A world step follows the frame rate below 60.
+static int za_dynstep(void) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = cfg_get("TOTK_ZA_DYNSTEP");
+        on = !(e && !strcmp(e, "0"));
+    }
+    return on;
+}
 
 void frame_step_init(void) {
     int fps60 = rt_patch_set("fps60"), realtime = rt_patch_set("realtime"), cloth = rt_patch_set("cloth");
@@ -202,14 +213,19 @@ uint64_t frame_step_present_period_ns(int interval) {
         double hz = za_present_hz();
         if (hz > 60.5) return (uint64_t)(1e9 / hz + 0.5);
     }
-    return (interval > 0 ? (uint64_t)interval : 1ull) * 1000000000ull / 60ull;
+    uint64_t period = (interval > 0 ? (uint64_t)interval : 1ull) * 1000000000ull / 60ull;
+    if (za_on && za_dynstep()) {   // 40 and 45: without the step following, the game would run slow
+        frame_limit_live();
+        period = za_limit_period(period, za_limit_hz());
+    }
+    return period;
 }
 
 // The frame rate the limit gives, for the performance overlay: the setting, the monitor's rate for "display", 60 at
 // most without the real-time step; 0 before the first frame read the setting.
 double frame_step_limit_hz(void) {
-    int hz = limit_hz;
-    if (hz < 0) return 0;
+    if (limit_hz < 0) return 0;
+    int hz = za_on ? za_limit_hz() : limit_hz;
     double r = hz ? hz : gfx_window_refresh_hz();
     if (r < LIMIT_MIN_HZ) r = 60;
     if (!step_word && !za_highfps && r > 60) return 60;
@@ -335,7 +351,8 @@ static void world_clock(double dt, double step) {
 // (the 60 mode) and 33333334 (the 30 mode): at a fixed 60 the world would slow down with every frame over 16.7 ms.
 // Each present the host writes the smoothed real display interval (5% new, 95% old; one gap over 0.25 s counts as
 // 0.25) into the 60 mode's global when the rate falls under 58 fps, at most the 30 mode's period; at 58 fps and above
-// the nominal period stays. A flag byte (main+0x610b980: loading, pause) keeps the nominal period while set. The
+// the nominal period stays. A flag byte (main+0x610b980: loading, pause) keeps the nominal period while set (above
+// 60, TOTK_ZA_FLAG_REALSTEP=1 lifts that). The
 // globals sit in .rodata, which the loader seals read-only; their page is opened for writing once the values are
 // confirmed. A game that does not hold 16666667 and 33333334 there (TotK, another Z-A build) is left alone.
 // TOTK_FPS60=0 (patch set off) leaves the game at 30 fps with its own period.
@@ -352,19 +369,40 @@ static ZaRealStep za_rs = {0, 0, -1};
 static double za_rs_hz;
 
 // TOTK_ZA_CATCHUP_MS (default 250: a longer debt shows as the world running fast for a moment): the debt of a long frame made up over the next ones; more is a load.
-static uint64_t za_real_step(uint64_t real, uint64_t nominal) {
+static void za_real_step_init(void) {
     if (za_rs.max_behind < 0) {
         const char *e = cfg_get("TOTK_ZA_CATCHUP_MS");
         long long ms = e && *e ? atoll(e) : 250;
-        za_rs.max_behind = (ms < 0 ? 250 : ms) * 1000000ll;
+        za_rs.max_behind = (ms < 0 ? 250 : ms > 10000 ? 10000 : ms) * 1000000ll;
     }
-    return za_real_step_calc(&za_rs, real, nominal);
+}
+
+static int za_flag_real;   // TOTK_ZA_FLAG_REALSTEP=1 (default off), with TOTK_ZA_HIGHFPS: the step follows the real time under the flag too
+
+// How fast the game ran while the flag was up, above 60: a line when it drops, and every 10 s while it stays up.
+static void za_flag_report(int flag, int64_t dns, uint64_t period) {
+    static uint64_t real, game, frames;
+    static int lines;
+    if (flag && dns > 0 && dns <= 100000000ll) {
+        real += (uint64_t)dns;
+        game += period;
+        frames++;
+        if (real < 10000000000ull) return;
+    } else if (flag)
+        return;
+    if (real >= 1000000000ull && lines < 60) {
+        lines++;
+        rt_log("frame rate: Z-A flag up %.1f s, %llu frames (%.1f fps): %.1f s of game time written, speed %.2f (za_flag_realstep=%d)",
+               (double)real * 1e-9, (unsigned long long)frames, (double)frames * 1e9 / (double)real, (double)game * 1e-9,
+               (double)game / (double)real, za_flag_real);
+    }
+    real = game = frames = 0;
 }
 
 static uint64_t za_world_step(uint64_t display_ns) {
-    static int ok = -1, set = -2, band = -1, lastflag = -1;
+    static int ok = -1, set = -2, band = -1, lastflag = -1, washeld;
     static uint64_t last_ns;
-    static double smooth;   // seconds per frame
+    static ZaFollow follow;
     if (ok == 0) return 0;
     if (ok < 0) {
         uint64_t v60 = 0, v30 = 0;
@@ -387,13 +425,12 @@ static uint64_t za_world_step(uint64_t display_ns) {
     if (set < 0 || !rt_patch_enabled(set)) {   // the 30 fps setting: the game's own periods
         if (last_ns) atomic_store_explicit(step, ZA_NS60, memory_order_release);
         last_ns = 0;
-        smooth = 0;
+        follow.smooth = 0;
         return 0;
     }
-    static int dyn = -1, slow;   // dyn: TOTK_ZA_DYNSTEP; slow: inside the under-57 fps band (hysteresis 57 / 59)
+    static int dyn = -1;   // za_dynstep()
     if (dyn < 0) {
-        const char *e = cfg_get("TOTK_ZA_DYNSTEP");
-        dyn = !(e && !strcmp(e, "0"));
+        dyn = za_dynstep();
         rt_log("frame rate: Z-A world step: TOTK_ZA_DYNSTEP=%d", dyn);
     }
     static int nlog;
@@ -402,7 +439,13 @@ static uint64_t za_world_step(uint64_t display_ns) {
     za_flag_now = flag;
     int64_t dns = last_ns ? (int64_t)(display_ns - last_ns) : 0;
     last_ns = display_ns;
-    uint64_t period = ZA_NS60;
+    // Nominal: 1/60, or the 40 / 45 limit's period, also while the flag is up (the frames keep that pace).
+    int hz_limit = za_limit_hz();
+    if ((hz_limit != limit_hz) != washeld) {
+        washeld = hz_limit != limit_hz;
+        za_follow_seed(&follow, hz_limit > 30 && hz_limit < 57 ? hz_limit : 60);
+    }
+    uint64_t period = dyn ? za_limit_period(ZA_NS60, hz_limit) : ZA_NS60;
     int fps = 60;
     double hz = za_present_hz();
     if (hz > 60.5) {   // TOTK_ZA_HIGHFPS above 60: the step follows the real time, the debt is made up (up to a second)
@@ -410,14 +453,13 @@ static uint64_t za_world_step(uint64_t display_ns) {
             static int nrs;
             if (nrs++ < 30) rt_log("frame rate: Z-A real-time step at %.1f fps", hz);
             za_rs_hz = hz;
-            za_rs.ahead = za_rs.behind = 0;
+            za_rs.ahead = za_rs.behind = za_rs.smooth = 0;
         }
         uint64_t nominal = (uint64_t)(1e9 / hz + 0.5);
-        if (flag || dns <= 0 || dns > 100000000ll) {
-            period = nominal;
-            za_rs.ahead = za_rs.behind = 0;
-            if (dns > 100000000ll) last_ns = 0;
-        } else period = za_real_step((uint64_t)dns, nominal);
+        za_real_step_init();
+        period = za_high_step(&za_rs, flag, za_flag_real, dns, nominal);
+        if (dns > 100000000ll) last_ns = 0;
+        za_flag_report(flag, dns, period);
         atomic_store_explicit(step, period, memory_order_release);
         atomic_store_explicit(&za_last_period, period, memory_order_relaxed);
         if (!flag) atomic_fetch_add_explicit(&za_step_sum_ns, period, memory_order_relaxed);
@@ -425,24 +467,19 @@ static uint64_t za_world_step(uint64_t display_ns) {
     }
     if (za_rs_hz > 60.5) {
         za_rs_hz = 0;
-        za_rs.ahead = za_rs.behind = 0;
+        za_rs.ahead = za_rs.behind = za_rs.smooth = 0;
+        // not measured above 60: the old average could stretch the first steps, and an empty one would be filled by the
+        // first frame alone (a hitch there doubled the step for a moment)
+        za_follow_seed(&follow, hz_limit > 30 && hz_limit < 57 ? hz_limit : 60);
         if (nlog++ < 30) rt_log("frame rate: Z-A real-time step off, back at 60");
     }
-    if (dyn && dns > 0 && dns <= 100000000ll && !flag) {   // above 0.1 s: a load, not the frame rate
-        double dt = (double)dns * 1e-9;
-        smooth = smooth > 0 ? dt * 0.05 + smooth * 0.95 : dt;
-        fps = (int)floor(1.0 / smooth);
-        if (!slow && fps < 57) slow = 1;
-        else if (slow && fps > 59) slow = 0;
-        if (slow) {
-            period = fps > 0 ? (uint64_t)(1e9 / fps) : ZA_NS30;
-            if (period > ZA_NS30) period = ZA_NS30;
-        }
+    if (dyn && !flag) {
+        period = za_follow_step(&follow, dns, period, &fps);
     } else {
-        smooth = 0;
-        slow = 0;
-        if (dyn && dns > 100000000ll) last_ns = 0;   // a loading spike: start the measure again
+        follow.smooth = 0;
+        follow.slow = 0;
     }
+    if (dyn && dns > 100000000ll) last_ns = 0;   // a loading spike: start the measure again
     atomic_store_explicit(step, period, memory_order_release);
     atomic_store_explicit(&za_last_period, period, memory_order_relaxed);
     if (!flag) atomic_fetch_add_explicit(&za_step_sum_ns, period, memory_order_relaxed);
@@ -517,9 +554,10 @@ static int za_scene60_hook(Cpu *c, uint64_t a) {
 }
 int za_highfps_active(void) { return za_highfps; }   // (the menu: the switch is read at start)
 
-// ---- Ladders above 60 (TOTK_ZA_LADDER60=1, default off; with TOTK_ZA_HIGHFPS only)
-// Adapted from LZA-Recomp za_fixes.c ladder60 and warp.c player_body (cfb3b04): above 60 the game's step off the top of a
-// ladder never moves the player, who falls back down; a climb runs at 60 until ZA_LADDER_HOLD_NS after its last step.
+// ---- Ladders at 40, 45 and above 60 (TOTK_ZA_LADDER60=1, default off; above 60 needs TOTK_ZA_HIGHFPS)
+// Adapted from LZA-Recomp za_fixes.c ladder60 and warp.c player_body (cfb3b04, 91ba1c7): away from the game's own rates
+// (30, 60) its step off the top of a ladder never moves the player, who falls back down. What in that step depends on the
+// frame time is not known, so a climb runs at 60 until ZA_LADDER_HOLD_NS after its last step.
 // The character bodies (vtable 0x7003be6218, position at +0x90, collision filter at +0x40) are found by the two functions
 // that step every one of them; the player's is the oldest still stepped on the Player layer (none: the oldest of any).
 #define ZA_BODY_STEP_A 0x7000081ce0ull
@@ -565,10 +603,24 @@ static int za_player_body_pos(float p[3]) {
     return best && plat_mem_read(best + 0x90, p, 12) ? how : 0;
 }
 
+static int za_limit_hz(void) {
+    return za_ladder_limit(limit_hz, kern_now_ns() < atomic_load_explicit(&za_ladder_until, memory_order_acquire));
+}
+
+// The rate the game runs at without a ladder hold.
+static double za_rate_unheld(void) {
+    frame_limit_live();
+    double hz = limit_hz ? monitor_locked_hz(limit_hz) : gfx_window_refresh_hz();
+    if (hz < LIMIT_MIN_HZ * 0.995) hz = 60;
+    if (hz > LIMIT_MAX_HZ) hz = LIMIT_MAX_HZ;
+    return !za_highfps && hz > 60 ? 60 : hz;
+}
+
 static void za_ladder_present(void) {
     if (!za_ladder_on) return;
     static ZaClimb climb;
-    static int found;
+    static int found, climbing_now, changed, lines;
+    static uint64_t t0, frames, steps0;
     float p[3];
     int have = za_player_body_pos(p);
     if (have > found) {   // once for each way of picking it
@@ -576,11 +628,32 @@ static void za_ladder_present(void) {
         rt_log("[za] ladder: player body found at %.1f %.1f %.1f (%s)", p[0], p[1], p[2],
                have == 2 ? "Player layer" : "none on the Player layer: the oldest body");
     }
-    if (!za_climb_step(&climb, have ? p : NULL)) return;
     uint64_t now = kern_now_ns(), until = atomic_load_explicit(&za_ladder_until, memory_order_relaxed);
-    static int n;
-    if (until < now && za_present_hz() > 60.5 && n++ < 30) rt_log("[za] ladder: 60 fps for now");
+    int climbing = za_climb_step(&climb, have ? p : NULL);
+    if (climbing_now) frames++;
+    if (climbing_now && now >= until && !climbing) {   // the hold is over: what it really ran at
+        climbing_now = 0;
+        double sec = (double)(now - t0) * 1e-9;
+        if (changed && lines++ < 60)
+            rt_log("[za] ladder: hold over after %.1f s (%.1f fps, mean world step %.2f ms), back to %.0f fps", sec,
+                   (double)frames / sec,
+                   (double)(atomic_load_explicit(&za_step_sum_ns, memory_order_relaxed) - steps0) * 1e-6 / (double)frames,
+                   za_rate_unheld());
+    }
+    if (!climbing) return;
     atomic_store_explicit(&za_ladder_until, now + ZA_LADDER_HOLD_NS, memory_order_release);
+    if (climbing_now) return;
+    climbing_now = 1;
+    t0 = now;
+    frames = 0;
+    steps0 = atomic_load_explicit(&za_step_sum_ns, memory_order_relaxed);
+    double rate = za_rate_unheld();
+    changed = za_ladder_limit(limit_hz, 1) != limit_hz || rate > 60.5;
+    if (lines++ < 60)
+        rt_log("[za] ladder: climb at %.0f fps at %.1f %.1f %.1f: %s", rate, p[0], p[1], p[2],
+               changed ? "60 fps for now"
+               : za_ladder_own_rate(rate) ? "the game's own rate, nothing changed"
+                                          : "not the game's own rate, but the limit is not one a hold can raise");
 }
 
 static double za_effective_hz(double requested) {
@@ -645,13 +718,16 @@ void za_fps_init(void) {
                 rt_register_fnhook_at(ZA_MOVE_TO, za_scene60_hook);
             }
             if (!(cs && !strcmp(cs, "0"))) rt_register_fnhook_at(ZA_TIMELINE_SET_TIME, za_timeline_hook);
-            const char *ld = cfg_get("TOTK_ZA_LADDER60");
-            if (ld && !strcmp(ld, "1")) {
-                za_ladder_on = 1;
-                rt_register_fnhook_at(ZA_BODY_STEP_A, za_body_hook);
-                rt_register_fnhook_at(ZA_BODY_STEP_B, za_body_hook);
-                rt_log("[za] TOTK_ZA_LADDER60=1: ladder climbs run at 60 fps");
-            }
+            const char *fr = cfg_get("TOTK_ZA_FLAG_REALSTEP");
+            za_flag_real = fr && !strcmp(fr, "1");
+            if (za_flag_real) rt_log("[za] TOTK_ZA_FLAG_REALSTEP=1: the step follows the real time while the loading/pause flag is up");
+        }
+        const char *ld = cfg_get("TOTK_ZA_LADDER60");
+        if (ld && !strcmp(ld, "1")) {
+            za_ladder_on = 1;
+            rt_register_fnhook_at(ZA_BODY_STEP_A, za_body_hook);
+            rt_register_fnhook_at(ZA_BODY_STEP_B, za_body_hook);
+            rt_log("[za] TOTK_ZA_LADDER60=1: ladder climbs run at 60 fps (limits 40, 45 and above 60; 30 and 60 are left alone)");
         }
     }
     {
@@ -814,7 +890,7 @@ void frame_step_present(uint64_t display_ns, int interval) {
     last_ns = display_ns;
     // The game clock of untimed script lines: what the game stepped this frame, the patch page's step with the
     // real-time step (kept through a reset), whole vsyncs without it.
-    double game = step_word ? step_now : za_period && za_highfps ? (double)za_period * 1e-9 : (interval > 0 ? interval : 1) / 60.0;
+    double game = step_word ? step_now : za_script_step(za_period, interval, za_highfps, limit_hz);
     atomic_store_explicit(&game_us, atomic_load_explicit(&game_us, memory_order_relaxed) + (uint64_t)(game * 1e6 + 0.5),
                           memory_order_relaxed);
     int noplayer_za = 0;

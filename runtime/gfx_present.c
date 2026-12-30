@@ -23,6 +23,7 @@
 #include "gfx.h"
 #include "gfx_wsys.h"
 #include "nvn_api.h"
+#include "photo.h"
 #include "platform/platform.h"
 #include "report.h"
 #include "ui/menu.h"
@@ -76,6 +77,7 @@ void gfx_window_focus_changed(int in) {
 void gfx_window_closed(void) {
     int restart = plat_cas32(&g_restart, 0, 0) != 0;
     rt_log("gfx: window closed; %s", restart ? "restarting" : "exiting");
+    kern_exit_snapshot();
     // A save the game is still writing (a file open, or changes not committed yet) gets up to 5 s to reach its
     // Commit: the process ends below, and an unfinished save would be lost. The window is gone already, so the wait
     // is not seen; the previous save stays whole either way.
@@ -87,6 +89,7 @@ void gfx_window_closed(void) {
                (unsigned long long)((plat_now_ns() - t0) / 1000000));
     }
     fs_save_flush();
+    photo_flush();
     vk_pipeline_save();
     playtime_save();
     prof_write();   // plat_exit runs no atexit handlers
@@ -683,6 +686,17 @@ static void present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w
     VkCtx *c = vk_ctx();
     plat_rmutex_lock(&g_pl);
     flip_locked();
+    // TOTK_FRAMEGEN changed in the menu: DLSS-G is loaded or unloaded with no swapchain around (Streamline's guide)
+    int fg_switch = slfg_active() ? slfg_switch_pending() : 0;
+    if (fg_switch) {
+        kern_hang_stage(KERN_HANG_WSI, "framegen-switch");
+        vk_queue_lock();
+        vkDeviceWaitIdle(c->device);
+        if (fg_switch == 1) drop_swapchain_locked(c);
+        slfg_switch();
+        vk_queue_unlock();
+        if (fg_switch == 1) plat_xchg32(&g_dirty, 1);
+    }
     if (!g_sc || plat_cas32(&g_dirty, 0, 0)) {
         if (!wsys_minimized() && !create_swapchain() && !g_sc) goto out;
     }

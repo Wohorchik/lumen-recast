@@ -8,26 +8,20 @@ A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game'
 
 **Windows only. Linux is not supported and has not been tested.**
 
-**Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; the Preview is on the [Releases](https://github.com/wohorchik/lumen-recast/releases) page as `v0.3.13-preview` (`LumenRecast-Preview.zip`, marked as a pre-release).
+**Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; the Preview is on the [Releases](https://github.com/wohorchik/lumen-recast/releases) page as `v0.4.0` (`LumenRecast-Preview.zip`).
 
 ## The Preview and this source tree
 
-The downloadable Preview, `v0.3.13-preview` (9 December 2026), is **older than the sources here**. The lists below describe the current `master`; to get what is newer you have to build from source.
-
-Not in the downloadable Preview:
-
-- DLSS Quality, Balanced and Performance on a smaller 3D scene (in the Preview only DLAA does anything), internal resolution, DLSS Frame Generation, FSR 3.1, ultrawide, small object distance;
-- frame limits above 60;
-- remapping keys and buttons, Xbox button prompts for Z-A, prompts that follow the gamepad, move diamonds for a pad played by label;
-- save import from a ZIP or from JKSV, Checkpoint and emulator folders, the lock that allows one game per save profile;
-- one merged file index for mods that change archived files, the DLC step of the setup, problem reports, the update button.
+The downloadable Preview, `v0.4.0` (30 December 2026), was built from these sources; `master` may move ahead of it.
 
 ## Features
 
 - **60 fps.** The game's own 30 fps mode is raised to 60 (`fps_limit` 30 or 60, switchable while the game runs). Limits of 90, 120 and 144 are experimental: turn on “Above 60 FPS” in the menu (F1), Game tab.
-- **Picture.** DLAA is on by default when `nvngx_dlss.dll` is present (it is not shipped, see below). DLSS Quality, Balanced and Performance draw a smaller 3D scene; they are new and lightly tested. The internal resolution can be set from 1280x720 to 7680x4320 (`za_res`). Small objects (rocks, pots) can appear farther away than the game shows them: choose "Small object distance" 2x, 3x or 4x in the F1 menu (Screen tab) or set `prop_distance` in `lumen.ini`, then restart the game. Off (1x) by default; costs some frame rate.
+- **Picture.** DLAA is on by default when `nvngx_dlss.dll` is present (it is not shipped, see below). DLSS Quality, Balanced and Performance draw a smaller 3D scene; they are new and lightly tested. The internal resolution can be set from 1280x720 to 7680x4320 (`za_res`). Small objects (rocks, pots) can appear farther away than the game shows them: choose "Small object distance" 2x, 3x or 4x in the F1 menu (Screen tab) or set `prop_distance` in `lumen.ini`, then restart the game. Off (1x) by default; costs some frame rate. The real buildings of Lumiose can be kept farther away too, in place of the simple far models: "Detailed building distance" 1.5x, 2x or 3x in the same tab, or `building_distance`. Off by default, experimental; costs memory.
+- **Settings search.** The menu (F1) finds a setting by words in English or Russian: type after clicking the field or pressing Ctrl+F, or press ZL on a gamepad for the on-screen keyboard.
 - **Experimental, off by default.** DLSS Frame Generation (RTX 40 series or newer, with NVIDIA's Streamline files that you add yourself), FSR 3.1 instead of DLSS (`scene_upscaler = fsr3`, tried on NVIDIA only), HDR output and ultrawide. HDR and ultrawide are not confirmed in play. See [docs/settings.md](docs/settings.md) and `lumen.ini.example`.
-- **Mouse, keyboard and gamepad.** Mouse camera with adjustable sensitivity, remapping of keys and gamepad buttons, Nintendo or Xbox button layouts, and button prompts for Nintendo, Xbox, PlayStation or keyboard that can follow the gamepad in use ([docs/controls.md](docs/controls.md)). The drawn prompts need the Oodle decompressor, which the setup downloads only if you agree.
+- **Mouse, keyboard and gamepad.** Mouse camera with adjustable sensitivity, remapping of keys and gamepad buttons, Nintendo or Xbox button layouts, and button prompts for Nintendo, Xbox, PlayStation or keyboard that can follow the gamepad in use ([docs/controls.md](docs/controls.md)). The gamepad waits while another program is in front (`pad_background = 1` to keep it playing). The drawn prompts need the Oodle decompressor, which the setup downloads only if you agree.
+- **Photos.** A picture taken in the game's photo mode is saved as a PNG in `screenshots/` next to `lumen.exe`.
 - **Russian language.** `ru-patcher/` builds a Russian mod from your own RomFS, with Cyrillic menu fonts.
 - **Mods.** Replacement-file (RomFS) mods for Switch emulators are loaded from the `mods` folder, and the menu can switch them on and off and set their order. Mods that change the same archived files get one merged file index ([docs/mods.md](docs/mods.md)). Mods that patch code do not work.
 - **Saves.** Several save slots; import from a folder, a ZIP or a single `main` file (JKSV, Checkpoint, Ryujinx, yuzu and Eden layouts) and export to a ZIP. A copy is made before an import and before the first start of a new build. Only one game runs on a save profile at a time ([docs/saves.md](docs/saves.md)).
@@ -44,7 +38,8 @@ Not in the downloadable Preview:
 **Known limits:**
 
 - Windows only.
-- The launcher and the setup screen are in Russian only.
+- The launcher and the setup screen are in Russian and English: they follow the Windows display language (Russian, else
+  English) or the language picked in the settings.
 - Online and local wireless play do not work.
 - Short stutters can happen when the game shows something for the first time and its shaders are not ready yet.
 - Above 60 fps is experimental; battles can slow down, and some scenes are not tested ([docs/za-frame-timing.md](docs/za-frame-timing.md)).
@@ -105,9 +100,9 @@ Lumen Recast is an unofficial fan project. It is not made, endorsed or supported
 
 ## Moving saves to a new version
 
-The button names are those of the current sources; in the 0.3.13 Preview the import button is «Импорт сохранения».
+The button names are those of the current sources.
 
-Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them. If you unpack it into a new folder:
+Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them; then open the launcher, press «Reinstall» and pick the game, the update and `prod.keys` again, or the game stays the old build. If you unpack it into a new folder:
 
 1. Install the game in the new version, close the game.
 2. In the launcher's settings, find the save slots. If the list is empty, type a name and press «Новый слот», then «Сделать активным».

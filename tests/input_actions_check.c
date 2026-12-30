@@ -145,6 +145,29 @@ static void sources(void) {
     CHECK(a.sl[0] == 0 && a.sl[1] == 0);
     CHECK(a.sr[0] > 0 && a.sr[0] < 3000);
 
+    // the right stick's far end: full from 92 % out, so a flick that stops short still passes Z-A's 99 % (ZL target
+    // switch); no step on the way, nothing changes below 80 %, and the left stick is left alone
+    s = fresh();
+    s.pad_connected = 1;
+    s.pad_axes[0] = s.pad_axes[2] = 30800;   // 94 %, about 93.5 % after a 0.08 dead zone
+    s.pad_dead[0] = s.pad_dead[1] = 0.08f;
+    a = run(&s, PAD_LAYOUT_XBOX);
+    CHECK(a.sr[0] == 32767 && a.sr[1] == 0);
+    CHECK(a.sl[0] > 0 && a.sl[0] < 30800);
+    s.pad_dead[1] = 0;
+    s.pad_axes[2] = -21800, s.pad_axes[3] = 21800;   // a diagonal at 94 %: same direction, full length
+    a = run(&s, PAD_LAYOUT_XBOX);
+    CHECK(a.sr[0] == -23170 && a.sr[1] == -23170);
+    s.pad_axes[3] = 0;
+    s.pad_axes[2] = 26000;   // 79 %
+    CHECK(run(&s, PAD_LAYOUT_XBOX).sr[0] == 26000);
+    for (int v = 0, was = 0; v <= 32767; v += 50) {
+        s.pad_axes[2] = (int16_t)v;
+        int now = run(&s, PAD_LAYOUT_XBOX).sr[0];
+        CHECK(now >= was && now >= v && now - was <= 100);
+        was = now;
+    }
+
     // keyboard sticks: a diagonal is on the unit circle; up is +y
     s = fresh();
     s.keys_on = 1, s.keys[KEY_W] = 1, s.keys[KEY_D] = 1;
@@ -342,7 +365,86 @@ static void prompt_styles(void) {
     CHECK(same(input_prompts_style(PROMPTS_AUTO, X, GP_FAMILY_NONE, 0), NULL));
 }
 
+static void pad_pause(void) {
+    uint8_t down[2] = {1, 0}, held[2] = {0};
+    input_pad_pause_gate(0, down, held, 2);
+    CHECK(down[0]);   // in front: a button counts
+    input_pad_pause_gate(1, down, held, 2);
+    CHECK(!down[0] && !down[1]);   // behind another program: nothing is pressed
+    down[0] = down[1] = 1;
+    input_pad_pause_gate(0, down, held, 2);
+    CHECK(!down[0] && down[1]);   // held through the pause's end does nothing, a new press counts
+    down[0] = 0;
+    input_pad_pause_gate(0, down, held, 2);
+    down[0] = 1;
+    input_pad_pause_gate(0, down, held, 2);
+    CHECK(down[0]);   // and counts again after a release
+}
+
+// The mouse flick (ZL target switch): samples every 16 ms, like camera updates.
+static uint64_t ft;
+static int feed(InputMouseFlick *f, int dx, int dy, int on, int32_t out[2]) {
+    ft += 16000000ull;
+    input_mouse_flick_feed(f, dx, dy, ft, 200, on);
+    out[0] = out[1] = 0;
+    return input_mouse_flick_stick(f, ft, out);
+}
+static void idle(InputMouseFlick *f, int n) {
+    int32_t s[2];
+    while (n--) feed(f, 0, 0, 1, s);
+}
+static void mouse_flick(void) {
+    InputMouseFlick f;
+    int32_t s[2];
+    memset(&f, 0, sizeof f);
+    ft = 1000000000ull;
+    CHECK(!feed(&f, 900, 0, 1, s));   // the first sample may be counts piled up: dropped
+    idle(&f, 10);
+    CHECK(!feed(&f, 90, 0, 1, s));
+    CHECK(!feed(&f, 90, 0, 1, s));
+    CHECK(feed(&f, 90, 0, 1, s) && s[0] == 32767 && s[1] == 0);   // 270 counts in 48 ms from rest
+    int lasted = 1;
+    while (feed(&f, 0, 0, 1, s)) lasted++;
+    CHECK(lasted * 16 >= 100 && lasted * 16 <= 150);
+    idle(&f, 10);
+    CHECK(feed(&f, -200, -200, 1, s) && s[0] == -23170 && s[1] == 23170);   // left and up: the stick's up is +y
+    idle(&f, 20);
+    // small movements and slow or steady panning never flick
+    for (int i = 0; i < 200; i++) CHECK(!feed(&f, 12, 0, 1, s));
+    for (int i = 0; i < 200; i++) CHECK(!feed(&f, 3, 2, 1, s));
+    idle(&f, 10);
+    for (int i = 0; i < 4; i++) CHECK(!feed(&f, 45, 0, 1, s));   // 180 counts, under the threshold
+    idle(&f, 10);
+    // a pan already under way that speeds up is the camera, not a flick
+    for (int i = 0; i < 20; i++) feed(&f, 20, 0, 1, s);
+    for (int i = 0; i < 6; i++) CHECK(!feed(&f, 150, 0, 1, s));
+    idle(&f, 10);
+    // off (ZL not held): nothing; releasing ZL drops a running pulse
+    CHECK(!feed(&f, 900, 0, 0, s));
+    idle(&f, 10);
+    CHECK(feed(&f, 900, 0, 1, s));
+    CHECK(!feed(&f, 0, 0, 0, s));
+    idle(&f, 20);
+    // one movement is one flick, and a second one right behind a pulse waits for the stick to rest
+    CHECK(feed(&f, 900, 0, 1, s));
+    idle(&f, 5);
+    CHECK(feed(&f, -900, 0, 1, s) && s[0] == 32767);   // still the first pulse
+    idle(&f, 3);
+    CHECK(!feed(&f, 0, 0, 1, s));
+    idle(&f, 20);
+    // after a stall the piled-up counts are not a flick
+    ft += 500000000ull;
+    CHECK(!feed(&f, 900, 0, 1, s));
+    // threshold 0 turns it off
+    idle(&f, 10);
+    ft += 16000000ull;
+    input_mouse_flick_feed(&f, 900, 0, ft, 0, 1);
+    CHECK(!input_mouse_flick_stick(&f, ft, s));
+}
+
 int main(void) {
+    mouse_flick();
+    pad_pause();
     defaults_and_layouts();
     sources();
     copies_and_edits();

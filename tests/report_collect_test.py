@@ -103,7 +103,24 @@ def test_config_summary(base: Path):
     assert summary == {'FPS_LIMIT': '60', 'WINDOW_SIZE': '1280x720'}, summary
     summary2 = rc.config_summary(root / 'lumen.ini', {'MOD_DIR'})
     assert summary2 == {'MOD_DIR': '<path>'}, summary2
+    keys = rc.allowed_config_keys(rc.default_cfg_c())   # without --cfg-c: every key of runtime/cfg.c, not a few
+    assert {'FPS_LIMIT', 'BIND_A', 'ASPECT'} <= keys and len(keys) > 100, len(keys)
     print('config summary ok')
+
+
+def test_private_values(base: Path):
+    root, session = make_install(base)
+    with (root / 'lumen.ini').open('a', encoding='utf-8') as f:
+        f.write('mods_order = contact@example.invalid|some-mod\n'
+                'profile_dir = private-profile\n'
+                'swkbd_answer = private-answer\n')
+    out = base / 'privacy.zip'
+    rc.build(session, root, 'standard', out, rc.default_cfg_c(), [], False)
+    text = zip_text(out)
+    for secret in ('contact@example.invalid', 'private-profile', 'private-answer'):
+        assert secret not in text, secret
+    assert 'some-mod' in text and 'FPS_LIMIT' in text   # which mods are on is what a report is read for
+    print('private values ok')
 
 
 def test_binary_with_user_is_dropped(base: Path):
@@ -277,6 +294,20 @@ def test_missing_status_and_list_only(base: Path):
     print('missing status and list-only ok')
 
 
+def test_long_log_is_packed(base: Path):
+    root, session = make_install(base)
+    (root / 'logs' / 'totk.log').write_bytes(b'line\n' * (rc.LIMITS['log'] // 5 + 100))
+    listing = rc.build(session, root, 'standard', Path('unused.zip'), None, [], True)
+    assert listing['files']
+    assert len(rc.read_tail(root / 'logs' / 'totk.log', rc.LIMITS['log'])) == rc.LIMITS['log']
+    # a tail that starts inside a character, or holds bytes that are not UTF-8, grows when decoded
+    for shift in range(3):
+        (root / 'logs' / 'totk.log').write_bytes(b'x' * shift + '\u043a\u0430\u0434\u0440\n'.encode() * (rc.LIMITS['log'] // 9 + 100)
+                                                  + b'\xff' * 1000)
+        assert rc.build(session, root, 'standard', Path('unused.zip'), None, [], True)['files']
+    print('long log ok')
+
+
 def test_prune(base: Path):
     reports = base / 'reports'
     reports.mkdir(parents=True)
@@ -301,6 +332,7 @@ if __name__ == '__main__':
         os.chdir(base)
         test_allowlist_and_scrub(base / 'a')
         test_config_summary(base / 'b')
+        test_private_values(base / 'privacy')
         test_binary_with_user_is_dropped(base / 'c')
         test_binary_encodings(base / 'i')
         test_utf16_log_scrub(base / 'd')
@@ -310,5 +342,6 @@ if __name__ == '__main__':
         test_linked_dump_refused(base / 'k')
         test_missing_status_and_list_only(base / 'f')
         test_prune(base / 'g')
+        test_long_log_is_packed(base / 'l')
         os.chdir(ROOT)   # Windows cannot remove the folder it is standing in
     print('report_collect tests ok')

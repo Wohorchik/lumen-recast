@@ -467,6 +467,8 @@ static void check_memory(void) {
           "MapPhysicalMemory over a mapped range lost its contents");
     mem_query(a, &q);
     CHECK(q.base == a - 0x4000 && q.size == 0x20000 && q.state == 5, "QueryMemory on mapped alias pages");
+    CHECK(mem_guest_readable(a - 0x4000, 0x20000) && !mem_guest_readable(a + 0x1bff0, 0x20),
+          "guest reads of the alias region follow the mapped pages");
     mem_info(7, &v);
     CHECK(v == 0x400000 + 0x20000, "GetInfo 7 (used memory) %#llx", (unsigned long long)v);
 
@@ -478,12 +480,14 @@ static void check_memory(void) {
     CHECK(q.base == stack && q.size == 0x4000 && q.state == 0xB, "QueryMemory on a moved stack");
     mem_query(a, &q);
     CHECK(q.base == a && q.state == 5 && q.perm == 0, "QueryMemory on a moved stack's source");
+    CHECK(!mem_guest_readable(a, 8) && mem_guest_readable(a + 0x4000, 8), "guest reads of a moved stack's source");
     CHECK(mem_unmap_physical(a, 0x4000) != 0, "UnmapPhysicalMemory under a moved stack");
     CHECK(mem_unmap(stack, a, 0x4000) == 0 && LD64(a + 0x10) == 0x5678, "UnmapMemory did not copy the stack back");
 
     CHECK(mem_unmap_physical(a - 0x4000, 0x20000) == 0, "UnmapPhysicalMemory");
     mem_query(a, &q);
     CHECK(q.state == 0 && q.base == g->alias.base && q.size == g->alias.size, "QueryMemory on the free alias region");
+    CHECK(!mem_guest_readable(a, 8), "guest reads of unmapped physical memory");
     CHECK(mem_map_physical(a, 0x1000) == 0 && LD64(a + 0x10) == 0 && mem_unmap_physical(a, 0x1000) == 0,
           "remapped physical memory is not zeroed");
     // past the pool whatever its size (TOTK_APP_POOL, TOTK_TEX_HEAP_EXTRA_MB): 4 GiB fits a grown one

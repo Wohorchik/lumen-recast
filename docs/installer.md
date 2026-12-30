@@ -6,7 +6,7 @@ The setup is `installer/prepare_za.py`. It has no window of its own; the Lumen R
 
 ## What the player does
 
-1. Downloads the release archive from GitHub Releases (`LumenRecast-Preview.zip` of `v0.3.13-preview`, a pre-release) and unpacks it anywhere. The release folder holds `LumenRecast.exe` (the launcher, `launcher-lumen/`).
+1. Downloads the release archive from GitHub Releases (`LumenRecast-Preview.zip` of `v0.4.0`) and unpacks it anywhere. The release folder holds `LumenRecast.exe` (the launcher, `launcher-lumen/`).
 2. Starts `LumenRecast.exe`. While the game is not installed, its main button reads "Установить игру" (Install the game) and opens the setup screen (the same screen opens from "Установить заново" later). On it the player picks, with buttons:
    - the base game (NSP, NSZ or XCI, title `0100F43008C44000`) and the 2.0.2 update (NSP or NSZ, title `0100F43008C44800`); an NSZ is unpacked by the setup itself;
    - their `prod.keys` (read by the tools, never printed);
@@ -15,7 +15,7 @@ The setup is `installer/prepare_za.py`. It has no window of its own; the Lumen R
    The command line does the same without a window: `LumenRecast.exe --prepare --base <game> --update <update> --keys <prod.keys> [--out DIR]` runs the bundled `python\python.exe installer\prepare_za.py --root <release folder>` with the same arguments, without a console window. The launcher asks, in a dialog (skipped once `build\lumen-prepare\ooz\ooz.pyd` exists; with another `--out` it asks every run), whether the Oodle decompressor ooz (GPLv3, not shipped) may be downloaded from PyPI for the shader warm-up (`pyooz 0.0.8`, hash-checked); a yes adds `--ooz-consent`.
 4. Waits for the setup, one time. It exits with a code the launcher passes on: 0 ready, 1 the ExeFS is missing or unreadable (also a file missing from `bin`, or the bundled Python not starting), 2 the game is not 2.0.2 (the message names the file, the expected build id and the one found), 3 lifting or `build_game.py` failed, 4 extracting the ExeFS or RomFS failed, 5 the PC or folder cannot hold the setup (no AVX2, a folder that cannot be written, less than about 20 GB free, or 3 GB when the RomFS is already extracted; or another setup or update is running in the same release folder).
 
-To update Lumen Recast, unpack the new release over the old folder, open the launcher and press "Установить заново" (pick the three files again; the setup does not remember them): the game folder and its `profile` stay. Before the first start of a new build the launcher copies the saves to `profile\backups` and never removes older copies.
+To update Lumen Recast, unpack the new release over the old folder, open the launcher and press "Установить заново" (pick the three files again; the setup does not remember them): the game folder and its `profile` stay. Until then the launcher says that the game was built by another version (`.lumen-ready` holds the `VERSION` of the release that built it) and still starts it. Before the first start of a new build the launcher copies the saves to `profile\backups` and never removes older copies.
 5. Plays `lumen.exe` from the output folder. The source NSP, NSZ or XCI can be deleted.
 
 The game folder after a successful run (`prepare_za.py` writes `.lumen-ready` last, only after the build succeeded, so an old `lumen.exe` left in the folder never counts as ready):
@@ -86,7 +86,7 @@ lumen.ini.example, VERSION  the default ini; the release string (the repository'
 
 ## Switch system fonts
 
-Simplified Chinese, Traditional Chinese and Korean text needs the Switch system fonts (`0-standard.bfttf` and the other nn::pl shared fonts). The base project's game does not ship them, and without them it exits before its first frame in those languages (`rt_fatal` in `runtime/ov_system.c`). Whether Z-A needs them in the same way, and which languages it offers, is not verified. Supply them from your own console: run `python tools/extract_fonts.py --firmware <dir>` with `.venv-py314` and the keys from `config.local.toml`, or point `TOTK_SHARED_FONTS` at a folder that holds the extracted fonts.
+The game asks for the console's shared fonts at start (`nn::pl`, `0-standard.bfttf` and the others) and stops without them (`rt_fatal` in `runtime/ov_system.c`). When the game folder has neither `shared-fonts/` nor `shared-fonts-fallback/`, `prepare_za.py` makes stand-ins in `shared-fonts-fallback/` from the PC's Windows fonts (`tools/make_fallback_fonts.py`), and the launcher points the game at them. They stay on the player's PC. To use the console's own fonts, run `python tools/extract_fonts.py --firmware <dir>` with `.venv-py314` and the keys from `config.local.toml`, and put them into `shared-fonts/` or set `TOTK_SHARED_FONTS`.
 
 ## Constraints
 

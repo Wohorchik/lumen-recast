@@ -46,6 +46,8 @@ int romfs_patches_loaded(void);                            // a romfs-patches ma
 enum { ROMFS_PROMPTS_OK, ROMFS_PROMPTS_MISSING, ROMFS_PROMPTS_FAILED, ROMFS_PROMPTS_SHAPE, ROMFS_PROMPTS_MODS,
        ROMFS_PROMPTS_PATCHES };
 const char *romfs_prompts(void);
+// Z-A's swapped move diamonds (romfs-places-xbox): -1 the game folder has none, else whether this start loaded them.
+int romfs_places(void);
 int romfs_prompts_ready(const char *folder);
 int romfs_prompts_off(const char *folder);
 void fs_trace(const char *what, const char *path);         // TOTK_TRACE=fs: one line per open

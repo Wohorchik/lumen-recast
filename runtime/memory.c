@@ -74,6 +74,11 @@ static int reserve_at(uint64_t at, uint64_t size, int watch) { return plat_mem_r
 #define FRZ_SIZE (1ull << FRZ_SHIFT)
 #define FRZ_HOLD_MS 5000u
 static volatile uint8_t frz[RT_ADDRESS_LIMIT >> FRZ_SHIFT];
+// frz_lock: the region was one read-write run at its last freeze and no mapping change touched it since, so a thaw or
+// the next freeze changes the whole 2 MiB without asking the OS. The query is the expensive part: VirtualQuery walks on
+// to the end of the run of equal pages, far past the region in a large heap. xc2-recomp measured 0.65 ms on average and
+// up to 6 ms a thaw, against 0.06 ms for the protection change. (xc2-recomp 80547bb, MIT, Akshar Patel.)
+static uint8_t frz_solid[RT_ADDRESS_LIMIT >> FRZ_SHIFT];
 static uint32_t thaw_ms[RT_ADDRESS_LIMIT >> FRZ_SHIFT];   // frz_lock: GetTickCount of the last thaw request, 0 never
 static volatile int32_t nfrz;
 static PlatMutex frz_lock = PLAT_MUTEX_INIT;
@@ -88,15 +93,25 @@ static int watched(uint64_t addr, uint64_t size) {
 // frz_lock held exclusively. why: 1 a write fault, 2 mem_thaw (holds the region thawed), 3 a mapping change here.
 static void thaw_locked(uint64_t r, int why) {
     if (why == 2) thaw_ms[r] = (uint32_t)plat_now_ms() | 1;
+    int solid = frz_solid[r];
+    if (why == 3) frz_solid[r] = 0;   // the caller changes the mapping next
     if (!frz[r]) return;
     // The read-only runs only: freeze_locked left reserved holes (heap pages given back) as they were. Every committed
     // page of a frozen region was read-write at the freeze, and mapping changes thaw before they run, so these are all
     // ours.
     uint64_t a = r << FRZ_SHIFT, end = a + FRZ_SIZE, b;
-    for (; a < end; a = b)
-        if (plat_mem_state(a, end, &b) == PLAT_PROT_READ && !plat_mem_protect(a, b - a, PLAT_PROT_RW))
-            rt_fatal("memory: thawing %#llx+%#llx failed", (unsigned long long)a, (unsigned long long)(b - a));
+    // Not frozen from before the first page turns writable: another thread can write such a page without a fault, and a
+    // snapshot that still saw the region frozen after that write would leave it out of its submission. A write fault in
+    // between waits for frz_lock and finds the pages writable.
     __atomic_store_n(&frz[r], 0, __ATOMIC_RELEASE);
+    if (solid) {
+        if (!plat_mem_protect(a, FRZ_SIZE, PLAT_PROT_RW))
+            rt_fatal("memory: thawing %#llx+%#llx failed", (unsigned long long)a, (unsigned long long)FRZ_SIZE);
+    } else {
+        for (; a < end; a = b)
+            if (plat_mem_state(a, end, &b) == PLAT_PROT_READ && !plat_mem_protect(a, b - a, PLAT_PROT_RW))
+                rt_fatal("memory: thawing %#llx+%#llx failed", (unsigned long long)a, (unsigned long long)(b - a));
+    }
     plat_dec32(&nfrz);
     plat_inc64(&frz_count[why]);
 }
@@ -119,6 +134,10 @@ void mem_thaw(uint64_t a, uint64_t n) {
 static int freeze_locked(uint64_t r) {
     uint64_t a = r << FRZ_SHIFT, end = a + FRZ_SIZE, run[16][2];
     int n = 0;
+    if (frz_solid[r]) {
+        if (plat_mem_protect(a, FRZ_SIZE, PLAT_PROT_READ)) return 1;
+        frz_solid[r] = 0;
+    }
     for (uint64_t x = a, y; x < end; x = y) {
         int st = plat_mem_state(x, end, &y);
         if (st >= PLAT_PROT_NONE) {
@@ -131,6 +150,7 @@ static int freeze_locked(uint64_t r) {
             while (i--) plat_mem_protect(run[i][0], run[i][1] - run[i][0], PLAT_PROT_RW);
             return 0;
         }
+    frz_solid[r] = n == 1 && run[0][0] == a && run[0][1] == end;
     return n > 0;
 }
 
@@ -172,7 +192,7 @@ static int thaw_fault(uint64_t a) {
     // re-freeze after the unlock must not turn that expected write fault into a crash. With the lock held the page is
     // read-write here exactly when the region is thawed; a later re-freeze only makes the retried write fault again.
     uint64_t end;
-    int rw = was || plat_mem_state(a & ~(PAGE - 1), (a & ~(PAGE - 1)) + PAGE, &end) == PLAT_PROT_RW;
+    int rw = was || frz_solid[a >> FRZ_SHIFT] || plat_mem_state(a & ~(PAGE - 1), (a & ~(PAGE - 1)) + PAGE, &end) == PLAT_PROT_RW;
     plat_mutex_unlock(&frz_lock);
     return rw;
 }
@@ -316,13 +336,29 @@ uint32_t mem_set_heap_size(uint64_t size, uint64_t *addr) {
 // OS query (plat_mem_readable: VirtualQuery) costs tens of microseconds in this process, and a reader that checks a
 // few dozen pointers at a time stalls the game thread for milliseconds. The game's objects live in the committed heap
 // and its globals in the modules' images, which are readable for as long as they are mapped: those answer from the
-// layout. Any other range asks the OS. The heap only shrinks when the game asks for it (mem_set_heap_size), not while
-// it runs.
+// layout, and so do mapped pages of the alias region (alias_pages), unless a stack was moved out of them (their source
+// is then inaccessible). Any other range asks the OS.
+// [a, a+n) is committed heap or mapped physical memory with no moved stack's source in it. Under the lock shared: the
+// mapping changes hold it from before the pages go to after the tables say so. It is only tried, never waited for (a
+// hang report may ask while the holder is stuck), and 0 leaves the answer to the OS.
+static int layout_readable(uint64_t a, uint64_t n) {
+    if (!plat_mutex_trylock_shared(&lock)) return 0;
+    int ok = a >= L.heap.base && a + n <= L.heap.base + heap_size;
+    if (!ok && n && inside(a, n, L.alias)) {
+        ok = 1;
+        for (uint64_t i = (a - L.alias.base) / PAGE, end = (a + n - 1 - L.alias.base) / PAGE; ok && i <= end; i++)
+            ok = alias_pages[i];
+    }
+    for (unsigned i = 0; ok && i < nstack_maps; i++)
+        if (overlaps(a, n, stack_maps[i].src, stack_maps[i].size)) ok = 0;
+    plat_mutex_unlock_shared(&lock);
+    return ok;
+}
+
 int mem_guest_readable(uint64_t a, uint64_t n) {
     static uint64_t fast, slow;
     if (a + n < a) return 0;
-    uint64_t hs = __atomic_load_n(&heap_size, __ATOMIC_ACQUIRE);
-    int ok = a >= L.heap.base && a + n <= L.heap.base + hs;
+    int ok = layout_readable(a, n);
     for (int i = 0; !ok && i < ldr_count(); i++) {
         const RtLoaded *m = ldr_module(i);
         ok = a >= m->base && a + n <= m->base + m->size;

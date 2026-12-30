@@ -30,6 +30,7 @@
 #include "vk_exec.h"
 #include "platform/platform.h"
 #include "vk_dlaa.h"
+#include "vk_flicker.h"
 #include "zero_inst_spv.h"
 
 #define MAX_BINDINGS 128
@@ -2355,7 +2356,8 @@ static void bind_vertex_buffers(VkExec *ex) {
     B.vb_valid = 1;
 }
 
-// TOTK_PIPE_SKIP: which draws are skipped, rather than waited for, while their shaders or pipeline build.
+// TOTK_PIPE_SKIP: which draws are skipped, rather than waited for, while their shaders or pipeline build. "Rendered in
+// the previous frame" below is wider with TOTK_SKIP_TWO_FRAMES=1 (vk_targets.h).
 // strict (0): only draws whose pass targets were all rendered in the previous presented frame; a pass with a target
 //   that was not counts as one-shot and waits.
 // any (1): also draws in a pass with at least one target rendered in the previous frame (a per-frame depth
@@ -2450,7 +2452,8 @@ static int draw_program_present(VkExec *ex) {
 // Pass, shaders, pipeline, fixed state and resources for a draw. 0: the draw is skipped.
 static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     vk_exec_hdr_restore(ex);
-    if (ex->render_disabled || !draw_program_present(ex)) return 0;
+    if (ex->render_disabled) return vk_exec_frame.cond_off++, 0;
+    if (!draw_program_present(ex)) return 0;
     vk_exec_xfb_stop(ex);   // no pipeline bind while a capture is active
     cb_res(ex);
     dummies_init();
@@ -2491,13 +2494,17 @@ static int prepare_draw(VkExec *ex, int prim, int32_t count, int restart) {
     // session. A draw into per-frame targets is skipped until they are ready and comes back next frame.
     int oneshot = -1, skip = pipe_skip_mode();   // -1: not looked up
     if (vs_wait || fs_wait) {
-        if (!(oneshot = !vk_exec_targets_recent(ex, skip >= 1))) return perf_count(PERF_CNT_SHADER_SKIP), 0;   // skipped until ready
+        if (!(oneshot = !vk_exec_targets_recent(ex, skip >= 1))) return vk_exec_frame.shader_skip++, perf_count(PERF_CNT_SHADER_SKIP), 0;   // skipped until ready
         perf_count(PERF_CNT_ONESHOT_WAIT);
+        uint64_t waited0 = kern_now_ns();
         if (vs_wait) {
             vs = shader_for(ex, NVN_STAGE_VS, &has_vs, NULL, 1);
             if (!vs) return 0;
         }
         if (fs_wait) fs = shader_for(ex, NVN_STAGE_FS, &has_fs, NULL, 1);
+        rt_log("vk_exec: frame %llu: a draw waited %.1f ms for its shader translation (%s%s)",
+               (unsigned long long)__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED),
+               (double)(kern_now_ns() - waited0) / 1e6, vs_wait ? "vs " : "", fs_wait ? "fs" : "");
     }
     if (!vs || (has_fs && !fs)) return 0;
     if (vk_dlaa_skip_draw(ex, fs)) return 0;   // the game's FXAA off, or its scaling replaced by DLSS (vk_dlaa.c)
@@ -3434,6 +3441,23 @@ static uint64_t layer_trace_shader(const GfxShader *shader) {
     return id;
 }
 
+// TOTK_FLICKER_LOG: the draw just recorded goes to vk_flicker.c. The shader hashes (a SHA-256 of the SPIR-V) are kept by
+// shader, so each is computed about once.
+static uint64_t flicker_hash(const GfxShader *s) {
+    static struct { const GfxShader *s; uint64_t h; } memo[4096];
+    unsigned k = (unsigned)(((uintptr_t)s >> 4) * 0x9E3779B1u) >> 20;
+    if (memo[k].s != s) memo[k].s = s, memo[k].h = layer_trace_shader(s);
+    return memo[k].h;
+}
+
+static void flicker_draw(int kind, int prim, uint64_t ind, uint64_t ibuf, const VkMemSpan *ip, VkDeviceSize off,
+                         const VkMemSpan *cp, uint32_t sub, uint32_t ord) {
+    VkFlickerDraw d = {.kind = kind, .prim = prim, .ind = ind, .ibuf = ibuf, .vs = flicker_hash(B.st.vs),
+                       .fs = flicker_hash(B.st.fs), .args = ip->buffer, .off = off,
+                       .cnt = cp ? cp->buffer : VK_NULL_HANDLE, .cnt_off = cp ? cp->offset : 0, .sub = sub, .ord = ord};
+    vk_flicker_draw(&d);
+}
+
 static void trace_volume_draw(const VkExec *ex, const char *kind, uint32_t instances, uint32_t base_instance) {
     static unsigned samples;
     if (!(rt_trace & RT_TRACE_GFX) || samples >= 32) return;
@@ -3643,7 +3667,8 @@ static void op_draw_idx(VkExec *ex, const p_draw_idx *d) {
     c0_binst = (uint32_t)d->base_instance;
     static const uint32_t isize[3] = {1, 2, 4};
     if (d->itype < 0 || d->itype > 2) return warn_once(W_INDEX, "index type %d is unknown: draw skipped", d->itype);
-    if (d->count <= 0 || ex->render_disabled) return;
+    if (d->count <= 0) return;
+    if (ex->render_disabled) { vk_exec_frame.cond_off++; return; }
     uint64_t bytes = (uint64_t)d->count * isize[d->itype];
     VkMemSpan sp;
     if (!vk_mem_resolve(d->ibuf, bytes, &sp)) return warn_once(W_INDEX, "index buffer %#llx is not backed: draws with it are skipped", (unsigned long long)d->ibuf);
@@ -3827,6 +3852,7 @@ static void op_draw_idx_ind(VkExec *ex, const p_draw_idx_ind *d) {
     if (draw_skipped(ord)) return;   // TOTK_SKIP_MASK test: this draw is not recorded
     if (gbuf_skip(ex, "indexed indirect", d->ibuf, d->ind, 0, 0)) return;
     vkCmdDrawIndexedIndirect(ex->cb, ip.buffer, ip.offset, 1, sizeof(VkDrawIndexedIndirectCommand));
+    if (vk_flicker_on()) flicker_draw(0, d->prim, d->ind, d->ibuf, &ip, ip.offset, NULL, 0, ord);
     if (vk_dump_armed) vk_dump_indirect(d->ind, d->ibuf, 0, 1, sizeof(VkDrawIndexedIndirectCommand), &ip, NULL);
     trace_volume_draw(ex, "indexed indirect", 0, 0);
     ex->recorded += 2;
@@ -3848,6 +3874,7 @@ static void op_draw_ind(VkExec *ex, const p_draw_ind *d) {
     vk_exec_frame.draws++, vk_exec_frame.indirect++;
     VK_MEM_USE(ip);
     vkCmdDrawIndirect(ex->cb, ip.buffer, ip.offset, 1, sizeof(VkDrawIndirectCommand));
+    if (vk_flicker_on()) flicker_draw(1, d->prim, d->ind, 0, &ip, ip.offset, NULL, 0, 0);
     if (vk_dump_armed) vk_dump_indirect(d->ind, 0, 0, 1, sizeof(VkDrawIndirectCommand), &ip, NULL);
     trace_volume_draw(ex, "indirect", 0, 0);
     ex->recorded++;
@@ -3882,6 +3909,9 @@ static void op_draw_idx_ind_cnt(VkExec *ex, const p_draw_idx_ind_cnt *d) {
     vkCmdBindIndexBuffer(ex->cb, ib.buffer, ib.offset, d->itype == NVN_INDEX_TYPE_UNSIGNED_SHORT ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32);
     if (gbuf_skip(ex, "indexed indirect count", d->ibuf, d->ind, (uint32_t)d->max_draws, 0)) return;
     vkCmdDrawIndexedIndirectCount(ex->cb, ip.buffer, ip.offset, cp.buffer, cp.offset, (uint32_t)d->max_draws, stride);
+    if (vk_flicker_on())   // the first 256 of a larger multi-draw
+        for (uint32_t i = 0; i < (uint32_t)d->max_draws && i < 256; i++)
+            flicker_draw(2, d->prim, d->ind + (uint64_t)i * stride, d->ibuf, &ip, ip.offset + (VkDeviceSize)i * stride, &cp, i, 0);
     if (vk_dump_armed) vk_dump_indirect(d->ind, d->ibuf, d->cnt, (uint32_t)d->max_draws, stride, &ip, &cp);
     trace_volume_draw(ex, "indexed indirect count", 0, 0);
     ex->recorded += 2;

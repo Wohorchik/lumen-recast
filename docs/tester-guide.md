@@ -22,7 +22,7 @@ from it may be shared.
 3. To run the build on another of your machines, package a portable folder ([building.md](building.md), "Portable
    folder"). The folder holds game code: for your own machines only.
 4. The setup ([installer.md](installer.md)) is the other route to a machine without the toolchain: it builds the
-   game there from your own files. The Preview release (`v0.3.13-preview`, `LumenRecast-Preview.zip`, a pre-release on
+   game there from your own files. The Preview release (`v0.4.0`, `LumenRecast-Preview.zip` on
    GitHub Releases) packages this setup.
 
 ## Run and collect the log

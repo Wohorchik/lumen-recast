@@ -3,6 +3,7 @@
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -310,6 +311,14 @@ int input_pad_layout_pick(const char *setting, int east_labelled_a) {
     return east_labelled_a ? PAD_LAYOUT_NINTENDO : PAD_LAYOUT_XBOX;
 }
 
+void input_pad_pause_gate(int paused, uint8_t *down, uint8_t *held, int n) {
+    for (int i = 0; i < n; i++) {
+        if (paused) held[i] = down[i] != 0, down[i] = 0;
+        else if (!down[i]) held[i] = 0;
+        else if (held[i]) down[i] = 0;
+    }
+}
+
 int input_places_wanted(const char *pad_layout, int auto_prompts) {
     // auto_prompts: the pad there at start (input_prompts_resolve), PROMPTS_NINTENDO for one with Nintendo labels, which
     // auto plays by position, so its diamond is the game's own. Without a pad auto counts as Xbox.
@@ -406,6 +415,51 @@ void input_pad_stick(int32_t x, int32_t y, float dead, int32_t out[2]) {
     double k = ((m > 1 ? 1 : m) - dead) / (1 - dead) / m;   // past the edge (a square gate's corner) the length is 1
     out[0] = (int32_t)lrint(fmax(-1, fmin(1, fx * k)) * STICK_MAX);
     out[1] = (int32_t)lrint(fmax(-1, fmin(1, fy * k)) * STICK_MAX);
+}
+
+void input_pad_stick_end(int32_t s[2]) {
+    const double knee = STICK_MAX * 0.80, full = STICK_MAX * 0.92;
+    double m = sqrt((double)s[0] * s[0] + (double)s[1] * s[1]);
+    if (m <= knee) return;
+    double n = fmin(STICK_MAX, knee + (m - knee) * (STICK_MAX - knee) / (full - knee));
+    s[0] = (int32_t)lrint(s[0] * n / m);
+    s[1] = (int32_t)lrint(s[1] * n / m);
+}
+
+void input_mouse_flick_feed(InputMouseFlick *f, int32_t dx, int32_t dy, uint64_t now, int threshold, int on) {
+    int stale = !f->fed_ns || now - f->fed_ns > INPUT_FLICK_WINDOW_NS;
+    f->fed_ns = now;
+    if (!on || threshold <= 0) f->fired_ns = 0;
+    // below a fortieth of the threshold a sample is a resting hand, not movement
+    int64_t still = threshold / 40 > 2 ? threshold / 40 : 2, travel = llabs((long long)dx) + llabs((long long)dy);
+    if (stale) {
+        f->in_burst = 0;
+        f->moved_ns = now;   // not known to be at rest
+        return;
+    }
+    int rested = now - f->moved_ns >= INPUT_FLICK_REST_NS;
+    if (travel < still) {
+        if (rested) f->in_burst = 0;
+        return;
+    }
+    if (rested) f->in_burst = 1, f->start_ns = now, f->x = f->y = 0;
+    f->moved_ns = now;
+    if (!f->in_burst) return;
+    if (now - f->start_ns > INPUT_FLICK_WINDOW_NS) { f->in_burst = 0; return; }
+    f->x += dx, f->y += dy;
+    double len = sqrt((double)f->x * f->x + (double)f->y * f->y);
+    if (len < threshold) return;
+    f->in_burst = 0;   // one flick per movement
+    if (!on || threshold <= 0 || (f->fired_ns && now - f->fired_ns < INPUT_FLICK_PULSE_NS + INPUT_FLICK_GAP_NS)) return;
+    f->fired_ns = now;
+    f->out[0] = (int32_t)lrint(f->x / len * STICK_MAX);
+    f->out[1] = (int32_t)lrint(-f->y / len * STICK_MAX);
+}
+
+int input_mouse_flick_stick(const InputMouseFlick *f, uint64_t now, int32_t out[2]) {
+    if (!f->fired_ns || now - f->fired_ns >= INPUT_FLICK_PULSE_NS) return 0;
+    out[0] = f->out[0], out[1] = f->out[1];
+    return 1;
 }
 
 float input_pad_deadzone(int stick) {

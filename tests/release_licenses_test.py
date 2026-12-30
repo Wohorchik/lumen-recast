@@ -13,7 +13,8 @@ import make_release as mr  # noqa: E402
 # names collect_licenses takes from downloads and the toolchain, not from the repository
 DOWNLOADED = {'hactool-LICENSE.txt', 'SDL3-LICENSE.txt', 'opus-COPYING.txt', 'ninja-COPYING.txt', 'MacNativeGames-LICENSE.txt',
               'vulkan-headers-LICENSE.txt', 'vulkan-loader-LICENSE.txt', 'vulkan-memory-allocator-LICENSE.txt',
-              'zstd-LICENSE.txt', 'libvpx-LICENSE.txt', 'libvpx-PATENTS.txt', 'llvm-mingw-LICENSE.txt'}
+              'zstd-LICENSE.txt', 'libvpx-LICENSE.txt', 'libvpx-PATENTS.txt', 'llvm-mingw-LICENSE.txt',
+              'Tcl-Tk-license.terms'}
 REPO = dict((name, path) for path, name in mr.REPO_LICENSES)
 
 

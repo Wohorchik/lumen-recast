@@ -169,6 +169,78 @@ int plat_intr_resume(PlatIntr *t, uint64_t to) {
     return ok;
 }
 
+// The stack copy and unwind follow prof_win.c's sampler: nothing between SuspendThread and ResumeThread takes a lock
+// the stopped thread could hold (a lock of the heap, the loader or the log).
+#define STACKS_COPY (64 * 1024)
+#define STACKS_DEPTH 32
+
+static int unwind_stack_copy(CONTEXT *c, uintptr_t lo, const uint8_t *copy, size_t n, uint64_t *pc) {
+    uintptr_t buf = (uintptr_t)copy, end = buf + n;
+    DWORD64 *regs[] = {&c->Rbx, &c->Rbp, &c->Rsi, &c->Rdi, &c->R12, &c->R13, &c->R14, &c->R15};
+    for (unsigned i = 0; i < sizeof regs / sizeof *regs; i++)
+        if (*regs[i] >= lo && *regs[i] < lo + n) *regs[i] = *regs[i] - lo + buf;
+    c->Rsp = buf;
+    int d = 0;
+    while (d < STACKS_DEPTH && c->Rip) {
+        pc[d++] = c->Rip;
+        if (c->Rsp < buf || c->Rsp + 8 > end) break;
+        DWORD64 base;
+        PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(c->Rip, &base, NULL);
+        if (f) {
+            void *hd;
+            DWORD64 est;
+            RtlVirtualUnwind(UNW_FLAG_NHANDLER, base, c->Rip, f, c, &hd, &est, NULL);
+        } else {   // a leaf function: the return address is on top
+            c->Rip = *(DWORD64 *)c->Rsp;
+            c->Rsp += 8;
+        }
+    }
+    return d;
+}
+
+void plat_thread_stacks(PlatStackFn fn, void *arg) {
+    static uint8_t copy[STACKS_COPY] __attribute__((aligned(16)));   // one caller at a time (the hang watcher)
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE) return;
+    THREADENTRY32 te = {.dwSize = sizeof te};
+    DWORD pid = GetCurrentProcessId(), self = GetCurrentThreadId();
+    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid || te.th32ThreadID == self) continue;
+        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_LIMITED_INFORMATION, FALSE,
+                              te.th32ThreadID);
+        if (!h) continue;
+        CONTEXT c = {.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER};
+        size_t n = 0;
+        uintptr_t lo = 0;
+        int got = 0;
+        if (SuspendThread(h) != (DWORD)-1) {
+            got = GetThreadContext(h, &c) != 0;
+            MEMORY_BASIC_INFORMATION mi;
+            if (got && VirtualQuery((void *)(uintptr_t)c.Rsp, &mi, sizeof mi) && mi.State == MEM_COMMIT &&
+                !(mi.Protect & (PAGE_GUARD | PAGE_NOACCESS))) {
+                lo = c.Rsp;
+                n = (uintptr_t)mi.BaseAddress + mi.RegionSize - lo;
+                if (n > sizeof copy) n = sizeof copy;
+                memcpy(copy, (const void *)lo, n);
+            }
+            ResumeThread(h);
+        }
+        if (got) {
+            uint64_t pc[STACKS_DEPTH];
+            int d = unwind_stack_copy(&c, lo, copy, n, pc);
+            char name[64] = "";
+            wchar_t *w = NULL;
+            if (SUCCEEDED(GetThreadDescription(h, &w)) && w) {
+                if (!WideCharToMultiByte(CP_UTF8, 0, w, -1, name, sizeof name, NULL, NULL)) name[0] = 0;
+                LocalFree(w);
+            }
+            fn(te.th32ThreadID, name, pc, d, arg);
+        }
+        CloseHandle(h);
+    }
+    CloseHandle(snap);
+}
+
 // ---- fibers: Windows fibers with FIBER_FLAG_FLOAT_SWITCH (the MXCSR and x87 control word switch with them).
 struct PlatFiber {
     void *h;
@@ -1210,6 +1282,14 @@ int plat_setenv(const char *name, const char *value) { return _putenv_s(name, va
 
 uint32_t plat_process_id(void) { return GetCurrentProcessId(); }
 
+int plat_process_alive(uint32_t pid) {
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;   // another user's process runs too
+    int r = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return r;
+}
+
 static uint64_t ft64(FILETIME f) { return (uint64_t)f.dwHighDateTime << 32 | f.dwLowDateTime; }
 
 uint64_t plat_process_cpu_ns(void) {
@@ -1992,6 +2072,16 @@ void plat_commit_info(double *proc_mb, double *used_mb, double *limit_mb) {
     PROCESS_MEMORY_COUNTERS_EX pmc;
     if (K32GetProcessMemoryInfo(GetCurrentProcess(), (PROCESS_MEMORY_COUNTERS *)&pmc, sizeof pmc))
         *proc_mb = (double)(pmc.PrivateUsage >> 20);
+}
+
+void plat_process_usage(uint64_t *cpu_ns, uint64_t *read_bytes) {
+    FILETIME created, exited, kernel, user;
+    IO_COUNTERS io;
+    *cpu_ns = *read_bytes = 0;
+    if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user))
+        *cpu_ns = (((uint64_t)kernel.dwHighDateTime << 32 | kernel.dwLowDateTime) +
+                   ((uint64_t)user.dwHighDateTime << 32 | user.dwLowDateTime)) * 100;
+    if (GetProcessIoCounters(GetCurrentProcess(), &io)) *read_bytes = io.ReadTransferCount;
 }
 
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes) {

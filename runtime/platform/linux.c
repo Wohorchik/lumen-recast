@@ -214,6 +214,11 @@ static void intr_handler(int sig, siginfo_t *si, void *uc) {
     __atomic_store_n(&t->state, INTR_IDLE, __ATOMIC_RELEASE);
 }
 
+void plat_thread_stacks(PlatStackFn fn, void *arg) {
+    (void)fn;
+    (void)arg;
+}
+
 PlatIntr *plat_intr_self(void) {
     static PlatMutex install = PLAT_MUTEX_INIT;
     if (!__atomic_load_n(&intr_sig, __ATOMIC_ACQUIRE)) {
@@ -1338,6 +1343,8 @@ int plat_setenv(const char *name, const char *value) {
 
 uint32_t plat_process_id(void) { return (uint32_t)getpid(); }
 
+int plat_process_alive(uint32_t pid) { return !kill((pid_t)pid, 0) || errno == EPERM; }
+
 uint64_t plat_process_cpu_ns(void) {
     struct timespec t;
     if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t)) return 0;
@@ -1657,6 +1664,19 @@ void plat_mem_info(float *used_mb, float *total_mb, float *proc_mb) {
     unsigned long long size, resident;
     if (f && fscanf(f, "%llu %llu", &size, &resident) == 2) *proc_mb = (float)(resident * (uint64_t)sysconf(_SC_PAGESIZE) >> 20);
     if (f) fclose(f);
+}
+
+void plat_process_usage(uint64_t *cpu_ns, uint64_t *read_bytes) {
+    struct timespec ts;
+    *cpu_ns = *read_bytes = 0;
+    if (!clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts)) *cpu_ns = (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+    FILE *f = fopen("/proc/self/io", "r");
+    if (!f) return;
+    char line[128];
+    unsigned long long n;
+    while (fgets(line, sizeof line, f))
+        if (sscanf(line, "rchar: %llu", &n) == 1) *read_bytes = n;
+    fclose(f);
 }
 
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes) {

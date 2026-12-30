@@ -136,8 +136,10 @@ TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_co
                'exefs_patches.py', 'game_profile.py']
 # Z-A's prepare (installer/prepare_za.py) imports these: NSZ unpacking and the ExeFS and RomFS extraction.
 ZA_TOOLS_FILES = ['za_recon.py', 'extract_game_romfs.py', 'za_dlc.py',   # za_dlc: the optional DLC step
-                  # the button prompts and the move places, made from the player's RomFS (za_trpfs reads its packs)
-                  'make_za_icons.py', 'make_za_places.py', 'za_trpfs.py']
+                  # the button prompts, the move places and the optional far houses mod, made from the player's RomFS
+                  # (za_trpfs reads its packs)
+                  'make_fallback_fonts.py',   # stand-ins for the console's system fonts, from the PC's Windows fonts
+                  'make_za_icons.py', 'make_za_places.py', 'make_za_far_houses.py', 'za_trpfs.py']
 # the first-start shader preparation (shader-prep/, copied next to lumen.exe by prepare_za.py): Z-A's own, not TotK's
 # ooz is not shipped: GPLv3, and the project is MIT. prepare_za.py fetches ooz/ooz.pyd on the player's PC (ooz_fetch.py).
 SHADER_PREP_FILES = ['prepare_shaders.py', 'ooz_fetch.py', 'za-shader-list.bin', 'pipeline-keys-starter.bin']
@@ -514,7 +516,8 @@ THIRD_PARTY_LICENSES = {
 # Texts of what is compiled into libtotkrt.a and LumenRecast.exe or lies in runtime/deps, and the project's own.
 OTHER_LICENSES = ['LumenRecast-LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt', 'Roboto-LICENSE.txt', 'MacNativeGames-LICENSE.txt',
                   'vulkan-headers-LICENSE.txt', 'vulkan-loader-LICENSE.txt', 'vulkan-memory-allocator-LICENSE.txt',
-                  'zstd-LICENSE.txt', 'libvpx-LICENSE.txt', 'libvpx-PATENTS.txt', 'llvm-mingw-LICENSE.txt']
+                  'zstd-LICENSE.txt', 'libvpx-LICENSE.txt', 'libvpx-PATENTS.txt', 'llvm-mingw-LICENSE.txt',
+                  'Tcl-Tk-license.terms']
 # Texts that stay in their component's own folder.
 IN_PLACE_LICENSES = ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'llvm/LICENSE.TXT', 'python/LICENSE.txt',
                      'python/tcl/tk9.0/demos/license.terms',   # Tcl/Tk: the only copy the python.org component carries
@@ -548,6 +551,7 @@ def collect_licenses(out):
         for member, name in (('libvpx-1.17.0/LICENSE', 'libvpx-LICENSE.txt'), ('libvpx-1.17.0/PATENTS', 'libvpx-PATENTS.txt')):
             (lic / name).write_bytes(t.extractfile(member).read())
     shutil.copy2(out / 'llvm' / 'LICENSE.TXT', lic / 'llvm-mingw-LICENSE.txt')
+    shutil.copy2(out / 'python' / 'tcl' / 'tk9.0' / 'demos' / 'license.terms', lic / 'Tcl-Tk-license.terms')
 
 
 def license_problems(out):
@@ -692,6 +696,8 @@ def build_sources(out, pgo):
             if f.is_file():
                 shutil.copy2(f, out / 'data' / f.name)
     copy_tree(ROOT / 'installer', out / 'installer', lambda r: '__pycache__' in r)
+    # the settings a problem report may quote: known[] of runtime/cfg.c (installer/report_collect.py)
+    shutil.copy2(ROOT / 'runtime' / 'cfg.c', out / 'installer' / 'config-keys.txt')
     copy_tree(ROOT / 'updater', out / 'updater', lambda r: '__pycache__' in r)   # docs/updater.md
     shutil.copy2(ROOT / 'lumen.ini.example', out / 'lumen.ini.example')
     # the Russian patcher: builds the mod on the player's PC from the player's own RomFS (nothing of the game is shipped)
@@ -726,6 +732,8 @@ def build_lumen(out, llvm):
     sdl = unpack('sdl3-devel') / f'SDL3-{SDL_VERSION}' / 'x86_64-w64-mingw32'
     flags = ['-O2', '-std=c++17', '-Wall', '-Wno-unused-function', f'-I{src}', f'-I{imgui}', f'-I{ROOT / "runtime"}',
              f'-I{sdl / "include"}', '-DUNICODE', '-D_UNICODE']
+    prefix_map = f'-ffile-prefix-map={ROOT}=lumen'   # __FILE__ of the asserts must not name the builder's folders
+    flags.append(prefix_map)
     objects = []
 
     def compile_one(source, name, extra=()):
@@ -745,18 +753,20 @@ def build_lumen(out, llvm):
     compile_one(src / 'slots' / 'save_tx.cpp', 'save_tx')
     compile_one(src / 'slots' / 'zip.cpp', 'zip')
     compile_one(src / 'slots' / 'auto_res.cpp', 'auto_res')
+    compile_one(src / 'mods' / 'mod_zip.cpp', 'mod_zip')
+    compile_one(src / 'mods' / 'mod_install.cpp', 'mod_install')
     compile_one(src / 'report.cpp', 'report')
     # the private report minidump, shared with the game's own crash dump (runtime/platform/minidump_privacy_win.c): C
     cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'
     obj = work / 'minidump_privacy_win.o'
-    run([cc, '-O2', '-std=c11', '-Wall', '-DUNICODE', '-D_UNICODE', '-c',
+    run([cc, '-O2', '-std=c11', '-Wall', prefix_map, '-DUNICODE', '-D_UNICODE', '-c',
          ROOT / 'runtime' / 'platform' / 'minidump_privacy_win.c', '-o', obj], env=env)
     objects.append(obj)
     compile_one(src / 'input_bindings.cpp', 'input_bindings')
     compile_one(src / 'pad_capture.cpp', 'pad_capture')
     # the game's binding tables and rules (C): the Controls page writes what the game's F1 menu would
     cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'
-    run([cc, '-O2', '-Wall', f'-I{ROOT / "runtime"}', '-c', ROOT / 'runtime' / 'input_map.c', '-o', work / 'input_map.o'],
+    run([cc, '-O2', '-Wall', prefix_map, f'-I{ROOT / "runtime"}', '-c', ROOT / 'runtime' / 'input_map.c', '-o', work / 'input_map.o'],
         env=env)
     objects.append(work / 'input_map.o')
     compile_one(src / 'launcher.cpp', 'launcher')
@@ -787,7 +797,7 @@ ZA_BUNDLE = [
     'licenses/Ryujinx-LICENSE.txt', 'licenses/DearImGui-LICENSE.txt', 'licenses/ninja-COPYING.txt',
     'installer/prepare_za.py', 'installer/za_check.py', 'updater/lumen_updater.py', 'updater/folder_lock.py',
     'tools/build_game.py', 'tools/game_profile.py', 'tools/za_recon.py', 'tools/extract_game_romfs.py', 'tools/extract.py',
-    'tools/za_dlc.py', 'tools/make_za_icons.py', 'tools/make_za_places.py', 'tools/za_trpfs.py', 'tools/button_icons.py',
+    'tools/za_dlc.py', 'tools/make_fallback_fonts.py', 'tools/make_za_icons.py', 'tools/make_za_places.py', 'tools/make_za_far_houses.py', 'tools/za_trpfs.py', 'tools/button_icons.py',
     'tools/ncz.py', 'tools/romfs_index.py', 'tools/vendor/macnativegames/extract_exefs.py',
     'tools/vendor/macnativegames/extract_romfs.py',
     'recomp/gen.py', 'recomp/patches-v202.txt', 'games/za/game.toml', 'games/za/patches-v202.txt',
@@ -808,7 +818,7 @@ def check_bundle_za(out):
         sys.exit('bundle check: missing in the release folder: ' + ', '.join(missing))
     py = out / 'python' / 'python.exe'
     code = ('import sys; sys.path[:0] = ["tools", "installer"]; '
-            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz, za_dlc, make_za_icons, make_za_places, za_trpfs; print("imports ok")')
+            'import za_recon, extract_game_romfs, build_game, game_profile, za_check, ncz, za_dlc, make_za_icons, make_za_places, make_za_far_houses, za_trpfs; print("imports ok")')
     r = subprocess.run([py, '-c', code], cwd=out, env=clean_env(out / 'python'), capture_output=True, text=True,
                        timeout=300)
     if r.returncode or 'imports ok' not in r.stdout:
@@ -824,12 +834,23 @@ def sizes(out):
     print(f'  {"total":26} {mib(sum(n for _, n in rows)):>12}')
 
 
+def zip_date():
+    """The date of every file in the zip: the commit's. Reproducible like a fixed date, and new with each release:
+    Python reuses a compiled .pyc while its source keeps the same date and size, so with one date for all releases a
+    release unpacked over an older one could run the older code."""
+    r = subprocess.run(['git', '-C', ROOT, 'show', '-s', '--format=%ct', 'HEAD'], capture_output=True, text=True)
+    if r.returncode or not r.stdout.strip():
+        sys.exit('no git commit date: not a git checkout')
+    return time.gmtime(int(r.stdout))[:6]
+
+
 def write_zip(out, path):
     path.parent.mkdir(parents=True, exist_ok=True)
+    date = zip_date()
     with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for p in sorted(out.rglob('*')):
-            if p.is_file():
-                info = zipfile.ZipInfo((Path(out.name) / p.relative_to(out)).as_posix(), (1980, 1, 1, 0, 0, 0))
+            if p.is_file() and '__pycache__' not in p.parts:   # check_bundle_za's imports leave them behind
+                info = zipfile.ZipInfo((Path(out.name) / p.relative_to(out)).as_posix(), date)
                 info.compress_type = zipfile.ZIP_DEFLATED
                 info.external_attr = 0o644 << 16
                 z.writestr(info, p.read_bytes(), compresslevel=6)

@@ -63,14 +63,10 @@ Status parse_status(const std::string &json) {
         s.state = v;
     }
     if (field(json, "category", &v)) s.category = v;
+    if (field(json, "module", &v)) s.module = v;
     if (field(json, "pid", &v)) s.pid = std::atoll(v.c_str());
     if (field(json, "hang_ms", &v)) s.hang_ms = std::atoll(v.c_str());
     return s;
-}
-
-bool offer_after_exit(const Status &s) {
-    if (!s.ok) return false;   // no status: a run without reports, or the runtime never started
-    return s.state != "exited";
 }
 
 bool take_hang_dump(const Status &s, bool consent) {

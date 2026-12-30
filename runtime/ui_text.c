@@ -105,6 +105,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_GAME] = "Game",
     [UI_MENU_PROP_DIST] = "Small object distance",
     [UI_MENU_PROP_DIST_DESC] = "Rocks, pots and other small objects appear farther from the player (the game shows them within about 70 m). 1x: as the game does it. Higher values may cost frame rate and memory. Takes effect after a restart.",
+    [UI_MENU_BUILDING_DIST] = "Detailed building distance",
+    [UI_MENU_BUILDING_DIST_DESC] = "Lumiose shows real buildings only in the city blocks near the player, and simple models with painted-on windows farther off. 1x: as the game does it (about 4 blocks of 25). 1.5x: up to 9, 2x: up to 16, 3x: the whole city. Higher values cost memory and may cost frame rate. Takes effect after a restart.",
     [UI_MENU_SHARPNESS] = "FSR sharpness",
     [UI_MENU_SHARPNESS_DESC] = "Sharpening after FSR scaling; 0 turns it off.",
     [UI_MENU_COLOR] = "Colour",
@@ -171,7 +173,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_FULL] = "Full",
     [UI_MENU_FRAMEGEN] = "DLSS Frame Generation",
     [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 series and newer): inserts generated frames for smoother motion. "
-        "Needs the sl.*.dll and nvngx_dlssg.dll files next to the exe (not included). Applies after a restart. Off by default.",
+        "Needs the sl.*.dll and nvngx_dlssg.dll files next to the exe (not included). Turns on and off without a restart when the game started with it on, or with the setting below. Off by default.",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "could not load, see the log",
+    [UI_MENU_FG_PRELOAD] = "Frame generation without a restart",
+    [UI_MENU_FG_PRELOAD_DESC] = "Loads NVIDIA's frame generation module when the game starts, even while frame generation is off, so it can be turned on later from this menu. It adds no frames by itself. What it costs in speed and memory is not measured yet. Off by default.",
     [UI_MENU_DLSS] = "DLSS mode",
     [UI_MENU_DLSS_DESC] = "Quality, Balanced and Performance draw the 3D scene smaller and DLSS scales it up: faster on a busy GPU, but softer, with more shimmer on outlines and leaves. New and lightly tested; Ultra Performance not at all. DLAA is recommended.",
     [UI_MENU_DLSS_DLAA] = "DLAA (native)", [UI_MENU_DLSS_QUALITY] = "Quality", [UI_MENU_DLSS_BALANCED] = "Balanced",
@@ -192,8 +197,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_HIGHFPS] = "Above 60 FPS",
     [UI_MENU_HIGHFPS_DESC] = "Experimental. Allows a frame rate limit of 90, 120, 144 or the monitor's rate. Scripted scenes still run at 60. Hotel Z room 202 and battle starts are not tested above 60.",
     [UI_MENU_LADDER60] = "Ladders at 60 FPS",
-    [UI_MENU_LADDER60_DESC] = "Experimental. Above 60 FPS you can fall off the top of a ladder; this holds the game at 60 while you climb. Not yet tested on a real ladder.",
-    [UI_MENU_LADDER60_NEEDS] = "needs Above 60 FPS",
+    [UI_MENU_LADDER60_DESC] = "Experimental. At 40, 45 or above 60 FPS you can fall off the top of a ladder; this holds the game at 60 while you climb. Not yet tested on a real ladder.",
     [UI_MENU_SCENE_UPSCALER] = "FSR 3.1 instead of DLSS",
     [UI_MENU_SCENE_UPSCALER_DESC] = "Experimental. AMD FSR 3.1 smooths and upscales the 3D picture in place of NVIDIA DLSS, on any graphics card (tested on NVIDIA only). The scene size follows “DLSS mode” on the Screen tab, and DLAA must be on.",
     [UI_MENU_SCENE_UPSCALER_FSR3] = "FSR 3.1",
@@ -267,6 +271,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                     "has six or more channels. Applies after a restart.",
     [UI_MENU_CHANNELS_AUTO] = "Automatic", [UI_MENU_CHANNELS_STEREO] = "Stereo", [UI_MENU_CHANNELS_51] = "5.1 surround",
 
+    [UI_MENU_PAD_BACKGROUND] = "Gamepad in the background",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "The gamepad goes on playing while another program's window is in front.",
     [UI_MENU_MOTION] = "Motion controls", [UI_MENU_MOTION_DESC] = "Aiming with the controller's gyroscope.",
     [UI_MENU_RUMBLE_STRENGTH] = "Vibration strength",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "How strong the controller vibrates.",
@@ -279,6 +285,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                 "labelled on an Xbox controller (cross on a PlayStation controller). Automatic picks "
                                 "Nintendo for controllers with Nintendo labels and Xbox for the others. Which "
                                 "controller the game's prompts show is set under Button prompts.",
+    [UI_MENU_PAD_LAYOUT_DESC_DIAMOND] = "Which button is A. Nintendo: the right one, as on a Switch. Xbox: the bottom one, as "
+                                "labelled on an Xbox controller (cross on a PlayStation controller). Automatic picks "
+                                "Nintendo for controllers with Nintendo labels and Xbox for the others. Which "
+                                "controller the game's prompts show is set under Button prompts."
+        "\n\nThe move diamond in battle changes only after a restart.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Automatic", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A right)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A bottom)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "in use: %s",
@@ -482,6 +493,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EXEFS_ON] = "Code patches in use: %d files.",
     [UI_MENU_MODS_REPLACES_BUILTIN] = "Code patches in use: %d files. They replace the port's own patch %s, which "
                                       "stays off while this mod is on.",
+    [UI_MENU_SEARCH_HINT] = "Search settings",
+    [UI_MENU_SEARCH_NONE] = "Nothing found",
+    [UI_MENU_SEARCH_TITLE] = "Search settings",
 };
 
 static const char *const text_ru[UI_TEXT_COUNT] = {
@@ -554,6 +568,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_GAME] = "Игра",
     [UI_MENU_PROP_DIST] = "Дальность мелких предметов",
     [UI_MENU_PROP_DIST_DESC] = "Камни, горшки и другие мелкие предметы появляются дальше от героя (в самой игре — примерно с 70 м). 1x: как в игре. Большие значения могут снижать частоту кадров и требовать больше памяти. Нужен перезапуск игры.",
+    [UI_MENU_BUILDING_DIST] = "Дальность детальных зданий",
+    [UI_MENU_BUILDING_DIST_DESC] = "В Люмиосе настоящие здания есть только в кварталах рядом с героем, а дальше стоят простые макеты с нарисованными окнами. 1x: как в игре (около 4 кварталов из 25). 1.5x: до 9, 2x: до 16, 3x: весь город. Большие значения требуют больше памяти и могут снижать частоту кадров. Нужен перезапуск игры.",
     [UI_MENU_SHARPNESS] = "Резкость FSR",
     [UI_MENU_SHARPNESS_DESC] = "Повышение резкости после масштабирования FSR; 0 выключает его.",
     [UI_MENU_COLOR] = "Цвет",
@@ -621,7 +637,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_FULL] = "Полностью",
     [UI_MENU_FRAMEGEN] = "Генерация кадров DLSS",
     [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 и новее): добавляет промежуточные кадры для плавности. "
-        "Нужны файлы sl.*.dll и nvngx_dlssg.dll рядом с exe (в поставку не входят). Применяется после перезапуска. По умолчанию выкл.",
+        "Нужны файлы sl.*.dll и nvngx_dlssg.dll рядом с exe (в поставку не входят). Включается и выключается без перезапуска, если игра запущена с генерацией или с настройкой ниже. По умолчанию выкл.",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "не загрузилась, причина в журнале",
+    [UI_MENU_FG_PRELOAD] = "Генерация кадров без перезапуска",
+    [UI_MENU_FG_PRELOAD_DESC] = "Загружает модуль генерации NVIDIA при запуске игры, даже пока генерация выключена, чтобы потом включить её из этого меню. Сама по себе кадров не добавляет. Сколько это стоит по скорости и памяти, ещё не замерено. По умолчанию выкл.",
     [UI_MENU_DLSS] = "Режим DLSS",
     [UI_MENU_DLSS_DESC] = "«Качество», «Баланс» и «Производительность» рисуют 3D-сцену меньше, а DLSS растягивает её: легче для видеокарты, но картинка мягче и контуры с листвой рябят сильнее. Это новое и проверено мало, «Макс. производительность» не проверялась. Советуем DLAA.",
     [UI_MENU_DLSS_DLAA] = "DLAA (родное)", [UI_MENU_DLSS_QUALITY] = "Качество", [UI_MENU_DLSS_BALANCED] = "Баланс",
@@ -642,8 +661,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_HIGHFPS] = "Кадры выше 60",
     [UI_MENU_HIGHFPS_DESC] = "Экспериментально. Разрешает ограничение 90, 120, 144 или «как у монитора». Постановочные сцены всё равно идут в 60. Комната 202 отеля Z и начало боёв выше 60 не проверены.",
     [UI_MENU_LADDER60] = "Лестницы в 60 кадров",
-    [UI_MENU_LADDER60_DESC] = "Экспериментально. Выше 60 кадров на верху лестницы можно сорваться вниз; с этой настройкой на лестнице игра держит 60. На настоящей лестнице ещё не проверено.",
-    [UI_MENU_LADDER60_NEEDS] = "нужны «Кадры выше 60»",
+    [UI_MENU_LADDER60_DESC] = "Экспериментально. При 40, 45 и выше 60 кадров на верху лестницы можно сорваться вниз; с этой настройкой на лестнице игра держит 60. На настоящей лестнице ещё не проверено.",
     [UI_MENU_SCENE_UPSCALER] = "FSR 3.1 вместо DLSS",
     [UI_MENU_SCENE_UPSCALER_DESC] = "Экспериментально. AMD FSR 3.1 сглаживает и увеличивает 3D-картинку вместо NVIDIA DLSS, на любой видеокарте (проверено только на NVIDIA). Размер сцены задаёт «Режим DLSS» на вкладке «Экран», DLAA должно быть включено.",
     [UI_MENU_SCENE_UPSCALER_FSR3] = "FSR 3.1",
@@ -714,6 +732,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                     "настроено шесть каналов или больше. Применяется после перезапуска.",
     [UI_MENU_CHANNELS_AUTO] = "Автоматически", [UI_MENU_CHANNELS_STEREO] = "Стерео", [UI_MENU_CHANNELS_51] = "Объёмный 5.1",
 
+    [UI_MENU_PAD_BACKGROUND] = "Геймпад в фоне",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "Геймпад управляет игрой и тогда, когда впереди окно другой программы.",
     [UI_MENU_MOTION] = "Управление движением", [UI_MENU_MOTION_DESC] = "Прицеливание гироскопом контроллера.",
     [UI_MENU_RUMBLE_STRENGTH] = "Сила вибрации",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "Насколько сильно вибрирует контроллер.",
@@ -726,6 +746,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                 "подписано на контроллере Xbox (крест на контроллере PlayStation). Автоматически: "
                                 "Nintendo для контроллеров с подписями Nintendo, Xbox для остальных. Кнопки какого "
                                 "контроллера показывают подсказки игры, задаётся в строке «Подсказки кнопок».",
+    [UI_MENU_PAD_LAYOUT_DESC_DIAMOND] = "Какая кнопка работает как A. Nintendo: правая, как на Switch. Xbox: нижняя, как "
+                                "подписано на контроллере Xbox (крест на контроллере PlayStation). Автоматически: "
+                                "Nintendo для контроллеров с подписями Nintendo, Xbox для остальных. Кнопки какого "
+                                "контроллера показывают подсказки игры, задаётся в строке «Подсказки кнопок»."
+        "\n\nРомб приёмов в бою меняется только после перезапуска.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Автоматически", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A справа)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A снизу)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "сейчас: %s",
@@ -935,6 +960,9 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EXEFS_ON] = "Патчи кода в работе: файлов: %d.",
     [UI_MENU_MODS_REPLACES_BUILTIN] = "Патчи кода в работе: файлов: %d. Они заменяют собственный патч порта %s, "
                                       "который выключен, пока этот мод включён.",
+    [UI_MENU_SEARCH_HINT] = "Поиск настроек",
+    [UI_MENU_SEARCH_NONE] = "Ничего не найдено",
+    [UI_MENU_SEARCH_TITLE] = "Поиск настроек",
 };
 
 static const char *const text_pt_br[UI_TEXT_COUNT] = {
@@ -1043,8 +1071,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_HIGHFPS] = "Acima de 60 FPS",
     [UI_MENU_HIGHFPS_DESC] = "Experimental. Permite limite de 90, 120, 144 ou a taxa do monitor. Cenas roteirizadas continuam a 60. O quarto 202 do Hotel Z e o início das batalhas não foram testados acima de 60.",
     [UI_MENU_LADDER60] = "Escadas a 60 FPS",
-    [UI_MENU_LADDER60_DESC] = "Experimental. Acima de 60 FPS você pode cair do topo de uma escada; isto mantém o jogo a 60 enquanto sobe. Ainda não testado numa escada de verdade.",
-    [UI_MENU_LADDER60_NEEDS] = "requer “Acima de 60 FPS”",
+    [UI_MENU_LADDER60_DESC] = "Experimental. A 40, 45 ou acima de 60 FPS você pode cair do topo de uma escada; isto mantém o jogo a 60 enquanto sobe. Ainda não testado numa escada de verdade.",
     [UI_MENU_SCENE_UPSCALER] = "FSR 3.1 no lugar do DLSS",
     [UI_MENU_SCENE_UPSCALER_DESC] = "Experimental. O AMD FSR 3.1 suaviza e amplia a imagem 3D no lugar do NVIDIA DLSS, em qualquer placa (testado só em NVIDIA). O tamanho da cena segue “Modo DLSS” na aba Tela, e o DLAA precisa estar ligado.",
     [UI_MENU_SCENE_UPSCALER_FSR3] = "FSR 3.1",
@@ -1084,6 +1111,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                     "alto-falantes do Windows tem seis canais ou mais. Vale após reiniciar.",
     [UI_MENU_CHANNELS_AUTO] = "Automático", [UI_MENU_CHANNELS_STEREO] = "Estéreo", [UI_MENU_CHANNELS_51] = "Surround 5.1",
 
+    [UI_MENU_PAD_BACKGROUND] = "Controle em segundo plano",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "O controle continua jogando com a janela de outro programa na frente.",
     [UI_MENU_MOTION] = "Controles de movimento", [UI_MENU_MOTION_DESC] = "Mirar com o giroscópio do controle.",
     [UI_MENU_RUMBLE_STRENGTH] = "Intensidade da vibração",
     [UI_MENU_RUMBLE_STRENGTH_DESC] = "Quão forte o controle vibra.",
@@ -1099,6 +1128,14 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                 "lugar de A, A no lugar de B, Y no lugar de X, X no lugar de Y); os ícones mudam após "
                                 "reiniciar. As letras fazem parte dos arquivos do jogo, então um botão remapeado em "
                                 "Controles continua com a letra antiga na tela.",
+    [UI_MENU_PAD_LAYOUT_DESC_DIAMOND] = "Qual botão é o A. Nintendo: o da direita, como no Switch. Xbox: o de baixo, como "
+                                "indicado no controle de Xbox (cruz no controle de PlayStation). Automático escolhe "
+                                "Nintendo para controles com os rótulos da Nintendo e Xbox para os demais. Ícones de "
+                                "Xbox: o A é o da direita, como no Nintendo, e o jogo mostra os rótulos do Xbox (B no "
+                                "lugar de A, A no lugar de B, Y no lugar de X, X no lugar de Y); os ícones mudam após "
+                                "reiniciar. As letras fazem parte dos arquivos do jogo, então um botão remapeado em "
+                                "Controles continua com a letra antiga na tela."
+        "\n\nO losango de golpes só muda após reiniciar.",
     [UI_MENU_PAD_LAYOUT_AUTO] = "Automático", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo (A à direita)",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox (A embaixo)",
     [UI_MENU_PAD_LAYOUT_IN_USE] = "em uso: %s",
@@ -1291,6 +1328,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_GAME] = "Jogo",
     [UI_MENU_PROP_DIST] = "Distância de objetos pequenos",
     [UI_MENU_PROP_DIST_DESC] = "Pedras, vasos e outros objetos pequenos aparecem mais longe do jogador (no jogo, a cerca de 70 m). 1x: como no jogo. Valores maiores podem custar quadros e memória. Requer reiniciar o jogo.",
+    [UI_MENU_BUILDING_DIST] = "Distância de prédios detalhados",
+    [UI_MENU_BUILDING_DIST_DESC] = "Lumiose mostra prédios de verdade só nos quarteirões perto do jogador; mais longe há modelos simples com janelas pintadas. 1x: como no jogo (cerca de 4 quarteirões de 25). 1.5x: até 9, 2x: até 16, 3x: a cidade toda. Valores maiores usam mais memória e podem custar quadros. Requer reiniciar o jogo.",
     [UI_MENU_COLOR] = "Cor",
     [UI_MENU_COLOR_PRESET] = "Perfil de cor",
     [UI_MENU_COLOR_PRESET_DESC] = "Define os quatro valores abaixo. Vívido: mais contraste e saturação, sombras um "
@@ -1395,7 +1434,10 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_FULL] = "Total",
     [UI_MENU_FRAMEGEN] = "Geração de quadros DLSS",
     [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS Frame Generation (RTX 40 e mais recentes): adiciona quadros intermediários para mais fluidez. "
-        "Precisa dos arquivos sl.*.dll e nvngx_dlssg.dll ao lado do exe (não incluídos). Vale após reiniciar. Desligado por padrão.",
+        "Precisa dos arquivos sl.*.dll e nvngx_dlssg.dll ao lado do exe (não incluídos). Liga e desliga sem reiniciar se o jogo começou com ela ou com a opção abaixo. Desligado por padrão.",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "não carregou, veja o log",
+    [UI_MENU_FG_PRELOAD] = "Geração de quadros sem reiniciar",
+    [UI_MENU_FG_PRELOAD_DESC] = "Carrega o módulo de geração da NVIDIA ao iniciar o jogo, mesmo com a geração desligada, para poder ligá-la depois neste menu. Sozinho não adiciona quadros. O custo em desempenho e memória ainda não foi medido. Desligado por padrão.",
     [UI_MENU_FXAA] = "Antisserrilhado do jogo (FXAA)",
     [UI_MENU_FXAA_DESC] = "A suavização de bordas FXAA do próprio jogo. Borra um pouco os detalhes finos; com o DLAA "
                           "ligado não é necessária.",
@@ -1410,6 +1452,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EXEFS_ON] = "Patches de código em uso: %d arquivos.",
     [UI_MENU_MODS_REPLACES_BUILTIN] = "Patches de código em uso: %d arquivos. Eles substituem o patch do próprio port "
                                       "%s, que fica desligado enquanto este mod está ligado.",
+    [UI_MENU_SEARCH_HINT] = "Buscar opções",
+    [UI_MENU_SEARCH_NONE] = "Nada encontrado",
+    [UI_MENU_SEARCH_TITLE] = "Buscar opções",
 };
 
 // Simplified Chinese: this row covers the software keyboard and the whole menu, so the menu and the overlay read Chinese
@@ -1550,8 +1595,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_HIGHFPS] = "超过 60 帧",
     [UI_MENU_HIGHFPS_DESC] = "实验功能。允许把帧率上限设为 90、120、144 或显示器刷新率。剧情场景仍为 60 帧。Z 酒店 202 房间和战斗开场在超过 60 帧时未经测试。",
     [UI_MENU_LADDER60] = "爬梯时 60 帧",
-    [UI_MENU_LADDER60_DESC] = "实验功能。超过 60 帧时可能从梯子顶端掉下；开启后爬梯期间保持 60 帧。尚未在真实梯子上测试。",
-    [UI_MENU_LADDER60_NEEDS] = "需要“超过 60 帧”",
+    [UI_MENU_LADDER60_DESC] = "实验功能。在 40、45 或超过 60 帧时可能从梯子顶端掉下；开启后爬梯期间保持 60 帧。尚未在真实梯子上测试。",
     [UI_MENU_SCENE_UPSCALER] = "用 FSR 3.1 替代 DLSS",
     [UI_MENU_SCENE_UPSCALER_DESC] = "实验功能。用 AMD FSR 3.1 代替 NVIDIA DLSS 处理 3D 画面，任何显卡可用（仅在 NVIDIA 上测试过）。场景分辨率随“屏幕”页的 DLSS 模式，且需开启 DLAA。",
     [UI_MENU_SCENE_UPSCALER_FSR3] = "FSR 3.1",
@@ -1597,6 +1641,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_AUDIO_CHANNELS] = "扬声器",
     [UI_MENU_AUDIO_CHANNELS_DESC] = "立体声或 5.1 环绕声输出。选择自动时，若 Windows 扬声器设置有六个或更多声道则使用 5.1。重启后生效。",
     [UI_MENU_CHANNELS_AUTO] = "自动", [UI_MENU_CHANNELS_STEREO] = "立体声", [UI_MENU_CHANNELS_51] = "5.1 环绕声",
+    [UI_MENU_PAD_BACKGROUND] = "后台使用手柄",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "其他程序的窗口在前面时，手柄仍然控制游戏。",
     [UI_MENU_MOTION] = "体感操作",
     [UI_MENU_MOTION_DESC] = "用手柄的陀螺仪瞄准。",
     [UI_MENU_RUMBLE_STRENGTH] = "振动强度",
@@ -1613,6 +1659,14 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
                                 "B 显示为 A、X 显示为 Y、Y 显示为 X），重启后生效。"
                                 "这些字母来自游戏文件，因此在“操作”中重映射过的按键，"
                                 "屏幕上仍显示原来的字母。",
+    [UI_MENU_PAD_LAYOUT_DESC_DIAMOND] = "哪个按键是 A。Nintendo：右侧按键，与 Switch 相同。Xbox：下方按键，"
+                                "与 Xbox 手柄上的标注一致（PlayStation 手柄上为叉键）。自动："
+                                "带 Nintendo 标注的手柄使用 Nintendo 布局，其他手柄使用 Xbox 布局。"
+                                "Xbox 按键提示：A 仍是右侧键，但游戏显示 Xbox 标注（A 显示为 B、"
+                                "B 显示为 A、X 显示为 Y、Y 显示为 X），重启后生效。"
+                                "这些字母来自游戏文件，因此在“操作”中重映射过的按键，"
+                                "屏幕上仍显示原来的字母。"
+        "\n\n战斗中的招式菱形要重启后才会改变。",
     [UI_MENU_PAD_LAYOUT_AUTO] = "自动",
     [UI_MENU_PAD_LAYOUT_NINTENDO] = "Nintendo（A 在右）",
     [UI_MENU_PAD_LAYOUT_XBOX] = "Xbox（A 在下）",
@@ -1900,6 +1954,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_ANISO_GAME] = "游戏",
     [UI_MENU_PROP_DIST] = "小物件显示距离",
     [UI_MENU_PROP_DIST_DESC] = "石头、罐子等小物件在离玩家更远处出现（游戏本身约 70 米）。1x：与游戏相同。数值越高可能帧率越低、占用内存越多。更改后需重启游戏。",
+    [UI_MENU_BUILDING_DIST] = "精细建筑显示距离",
+    [UI_MENU_BUILDING_DIST_DESC] = "密阿雷市只在玩家附近的街区显示真实建筑，更远处是画着窗户的简易模型。1x：与游戏相同（25 个街区中约 4 个）。1.5x：最多 9 个，2x：最多 16 个，3x：整座城市。数值越高占用内存越多，帧率可能降低。更改后需重启游戏。",
     [UI_MENU_HDR_GROUP] = "HDR",
     [UI_MENU_HDR] = "HDR 输出",
     [UI_MENU_HDR_DESC] = "在 HDR 显示器上呈现明亮的高光。需要在 Windows 中开启 HDR（“使用 HDR”），或使用带色彩管理的 Wayland 合成器；否则画面保持 "
@@ -1966,7 +2022,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_CHARS_FULL] = "强",
     [UI_MENU_FRAMEGEN] = "DLSS 帧生成",
     [UI_MENU_FRAMEGEN_DESC] = "NVIDIA DLSS 帧生成（RTX 40 系列及更新型号）：插入生成的中间帧，使运动更流畅。"
-        "需要 exe 旁的 sl.*.dll 与 nvngx_dlssg.dll（不随附）。重启后生效。默认关闭。",
+        "需要 exe 旁的 sl.*.dll 与 nvngx_dlssg.dll（不随附）。如果游戏启动时已开启帧生成或下面的选项，可以不重启直接开关。默认关闭。",
+    [UI_MENU_FRAMEGEN_UNAVAILABLE] = "加载失败，原因见日志",
+    [UI_MENU_FG_PRELOAD] = "无需重启即可开启帧生成",
+    [UI_MENU_FG_PRELOAD_DESC] = "游戏启动时加载 NVIDIA 帧生成模块，即使帧生成处于关闭状态，以便之后在此菜单中开启。它本身不增加帧数。对性能和内存的影响尚未测量。默认关闭。",
     [UI_MENU_FXAA] = "游戏抗锯齿（FXAA）",
     [UI_MENU_FXAA_DESC] = "游戏自身的 FXAA 边缘平滑。会让细节略微模糊；开启 DLAA 时不需要。",
     [UI_MENU_MODS_REBUILD] = "立即重新构建游戏",
@@ -1975,6 +2034,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_MODS_EXEFS_OTHER] = "它的代码补丁（exefs）是为其他游戏版本制作的。",
     [UI_MENU_MODS_EXEFS_ON] = "正在使用的代码补丁：%d 个文件。",
     [UI_MENU_MODS_REPLACES_BUILTIN] = "正在使用的代码补丁：%d 个文件。它们取代本移植自带的补丁 %s，此模组开启时该补丁保持关闭。",
+    [UI_MENU_SEARCH_HINT] = "搜索设置",
+    [UI_MENU_SEARCH_NONE] = "未找到任何内容",
+    [UI_MENU_SEARCH_TITLE] = "搜索设置",
 };
 
 #define SWKBD_ONLY(name, ...) static const char *const name[UI_TEXT_COUNT] = {SWKBD(__VA_ARGS__)}

@@ -9,6 +9,8 @@
 #include "slots.hpp"
 #include "za_check.hpp"
 
+#include "../lang.hpp"
+
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -89,7 +91,7 @@ bool save_tx_recover(const fs::path &profile, const fs::path &rescue_dir, std::s
         std::ifstream in(jp, std::ios::binary);
         std::string line;
         if (!std::getline(in, line) || line != "lumen-save-import 1")
-            return fail("журнал импорта повреждён: " + jp.u8string());
+            return fail(tr("журнал импорта повреждён: ", "the import journal is damaged: ") + jp.u8string());
         while (std::getline(in, line)) {
             const size_t eq = line.find('=');
             if (eq != std::string::npos) j[line.substr(0, eq)] = line.substr(eq + 1);
@@ -99,7 +101,7 @@ bool save_tx_recover(const fs::path &profile, const fs::path &rescue_dir, std::s
     // Names are rebuilt from the profile, never taken as paths from the file.
     auto plain = [](const std::string &s) { return !s.empty() && s.find_first_of("/\\:.") == std::string::npos; };
     if (!plain(uid) || !plain(token) || (state != "staging" && state != "swapping"))
-        return fail("журнал импорта повреждён: " + jp.u8string());
+        return fail(tr("журнал импорта повреждён: ", "the import journal is damaged: ") + jp.u8string());
     const fs::path root = profile / "save", target = root / uid, staging = root / (".import-" + token), old = root / (".old-" + token);
     std::string said, why;
 
@@ -110,33 +112,41 @@ bool save_tx_recover(const fs::path &profile, const fs::path &rescue_dir, std::s
                 // The new save never moved in. The game may have run since and made an empty (or a new) folder.
                 if (!empty_or_absent(target)) {
                     fs::create_directories(rescue_dir, ec);
-                    if (!move_dir(old, rescue_dir / uid, &why)) return fail("не удалось убрать прежнее сохранение в backup: " + why);
-                    said = "Импорт был прерван, после этого игра записала новое сохранение; прежнее перенесено в " + rescue_dir.u8string();
+                    if (!move_dir(old, rescue_dir / uid, &why)) return fail(tr("не удалось убрать прежнее сохранение в backup: ",
+                "could not move the previous save to backup: ") + why);
+                    said = tr("Импорт был прерван, после этого игра записала новое сохранение; прежнее перенесено в ",
+                "The import was interrupted and the game then wrote a new save; the previous one was moved to ") + rescue_dir.u8string();
                     installed = true;
                 } else {
                     fs::remove(target, ec);
-                    if (!move_dir(old, target, &why)) return fail("не удалось вернуть прежнее сохранение из " + old.u8string() + ": " + why);
-                    said = "Импорт был прерван: прежнее сохранение возвращено.";
+                    if (!move_dir(old, target, &why)) return fail(tr("не удалось вернуть прежнее сохранение из ",
+                "could not restore the previous save from ") + old.u8string() + ": " + why);
+                    said = tr("Импорт был прерван: прежнее сохранение возвращено.",
+                "The import was interrupted: the previous save was restored.");
                 }
             } else if (!present(target)) {
-                if (!move_dir(old, target, &why)) return fail("не удалось вернуть прежнее сохранение из " + old.u8string() + ": " + why);
-                said = "Импорт был прерван: прежнее сохранение возвращено.";
+                if (!move_dir(old, target, &why)) return fail(tr("не удалось вернуть прежнее сохранение из ",
+                "could not restore the previous save from ") + old.u8string() + ": " + why);
+                said = tr("Импорт был прерван: прежнее сохранение возвращено.",
+                "The import was interrupted: the previous save was restored.");
             } else {
                 // Moved in; only the cleanup is left. The verified backup holds the old save as well.
                 if (za_check_main(target / "main").ok) {
                     fs::remove_all(old, ec);
-                    said = "Прерванный импорт завершён.";
+                    said = tr("Прерванный импорт завершён.", "The interrupted import was finished.");
                 } else {
                     fs::create_directories(rescue_dir, ec);
                     if (!move_dir(target, rescue_dir / uid, &why) || !move_dir(old, target, &why))
-                        return fail("не удалось откатить прерванный импорт: " + why);
-                    said = "Импорт был прерван: прежнее сохранение возвращено.";
+                        return fail(tr("не удалось откатить прерванный импорт: ",
+                "could not roll back the interrupted import: ") + why);
+                    said = tr("Импорт был прерван: прежнее сохранение возвращено.",
+                "The import was interrupted: the previous save was restored.");
                 }
                 installed = true;
             }
         } else if (!present(staging) && !empty_or_absent(target)) {
             installed = true;   // there was no old save and the new one is in place
-            said = "Прерванный импорт завершён.";
+            said = tr("Прерванный импорт завершён.", "The interrupted import was finished.");
         }
     }
     fs::remove_all(staging, ec);
@@ -146,9 +156,10 @@ bool save_tx_recover(const fs::path &profile, const fs::path &rescue_dir, std::s
         fs::remove(target, ec);
         fs::remove(profile / "account.uid", ec);
     }
-    if (said.empty()) said = "Импорт был прерван до замены: сохранение слота не менялось.";
+    if (said.empty()) said = tr("Импорт был прерван до замены: сохранение слота не менялось.",
+                "The import was interrupted before the replacement: the slot's save was not changed.");
     fs::remove(jp, ec);
-    if (ec) return fail("не удалось удалить журнал импорта: " + jp.u8string());
+    if (ec) return fail(tr("не удалось удалить журнал импорта: ", "could not delete the import journal: ") + jp.u8string());
     if (note) *note = said;
     return true;
 }
@@ -160,23 +171,27 @@ bool save_tx_install(const fs::path &profile, const fs::path &source, const fs::
         return false;
     };
     std::error_code ec;
-    if (present(journal_path(profile))) return fail("остался незавершённый импорт: перезапустите лаунчер");
+    if (present(journal_path(profile))) return fail(tr("остался незавершённый импорт: перезапустите лаунчер",
+                "an unfinished import remains: restart the launcher"));
 
     std::string uid = save_dir_name(profile);
     const bool new_uid = uid.empty();
-    if (new_uid && present(profile / "account.uid")) return fail("файл account.uid в слоте повреждён");
+    if (new_uid && present(profile / "account.uid")) return fail(tr("файл account.uid в слоте повреждён",
+                "the slot's account.uid file is damaged"));
 
     const fs::path root = profile / "save";
     fs::create_directories(root, ec);
-    if (ec) return fail("не удалось создать папку " + root.u8string());
+    if (ec) return fail(tr("не удалось создать папку ", "could not create folder ") + root.u8string());
     if (is_link(root) || (!uid.empty() && is_link(root / uid)))
-        return fail("папка сохранения слота является ссылкой (symlink или junction), импорт в неё запрещён");
+        return fail(tr("папка сохранения слота является ссылкой (symlink или junction), импорт в неё запрещён",
+                "the slot's save folder is a link (symlink or junction), importing into it is not allowed"));
 
     // Backup of the current save, verified, before anything in the slot changes.
     std::string why;
     if (!uid.empty() && fs::is_directory(root / uid, ec) && !fs::is_empty(root / uid, ec)) {
         if (!copy_save_tree(root / uid, backup_dir / "save" / uid, &why))
-            return fail("резервная копия не получилась, слот не изменён: " + why);
+            return fail(tr("резервная копия не получилась, слот не изменён: ",
+                "the backup failed, the slot was not changed: ") + why);
     }
 
     std::map<std::string, std::string> j;
@@ -185,14 +200,15 @@ bool save_tx_install(const fs::path &profile, const fs::path &source, const fs::
         const fs::path scratch = profile / (".uid-" + token);
         if (!create_account_uid(scratch, &why)) return fail(why);
         uid = save_dir_name(scratch);
-        if (uid.empty()) return fail("не удалось создать account.uid");
+        if (uid.empty()) return fail(tr("не удалось создать account.uid", "could not create account.uid"));
     }
     const fs::path target = root / uid, staging = root / (".import-" + token), old = root / (".old-" + token);
     j["state"] = "staging";
     j["uid"] = uid;
     j["token"] = token;
     j["new_uid"] = new_uid ? "1" : "0";
-    if (!journal_write(profile, j)) return fail("не удалось записать журнал импорта, слот не изменён");
+    if (!journal_write(profile, j)) return fail(tr("не удалось записать журнал импорта, слот не изменён",
+                "could not write the import journal, the slot was not changed"));
 
     auto undo = [&](const std::string &m) {
         std::string n, e;
@@ -203,19 +219,24 @@ bool save_tx_install(const fs::path &profile, const fs::path &source, const fs::
         fs::rename(profile / (".uid-" + token) / "account.uid", profile / "account.uid", ec);
         std::error_code e2;
         fs::remove(profile / (".uid-" + token), e2);
-        if (ec) return undo("не удалось создать account.uid");
+        if (ec) return undo(tr("не удалось создать account.uid", "could not create account.uid"));
     }
     if (save_tx_crash_after == 1) return fail("crash 1");
 
-    if (!copy_save_tree(source, staging, &why)) return undo("не удалось подготовить новое сохранение, слот не изменён: " + why);
-    if (!za_check_main(staging / "main").ok) return undo("подготовленная копия не прошла проверку, слот не изменён");
+    if (!copy_save_tree(source, staging, &why)) return undo(tr("не удалось подготовить новое сохранение, слот не изменён: ",
+                "could not prepare the new save, the slot was not changed: ") + why);
+    if (!za_check_main(staging / "main").ok) return undo(tr("подготовленная копия не прошла проверку, слот не изменён",
+                "the prepared copy failed the check, the slot was not changed"));
     if (save_tx_crash_after == 2) return fail("crash 2");
 
     j["state"] = "swapping";
-    if (!journal_write(profile, j)) return undo("не удалось записать журнал импорта, слот не изменён");
-    if (present(target) && !move_dir(target, old, &why)) return undo("не удалось убрать текущее сохранение: " + why);
+    if (!journal_write(profile, j)) return undo(tr("не удалось записать журнал импорта, слот не изменён",
+                "could not write the import journal, the slot was not changed"));
+    if (present(target) && !move_dir(target, old, &why)) return undo(tr("не удалось убрать текущее сохранение: ",
+                "could not move the current save away: ") + why);
     if (save_tx_crash_after == 3) return fail("crash 3");
-    if (!move_dir(staging, target, &why)) return undo("не удалось поставить новое сохранение: " + why);
+    if (!move_dir(staging, target, &why)) return undo(tr("не удалось поставить новое сохранение: ",
+                "could not put the new save in place: ") + why);
     if (save_tx_crash_after == 4) return fail("crash 4");
 
     fs::remove_all(old, ec);   // the verified backup keeps it

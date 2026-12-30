@@ -7,6 +7,8 @@
 
 #include "za_check.hpp"
 
+#include "../lang.hpp"
+
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -78,23 +80,27 @@ bool list_save_files(const fs::path &root, std::vector<TreeEntry> *out, std::str
             const fs::path p = it->path();
             const std::string name = p.filename().u8string();
             const std::string rel = d.second.empty() ? name : d.second + "/" + name;
-            if (++seen > 4000) return fail("в папке сохранения слишком много файлов");
-            if (is_link(p)) return fail("в папке сохранения есть ссылка (symlink или junction): " + rel);
+            if (++seen > 4000) return fail(tr("в папке сохранения слишком много файлов",
+                "the save folder has too many files"));
+            if (is_link(p)) return fail(tr("в папке сохранения есть ссылка (symlink или junction): ",
+                "the save folder contains a link (symlink or junction): ") + rel);
             std::error_code e2;
             if (it->is_directory(e2)) {
-                if (std::count(rel.begin(), rel.end(), '/') >= 8) return fail("слишком глубокая вложенность папок: " + rel);
+                if (std::count(rel.begin(), rel.end(), '/') >= 8) return fail(tr("слишком глубокая вложенность папок: ",
+                "folders are nested too deeply: ") + rel);
                 dirs.push_back({p, rel});
             } else if (it->is_regular_file(e2)) {
                 if (service_file(name)) continue;
                 const uint64_t size = it->file_size(e2);
-                if (e2) return fail("не читается файл: " + rel);
+                if (e2) return fail(tr("не читается файл: ", "cannot read file: ") + rel);
                 total += size;
                 if (total > ((uint64_t)256 << 20) || out->size() >= 2000)
-                    return fail("папка слишком большая для сохранения (больше 256 МБ или 2000 файлов)");
+                    return fail(tr("папка слишком большая для сохранения (больше 256 МБ или 2000 файлов)",
+                "the folder is too large for a save (more than 256 MB or 2000 files)"));
                 out->push_back({rel, p, size});
             }
         }
-        if (ec) return fail("не читается папка: " + d.first.u8string() + " (" + ec.message() + ")");
+        if (ec) return fail(tr("не читается папка: ", "cannot read folder: ") + d.first.u8string() + " (" + ec.message() + ")");
     }
     std::sort(out->begin(), out->end(), [](const TreeEntry &a, const TreeEntry &b) { return a.rel < b.rel; });
     return true;
@@ -106,7 +112,7 @@ bool copy_save_tree(const fs::path &src, const fs::path &dst, std::string *err) 
     std::error_code ec;
     fs::create_directories(dst, ec);
     if (ec) {
-        if (err) *err = "не удалось создать папку " + dst.u8string();
+        if (err) *err = tr("не удалось создать папку ", "could not create folder ") + dst.u8string();
         return false;
     }
     for (const TreeEntry &f : files) {
@@ -117,7 +123,8 @@ bool copy_save_tree(const fs::path &src, const fs::path &dst, std::string *err) 
         std::error_code pe;
         fs::permissions(to, fs::perms::owner_write, fs::perm_options::add, pe);
         if (ec || !flush_file(to) || !file_sha256(f.abs, &a) || !file_sha256(to, &b) || a != b) {
-            if (err) *err = "копия не совпала с оригиналом или не записалась: " + f.rel;
+            if (err) *err = tr("копия не совпала с оригиналом или не записалась: ",
+                "the copy does not match the original or was not written: ") + f.rel;
             return false;
         }
     }

@@ -45,6 +45,9 @@ TOKEN_RE = re.compile(
     r'(ghp_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9_\-]{20,}|'
     r'(?i:(token|key|secret|password)\s*[=:]\s*)[A-Za-z0-9+/_\-]{16,})'
 )
+EMAIL_RE = re.compile(r"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}")
+# Known[] says a key exists, not that its value is safe to share: these hold text the player typed or a name of theirs.
+PRIVATE_CONFIG_KEYS = {'SWKBD_ANSWER'}
 UNC_RE = re.compile(r'\\\\[^\\\s"]+\\[^\\\s"]+')
 DRIVE_USER_RE = re.compile(r'(?i)([A-Z]:[\\/]+Users[\\/]+)[^\\/\s"]+')
 
@@ -75,6 +78,7 @@ def user_names() -> list[str]:
 
 def scrub_text(text: str, root: Path, extra: list[str]) -> str:
     """Replace the user name, profile path, install folder, UNC shares and tokens in text."""
+    text = EMAIL_RE.sub('<email>', text)   # first: a user name inside an address would break the match
     replacements: list[tuple[str, str]] = []
     for var in ('USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP'):
         value = os.environ.get(var)
@@ -128,8 +132,9 @@ def read_tail(path: Path, limit: int) -> bytes:
     size = path.stat().st_size
     with path.open('rb') as f:
         if size > limit:
-            f.seek(size - limit)
-            return b'[... log cut to last %d bytes ...]\n' % limit + f.read()
+            note = b'[... log cut to last %d bytes ...]\n' % limit
+            f.seek(size - limit + len(note))   # the note counts toward the limit quality_check() applies
+            return note + f.read()
         return f.read()
 
 
@@ -151,6 +156,14 @@ def allowed_config_keys(cfg_c: Path | None) -> set[str]:
     return set(re.findall(r'"([A-Z0-9_]+)"', body))
 
 
+def default_cfg_c() -> Path:
+    """The key list when --cfg-c is not given: the copy a release ships beside this script (tools/make_release.py),
+    or runtime/cfg.c of a source checkout."""
+    here = Path(__file__).resolve().parent
+    shipped = here / 'config-keys.txt'
+    return shipped if shipped.is_file() else here.parent / 'runtime' / 'cfg.c'
+
+
 def config_summary(ini: Path, allowed: set[str]) -> dict:
     """Only allowlisted keys; values that look like paths become <path>; everything else is dropped."""
     out: dict[str, str] = {}
@@ -169,7 +182,9 @@ def config_summary(ini: Path, allowed: set[str]) -> dict:
             key_up = key_up.split('_', 1)[1]
         if key_up not in allowed:
             continue
-        if re.search(r'[:\\/]', value):
+        if key_up in PRIVATE_CONFIG_KEYS:
+            value = '<redacted>'
+        elif key_up.endswith('_DIR') or re.search(r'[:\\/]', value):   # a relative folder has no separator
             value = '<path>'
         out[key_up] = value[:200]
     return dict(sorted(out.items()))
@@ -274,7 +289,7 @@ def quality_check(files: dict[str, bytes], extra: list[str]) -> list[str]:
     return problems
 
 
-PLACEHOLDER_RE = re.compile(r'<(?:userprofile|localappdata|appdata|temp|tmp|install|user|unc|token)>')
+PLACEHOLDER_RE = re.compile(r'<(?:userprofile|localappdata|appdata|temp|tmp|install|user|unc|token|email|redacted)>')
 
 
 def contains_user_text(text: str, extra: list[str]) -> bool:
@@ -304,7 +319,10 @@ def build(session: Path, root: Path, level: str, out: Path, cfg_c: Path | None,
         if name.endswith(('.dmp', '.bin')):
             files[name] = data          # binary: checked and dropped, never edited
         else:
-            files[name] = scrub_text(decode(data), root, extra).encode('utf-8')
+            text = scrub_text(decode(data), root, extra).encode('utf-8')
+            if name.startswith('logs/'):   # bytes that are not UTF-8, or scrubbing, can make the tail longer
+                text = text[-LIMITS['log']:]
+            files[name] = text
     files['report.txt'] = scrub_text(make_report_txt(status), root, extra).encode('utf-8')
 
     problems = quality_check(files, extra)
@@ -388,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.list_only and args.out is None:
             raise ReportError('--out is required unless --list-only')
         result = build(args.session, args.root, args.level, args.out or Path('.'),
-                       args.cfg_c, args.extra_name, args.list_only)
+                       args.cfg_c or default_cfg_c(), args.extra_name, args.list_only)
         if args.prune:
             prune(args.prune)
     except (ReportError, OSError, json.JSONDecodeError) as e:

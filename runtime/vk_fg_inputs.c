@@ -67,16 +67,32 @@ static struct {                  // the present thread
     FgFrame dumpf;
 } P = {.slot = -1, .dump_at = -2};
 
-int vk_fg_inputs_on(void) {
-    static int on = -1;
-    if (on < 0) {
-        on = rt_knob("FG_INPUTS", "0") != 0 || (slfg_requested() >= 2 && slfg_active());   // frame generation (vk_slfg.cpp) lives on these copies
+// Frame generation is switched while the game runs: the replay takes the change between two frames
+// (vk_fg_inputs_frame_end), so one frame is never half with inputs and half without.
+static int g_on = -1;
+
+static int wanted(void) {
+    static int knob = -1;
+    if (knob < 0) knob = rt_knob("FG_INPUTS", "0") != 0;
+    return knob || (slfg_requested() >= 2 && slfg_active());   // frame generation (vk_slfg.cpp) lives on these copies
+}
+
+static void update_on(void) {
+    int was = __atomic_load_n(&g_on, __ATOMIC_ACQUIRE), on = wanted();
+    if (on != was) {
+        __atomic_store_n(&g_on, on, __ATOMIC_RELEASE);
         if (on)
             rt_log("fg inputs: on (TOTK_FG_INPUTS=1): depth, motion vectors, camera and the HUD-less picture are copied "
                    "each frame for frame generation; the picture on screen is unchanged%s",
                    rt_knob("FG_INPUTS_SHOW", "0") ? ", except TOTK_FG_INPUTS_SHOW=1 shows the HUD-less picture" : "");
+        else if (was > 0)
+            rt_log("fg inputs: off (frame generation turned off)");
     }
-    return on;
+}
+
+int vk_fg_inputs_on(void) {
+    if (__atomic_load_n(&g_on, __ATOMIC_ACQUIRE) < 0) update_on();
+    return __atomic_load_n(&g_on, __ATOMIC_ACQUIRE);
 }
 
 static void full_barrier(VkCommandBuffer cb) {
@@ -256,7 +272,10 @@ int vk_fg_inputs_hudless_now(VkCommandBuffer cb, const FgSrc *t) {
 }
 
 int vk_fg_inputs_frame_end(void) {
-    if (!vk_fg_inputs_on()) return -1;
+    if (!vk_fg_inputs_on()) {
+        update_on();   // from the next frame
+        return -1;
+    }
     int out = -1;
     W.frames++;
     if (W.scene) {
@@ -274,12 +293,13 @@ int vk_fg_inputs_frame_end(void) {
         rt_log("fg inputs: %llu frames, %llu with the scene's inputs, %llu with a HUD-less picture",
                (unsigned long long)W.frames, (unsigned long long)W.scenes, (unsigned long long)W.huds);
     W.scene = W.hud_done = W.aa_seen = W.aa_hdr = W.cam = W.prev_ok = 0;
+    update_on();
     return out;
 }
 
 // ---------------------------------------------------------------- the present
 
-const FgFrame *vk_fg_inputs_current(void) { return vk_fg_inputs_on() && P.have ? &P.cur : NULL; }
+const FgFrame *vk_fg_inputs_current(void) { return P.have ? &P.cur : NULL; }
 
 static int window_reason(int bit, const char *why) {
     if (!(P.said & (1u << bit))) {
@@ -367,7 +387,7 @@ static void dump_record(VkCommandBuffer cb) {
 
 void vk_fg_inputs_present(VkCommandBuffer cb, VkImage dst, uint32_t sw, uint32_t sh, const int rect[4], const int to[4],
                           VkExtent2D ext, VkFormat sc_fmt, int graded, int fsr) {
-    if (!vk_fg_inputs_on()) return;
+    if (P.slot < 0 && !vk_fg_inputs_on()) return;
     P.have = 1;
     if (P.slot < 0) {   // no scene this frame
         memset(&P.cur, 0, sizeof P.cur);

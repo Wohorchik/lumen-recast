@@ -8,7 +8,7 @@ RomFS out of the player's NSP/NSZ (or a combined package that holds it), checks 
 levels, and writes its files to GAME_FOLDER/aoc/0100f43008c45002/, where runtime/aoc.c looks. Nothing is generated:
 without the player's file there is no DLC.
 
-Errors (DlcError.kind), each with a fixed Russian line for the launcher (DlcError.player):
+Errors (DlcError.kind), each with a fixed line for the launcher (Russian and English) (DlcError.player):
   missing   a file is not there
   not_dlc   the file holds no Mega Dimension data (another DLC, the game itself, or a damaged file)
   no_ticket the DLC NCA is rights-managed and the file carries no common ticket for it
@@ -37,13 +37,25 @@ KEYFILE = 'keyfile.dat'
 DATA_TYPES = (4, 5)          # NCA content type: Data, PublicData
 MAX_ROMFS = 64 * 2**20       # the official RomFS is 604 bytes; anything this large is not the licence package
 
+def tr(ru, en):
+    """The player's text in the launcher's language: it passes LUMEN_UI_LANG (launcher.cpp, prepare_start)."""
+    return en if os.environ.get('LUMEN_UI_LANG') == 'en' else ru
+
+
 PLAYER = {
-    'missing': 'Файл DLC не найден. Укажите файл DLC Mega Dimension (.nsp или .nsz) ещё раз.',
-    'not_dlc': 'Это не DLC Mega Dimension или файл повреждён. Нужен дамп DLC для Pokémon Legends: Z-A '
-               '(0100F43008C45002).',
-    'no_ticket': 'В файле DLC нет тикета. Снимите DLC с консоли вместе с тикетом (common ticket) и укажите его ещё раз.',
-    'keys': 'В prod.keys не хватает ключа для этого DLC. Снимите ключи с консоли с прошивкой не старше игры.',
-    'bad': 'Файл DLC повреждён: проверка не прошла. Снимите DLC с консоли ещё раз.',
+    'missing': ('Файл DLC не найден. Укажите файл DLC Mega Dimension (.nsp или .nsz) ещё раз.',
+                'The DLC file was not found. Pick the Mega Dimension DLC file (.nsp or .nsz) again.'),
+    'not_dlc': ('Это не DLC Mega Dimension или файл повреждён. Нужен дамп DLC для Pokémon Legends: Z-A '
+                '(0100F43008C45002).',
+                'This is not the Mega Dimension DLC, or the file is damaged. A dump of the DLC for Pokémon Legends: Z-A '
+                '(0100F43008C45002) is needed.'),
+    'no_ticket': ('В файле DLC нет тикета. Снимите DLC с консоли вместе с тикетом (common ticket) и укажите его ещё раз.',
+                  'The DLC file has no ticket. Dump the DLC from your console with its ticket (common ticket) and pick it '
+                  'again.'),
+    'keys': ('В prod.keys не хватает ключа для этого DLC. Снимите ключи с консоли с прошивкой не старше игры.',
+             'prod.keys lacks the key for this DLC. Dump the keys from a console whose firmware is no older than the game.'),
+    'bad': ('Файл DLC повреждён: проверка не прошла. Снимите DLC с консоли ещё раз.',
+            'The DLC file is damaged: verification failed. Dump the DLC from your console again.'),
 }
 
 
@@ -51,7 +63,7 @@ class DlcError(Exception):
     def __init__(self, kind, why):
         super().__init__(why)
         self.kind = kind
-        self.player = PLAYER[kind]
+        self.player = tr(*PLAYER[kind])
 
 
 def target_folder(out):

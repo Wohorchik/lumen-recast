@@ -99,6 +99,7 @@ int gfx_shader_stage(const GfxShader *s) { (void)s; return GFX_STAGE_CS; }
 int gfx_shader_resources(const GfxShader *s, int kind, const GfxShaderRes **res) { (void)s, (void)kind; *res = NULL; return 0; }
 void gfx_shader_local_size(const GfxShader *s, uint32_t local[3]) { (void)s; local[0] = local[1] = local[2] = 1; }
 void gfx_shader_record_flush(int force) { (void)force; }
+int gfx_shader_write_drain(uint32_t max_ms) { (void)max_ms; return 1; }
 uint64_t kern_now_ns(void) { return plat_now_ns(); }
 GfxStats gfx_counters;
 unsigned rt_trace;

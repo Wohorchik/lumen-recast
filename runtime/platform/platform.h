@@ -52,6 +52,12 @@ int plat_intr_stop(PlatIntr *t, uint64_t *rip, uint64_t *rsp);
 // on where it stopped).
 int plat_intr_resume(PlatIntr *t, uint64_t to);
 
+// The host call stack of every other thread of the process (kernel.c's hang report): its id, its name ("" when it has
+// none) and the addresses in it, innermost first. Each thread is stopped only while its registers and stack are copied,
+// which takes no lock, and unwound afterwards. No thread is reported on Linux.
+typedef void (*PlatStackFn)(uint32_t tid, const char *name, const uint64_t *pc, int n, void *arg);
+void plat_thread_stacks(PlatStackFn fn, void *arg);
+
 // Fibers: execution contexts with stacks of their own that threads switch between; a fiber may resume on another
 // thread. Each switch keeps the callee-saved registers and the floating-point control state.
 typedef struct PlatFiber PlatFiber;
@@ -272,6 +278,7 @@ void plat_aligned_free(void *p);
 _Noreturn void plat_exit(int code);       // ends the process at once: other threads stop, no atexit handlers run
 int plat_setenv(const char *name, const char *value);    // value NULL removes it; 1 on success
 uint32_t plat_process_id(void);
+int plat_process_alive(uint32_t pid);                    // 1 while a process with this id runs
 // CPU time of the process since it started (user and kernel), and wall time since it started, in ns; 0 when unknown.
 uint64_t plat_process_cpu_ns(void);
 uint64_t plat_process_uptime_ns(void);
@@ -448,6 +455,8 @@ void plat_commit_info(double *proc_mb, double *used_mb, double *limit_mb);
 // This process's memory in bytes: resident (the working set) and private (Windows: committed private bytes; Linux: the
 // resident anonymous pages). 0 when unknown.
 void plat_process_memory(uint64_t *resident, uint64_t *private_bytes);
+// Running totals of this process: CPU time of all its threads and the bytes its reads returned. 0 when unknown.
+void plat_process_usage(uint64_t *cpu_ns, uint64_t *read_bytes);
 // Private commit and working set of this process and every process started under it (the shader translators): the cost
 // of one copy of the game. Returns the number of processes counted (at most cap are written to out).
 typedef struct {

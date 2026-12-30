@@ -385,8 +385,9 @@ def runtime_sources(skip=()):
 
 def install_stamp(out, runtime_lib):
     """Write obj/runtime/inputs.sha256, one hash over the runtime library, the INSTALL_SIDE sources and every runtime
-    header, and return its path. The release zip dates every file 1980-01-01 (make_release.py write_zip), so a new
-    release extracted over an old Setup folder has sources and a library older than the objects and the lumen.exe the
+    header, and return its path. Release zips up to 0.3.13 dated every file 1980-01-01, and a zip's dates are those of
+    its build, not of the unpacking (make_release.py write_zip), so a new release extracted over an old Setup folder
+    can have sources and a library older than the objects and the lumen.exe the
     last install left there. Ninja compares mtimes only: it kept the old install-side objects and linked them with the
     new library (undefined symbols), or skipped the link and kept the old lumen.exe. The install-side objects and the
     link depend on this file, which is rewritten only when the hash changes, so new contents rebuild them whatever the
@@ -476,6 +477,14 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
     imgui = cmd_path(RUNTIME / 'third_party' / 'imgui')
     rt_inc = f'{inc} -I {cmd_path(out)} -I {vma} -I {imgui}'   # romfs_config.h, vk_mem_alloc.h (+ deps headers), imgui.h
     libs = [f'-L {cmd_path(DEPS / "lib")}'] + (LLVM_LINK_LIBS if WIN else LINK_LIBS) if DEPS else LINK_LIBS
+    # The released runtime library carries file names (__FILE__, debug info): none of them names a folder of the
+    # builder's PC.
+    prefix_maps = []
+    if make_lib:
+        for folder, name in ((RUNTIME.parent, 'lumen'), (out, 'build'), (gen, 'gen'), (DEPS, 'deps'),
+                             (CLANG.parent.parent, 'llvm')):
+            if folder:
+                prefix_maps.append(cmd_arg(f'-ffile-prefix-map={Path(folder).as_posix()}={name}'))
     # A compiler cache (sccache) may front clang: every lift rewrites the generated chunks with the same contents, so
     # the cached objects save the compile step on the next build.
     cache = f'{cmd_arg(os.environ["SCCACHE"])} ' if os.environ.get('SCCACHE') else ''
@@ -485,7 +494,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
         f'builddir = {ninja_path(out)}',
         f'cc = {cache}{cmd_arg(CLANG.as_posix())}',
         f'genflags = {" ".join(GEN_FLAGS)} {inc}',
-        f'rtflags = {" ".join(RT_FLAGS)} {rt_inc}',
+        f'rtflags = {" ".join(RT_FLAGS + prefix_maps)} {rt_inc}',
         f'ldflags = {" ".join(LINK_FLAGS)}',
         f'libs = {" ".join(libs)}',
         '',

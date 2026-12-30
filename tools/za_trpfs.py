@@ -50,13 +50,14 @@ class FB:
 
 class Trpfs:
     def __init__(self, romfs_bin, index_json):
-        idx = json.load(open(index_json))
+        with open(index_json, encoding='utf-8-sig') as f:
+            idx = json.load(f)
         ent = {e['path']: e for e in idx['files']}
         self.f = open(romfs_bin, 'rb')
         self.base = ent['arc/data.trpfs']['offset']
         fd = ent['arc/data.trpfd']
         self.f.seek(fd['offset'])
-        d = FB(self.f.read(fd['size']))
+        d = self.fd = FB(self.f.read(fd['size']))
         t = d.root()
         s, n = d.vec(d.field(t, 1))
         self.names = []
@@ -79,6 +80,21 @@ class Trpfs:
         s, n = x.vec(x.field(t, 1))
         offs = struct.unpack_from('<%dQ' % n, x.d, s)
         self.off = dict(zip(hashes, offs))
+
+    def packs_of(self, hashes):
+        """file hash -> pack index, for those of `hashes` the game lists (data.trpfd)."""
+        d = self.fd
+        t = d.root()
+        s, n = d.vec(d.field(t, 0))
+        every = struct.unpack_from('<%dQ' % n, d.d, s)
+        info, _ = d.vec(d.field(t, 2))
+        out = {}
+        for k, h in enumerate(every):
+            if h in hashes:
+                e = info + 4 * k
+                pack = d.field(e + d.u32(e), 0)
+                out[h] = struct.unpack_from('<Q', d.d, pack)[0] if pack else 0
+        return out
 
     def pack_offset(self, name):
         return self.off[fnv64(name)]

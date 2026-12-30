@@ -412,26 +412,36 @@ static int image2d(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage, 
 // thread (vk_dlaa_swap_view goes into replay descriptors), which a device wait does not cover: they go through the
 // deferred frees, stamped with that recording's value. The DLSS feature is kept here with the same value and released
 // once the GPU has passed it (idea: Hexveil404/PokeZ-ARecomp e35fdae, MIT).
-static struct { NgxHandle *feat; uint64_t fence; } retired[16];
+typedef struct { NgxHandle *feat; uint64_t fence; } RetiredFeature;
+static RetiredFeature initial_retired[16], *retired = initial_retired;
+static size_t retired_cap = 16;
 static int nretired;   // retired[] and this: only the recording thread (under the submit lock) touches them
 static void release_retired(void) {
     if (!nretired) return;
     uint64_t done = vk_sync_fence_done();
-    for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
+    for (size_t i = 0; i < retired_cap; i++)
         if (retired[i].feat && retired[i].fence <= done) N.release(retired[i].feat), retired[i].feat = NULL, nretired--;
 }
 static void retire_feature(NgxHandle *feat) {
     uint64_t fence = vk_exec_recording_fence();
     if (!fence) fence = vk_sync_issued() + 1;
     for (int pass = 0; pass < 2; pass++) {
-        for (int i = 0; i < (int)(sizeof retired / sizeof retired[0]); i++)
+        for (size_t i = 0; i < retired_cap; i++)
             if (!retired[i].feat) {
                 retired[i].feat = feat, retired[i].fence = fence, nretired++;
                 return;
             }
         release_retired();
     }
-    rt_log("dlss: retired feature list is full, a feature is not released");
+    if (retired_cap > SIZE_MAX / sizeof *retired / 2) rt_fatal("DLSS retirement overflow");
+    RetiredFeature *more = calloc(retired_cap * 2, sizeof *more);
+    if (!more) rt_fatal("DLSS retirement allocation failed");
+    memcpy(more, retired, retired_cap * sizeof *more);
+    if (retired != initial_retired) free(retired);
+    retired = more;
+    retired[retired_cap] = (RetiredFeature){feat, fence};
+    retired_cap *= 2;
+    nretired++;
 }
 static void free_size(struct Size *e) {
     vk_defer_view(e->out_view);
@@ -472,8 +482,10 @@ static struct Size *size_for(VkCommandBuffer cb, uint32_t w, uint32_t h, uint32_
         !image2d(w, h, VK_FORMAT_R16G16_SFLOAT, u | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, &e->mv, &e->mv_mem, &e->mv_view) ||
         !image2d(w, h, VK_FORMAT_R8_UNORM, u8, &e->mask, &e->mask_mem, &e->mask_view) ||
         !image2d(w, h, VK_FORMAT_R8_UNORM, u8, &e->chars[0], &e->chars_mem[0], &e->chars_view[0]) ||
-        !image2d(w, h, VK_FORMAT_R8_UNORM, u8, &e->chars[1], &e->chars_mem[1], &e->chars_view[1]))
+        !image2d(w, h, VK_FORMAT_R8_UNORM, u8, &e->chars[1], &e->chars_mem[1], &e->chars_view[1])) {
+        free_size(e);   // the images made before the failure
         return NULL;
+    }
     VkImageMemoryBarrier2 ib[5];
     VkImage im[5] = {e->out, e->mv, e->mask, e->chars[0], e->chars[1]};
     for (int i = 0; i < 5; i++)
@@ -1328,12 +1340,14 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
         p_setu(p, "DLSS.Hint.Render.Preset.Balanced", (unsigned)pk);
         p_setu(p, "DLSS.Hint.Render.Preset.Performance", (unsigned)pm);
         p_setu(p, "DLSS.Hint.Render.Preset.UltraPerformance", (unsigned)pl);
+        uint64_t created0 = kern_now_ns();
         NgxResult r = N.create(cb, NGX_FEATURE_SUPERSAMPLING, p, &e->feat);
+        double create_ms = (double)(kern_now_ns() - created0) / 1e6;
         if (!NGX_OK(r) || !e->feat) return dl_fail("DLSS feature creation", r);
         D.reset = 1;
         int q = perf_quality(w, ow), pr = q == 0 ? pm : q == 3 ? pl : pk;
         rt_log("dlaa: DLSS feature created at %ux%u -> %ux%u, quality value %d, preset %c (scene format %d, depth format "
-               "%d)", w, h, ow, oh, q, 'A' + pr - 1, (int)t->format, (int)z->format);
+               "%d) in %.1f ms", w, h, ow, oh, q, 'A' + pr - 1, (int)t->format, (int)z->format, create_ms);
     }
     if (!sub && D.last_color != t->image) D.reset = 1, D.why[2]++, D.last_color = t->image;
     NgxResourceVK rc = res_image(cv, t->image, t->format, w, h, VK_IMAGE_ASPECT_COLOR_BIT, 0);
@@ -1348,7 +1362,6 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     p_setf(p, "Jitter.Offset.Y", jy);
     p_setf(p, "Sharpness", 0.0f);
     p_seti(p, "Reset", D.reset);
-    int was_reset = D.reset;   // (frame generation's inputs, below)
     // One bias mask: the reactive one (TOTK_DLSS_REACTIVE, a test) where it ran, else the characters' (mv_pass), else
     // none. The parameter object is reused, so it is cleared explicitly.
     NgxResourceVK rk = mk ? res_image(mk->mask_view, mk->mask, VK_FORMAT_R8_UNORM, w, h, VK_IMAGE_ASPECT_COLOR_BIT, 0)
@@ -1369,6 +1382,7 @@ static void evaluate_c(VkExec *ex, const VkExecTarget *dst, const VkExecTarget *
     if (!NGX_OK(r)) return dl_fail("DLSS evaluation", r);
 fsr3_done:
     if (timed) times_mark(cb, T_DL1);   // through the recorder, after NGX's own commands
+    int was_reset = D.reset;   // for frame generation's inputs, below; declared past the FSR 3.1 jump
     D.reset = 0;
     D.last = e, e->used = D.evals + 1;
     full_barrier(cb);

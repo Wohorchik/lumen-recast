@@ -41,30 +41,30 @@ static const char *const known[] = {
     "BIND_SHAKE",
     "ULTRAWIDE",   // (out of order: its own line)
     "BIND_SKIP", "BIND_STATS", "BIND_UP", "BIND_X", "BIND_Y",
-    "BIND_ZL", "BIND_ZR", "BLOCK_VIEWS_3D", "CLOTH_REALTIME", "COLOR_BRIGHTNESS", "COLOR_CONTRAST", "COLOR_GAMMA",
+    "BIND_ZL", "BIND_ZR", "BLOCK_VIEWS_3D", "BUILDING_DISTANCE", "CLOTH_REALTIME", "COLOR_BRIGHTNESS", "COLOR_CONTRAST", "COLOR_GAMMA",
     "COLOR_PRESET", "COLOR_SATURATION", "COMPUTE_UNLOCKED", "CORE_DIAG", "CRIT", "CRIT_OUT", "CV_TRACE_KEY",
     "DEMOTE", "DEPTH_ONLY", "DESC_TEMPLATE", "NGX_BG", "DESWIZZLE", "DEVICE_PROFILE", "DIRTY_CENSUS", "DISCORD_APP_ID", "DISCORD_IMAGE", "DISCORD_RPC", "PROP_DISTANCE", "DLAA", "DLAA_DECAL_FIX", "DLAA_JITTER", "DLAA_MV", "DLAA_MASKDEBUG", "DLAA_MVDEBUG", "DLAA_OBJMV", "DLAA_SURVEY", "DLAA_TIMES", "DLSS", "DLSS_CHAR_MASK", "DLSS_LOD_BIAS", "DLSS_PRESET", "DLSS_REACTIVE", "DONE_FIRST", "DUMP", "DUMP_BUF", "DUMP_DIR", "DUMP_FRAMES", "DUMP_SSBO",
     "DUMP_LOG", "DUMP_LUT_ONLY", "DUMP_TEX", "DYN_DELTA", "EXEFS", "FEEDBACK", "FG_INPUTS", "FG_INPUTS_DIR", "FG_INPUTS_DUMP", "FG_INPUTS_SHOW", "FIX_C0", "FIX_ZERO", "FLIGHT", "FLIGHT_AT", "FLIGHT_DIR", "FLIGHT_FRAMES",
-    "FLIGHT_SPIKE_MS", "FT_LOG", "FLIGHT_THUMBS", "FLUSH_SPAN", "FPS60", "FPS_LIMIT", "FRAME_GAP_LOG", "FRAME_QUEUE", "FRAMEGEN", "FRAMEGEN_ASSUME_FOCUS", "FRAMEGEN_KEEP", "FRAMEGEN_OBS", "FRAMEGEN_VERBOSE",
+    "FLICKER_LOG", "FLIGHT_SPIKE_MS", "FT_LOG", "FLIGHT_THUMBS", "FLUSH_SPAN", "FPS60", "FPS_LIMIT", "FRAME_GAP_LOG", "FRAME_QUEUE", "FRAMEGEN", "FRAMEGEN_ASSUME_FOCUS", "FRAMEGEN_KEEP", "FRAMEGEN_OBS", "FRAMEGEN_PRELOAD", "FRAMEGEN_TEST", "FRAMEGEN_UNLOAD", "FRAMEGEN_VERBOSE",
     "FREEZE_IDLE", "FREE_CORES",
     "FULLSCREEN", "FXAA", "GPL", "GPL_DRAW_BUILD", "GPU", "GPU_INDEX", "GPU_NAME", "HDR", "HDR_GAME_NITS", "HDR_HUE",
     "HDR_PEAK_NITS", "HDR_UI_NITS", "HIGHFPS_FIX", "HOST_LIBC", "INPUT", "INPUT_RECORD", "INPUT_SCRIPT", "LANG", "LIB_PREBUILD",
     "LIB_PREBUILD_KEEP", "LIB_PREBUILD_THREADS", "LOCALE", "LOCK_BAD_OWNER", "LOD_GUARD", "LSTICK_DEADZONE", "MEMORY", "MENU_LANG", "MENU_TEST",
-    "MENU_TEST_DIR", "MENU_TEST_SET", "MINIMAL_LAYOUT", "MIRROR_GAP", "MODS_DIR", "MODS_DISABLED", "MODS_ORDER", "MODS_REBUILD", "MOTION", "MOUSE_DEG", "MOUSE_SENS", "MOVIE_ASPECT", "MOVIE_HOST", "MOVIE_PACE", "MYSTERY_GIFT", "NPC_BUDGET", "NULL_GETTER",
+    "MENU_TEST_DIR", "MENU_TEST_SET", "MINIMAL_LAYOUT", "MIRROR_GAP", "MODS_DIR", "MODS_DISABLED", "MODS_ORDER", "MODS_REBUILD", "MOTION", "MOUSE_DEG", "MOUSE_FLICK", "MOUSE_SENS", "MOVIE_ASPECT", "MOVIE_HOST", "MOVIE_PACE", "MYSTERY_GIFT", "NPC_BUDGET", "NULL_GETTER",
     "MVOBJ_ALL", "MVOBJ_BANKS", "MVOBJ_EQUAL", "MVOBJ_EXACT", "MVOBJ_EXEC", "MVOBJ_NOC4", "MVOBJ_ONLY", "MVOBJ_TIMES", "MVPREV_CHECK", "MVPREV_GROW", "MVPREV_SKIP", "MVPREV_TRUST", "MV_CHECK",
     "MV_SURVEY",
-    "ONE_PER_CORE", "OPERATION_MODE", "OQ_BATCH", "OUTPUT_RES", "PAD_LAYOUT", "PASS_CRUMBS", "PCSS", "PCSS_K", "PERF_OVERLAY", "PERF_SLOW_MS", "PERF_SUBMIT_SLOW_MS", "PIPELINE_CACHE", "PIPE_CRASH_GUARD", "PIPE_MEMO", "PIPE_PREBUILD", "PIPE_SAVE_QUIET", "PIPE_SKIP", "PIPE_SYNC", "PIPE_WAIT",
+    "ONE_PER_CORE", "OPERATION_MODE", "OQ_BATCH", "OUTPUT_RES", "PAD_BACKGROUND", "PAD_LAYOUT", "PASS_CRUMBS", "PCSS", "PCSS_K", "PERF_OVERLAY", "PERF_SLOW_MS", "PERF_SUBMIT_SLOW_MS", "PIPELINE_CACHE", "PIPE_CACHE_CHECK", "PIPE_CRASH_GUARD", "PIPE_MEMO", "PIPE_PREBUILD", "PIPE_SAVE_QUIET", "PIPE_SKIP", "PIPE_SYNC", "SKIP_TWO_FRAMES", "PIPE_WAIT",
     "PREWARM_XLATE", "PRESENT_WAIT", "PROC_TUNE", "PROFILE", "PROFILE_CHAINS", "PROFILE_DIR", "PROFILE_FRAMES",
     "PROFILE_MAIN", "PROFILE_RENDER", "PROMPTS", "PUSH_SKIP", "PUSH_STAGE", "RDOC", "RDOC_DIR", "RDOC_DLL", "REALTIME", "REC_END", "REEXEC",
     "RENDER_SCALE", "REPLAY_ASYNC",
     "REPLAY_CHECK", "RESOLVE_CHECK", "RESTART_WAIT", "ROMFS", "ROMFS_INDEX", "ROMFS_MMAP", "ROMFS_MODS", "ROMFS_PATCHES",
     "ROMFS_PROOF_DIR", "ROMFS_VERIFY", "RSTICK_DEADZONE", "RUMBLE", "RUMBLE_CURVE", "RUMBLE_STRENGTH", "RUMBLE_TRIGGERS", "SHADER_AHEAD", "SHADER_CACHE",
-    "SHADER_MEMO", "SHADOW_RES", "SHADOW_SCALE", "SCENE_UPSCALER", "SHARED_FONTS", "SHARPNESS", "SHOTS", "SHOTS_DIR",
+    "SHADER_MEMO", "SHADER_WRITE_BG", "SHADOW_RES", "SHADOW_SCALE", "SCENE_UPSCALER", "SHARED_FONTS", "SHARPNESS", "SHOTS", "SHOTS_DIR",
     "SECONDARY_WINDOW", "SHOTS_FULL", "SPEED_PROBE", "SPIN", "SPIN_HANDOFF_US", "SPLIT_DRAWS", "SPLIT_US", "STALL_LOG_MS", "STICK_DEADZONE", "SWAPCHAIN_IMAGES",
     "SWKBD_ANSWER",
     "SWKBD_TEST", "TEST_DRIVER_CRASH", "TEST_PAD", "TEST_PREPARE_SHADERS", "TEX_ALIAS", "TEX_HEAP_EXTRA_MB", "TEX_MEMO", "TEX_RAW", "TEX_VRAM_PRESSURE", "TIMER_1MS", "TRACE", "TXD_TRANSPOSE", "UBO_SNAPSHOT", "USNAP_EARLY", "USNAP_VERIFY", "UB_OVERLAY", "UB_OVERLAY_OUT", "UNKNOWN", "UPSCALER", "VB_USED", "VK_DYN_A2C", "VK_DYN_VERTEX", "VK_NO_FLOAT64", "VK_NO_HOST_IMPORT",
     "VK_PRESENT", "VK_RECORDER", "VK_SSBO_ALIGN", "VK_SUBGROUP", "VK_SUBGROUP_PIN", "VK_VALIDATION", "VOLUME", "VRAM_HEADROOM", "VRAM_LIMIT_MIB", "VS_OUTS",
-    "WALK_KEY", "WALK_SCALE", "ZA_HIGHFPS", "ZA_LADDER60", "ZA_RES", "DLSS_HDR_INPUT", "WB_EXACT", "WB_FENCE_LIMIT", "WB_MERGE", "WINDOW_SIZE", "XLATE", "XLATE_ID", "XLATE_KEEP", "XLATE_PROCS", "MEMORY_SNAPSHOT_MS", "VK_BLOCK_MIB", "VK_COMMIT_PROBE", "VK_SCRATCH_MIN_BLOCKS", "VK_STAGING_MIN_BLOCKS",
+    "WALK_KEY", "WALK_SCALE", "ZA_HIGHFPS", "ZA_LADDER60", "ZA_FLAG_REALSTEP", "ZA_RES", "DLSS_HDR_INPUT", "WB_EXACT", "WB_FENCE_LIMIT", "WB_MERGE", "WINDOW_SIZE", "XLATE", "XLATE_ID", "XLATE_KEEP", "XLATE_PROCS", "MEMORY_SNAPSHOT_MS", "VK_BLOCK_MIB", "VK_COMMIT_PROBE", "VK_SCRATCH_MIN_BLOCKS", "VK_STAGING_MIN_BLOCKS",
 };
 
 // The lumen.ini section a key cfg_set may write goes to when the file lacks it (lumen.ini.example's sections).
@@ -78,8 +78,8 @@ static const struct { const char *key, *section; } sections[] = {
     {"COLOR_PRESET", "display"},
     {"COLOR_BRIGHTNESS", "display"}, {"COLOR_CONTRAST", "display"}, {"COLOR_SATURATION", "display"},
     {"COLOR_GAMMA", "display"}, {"HDR", "display"}, {"HDR_PEAK_NITS", "display"}, {"HDR_GAME_NITS", "display"},
-    {"HDR_UI_NITS", "display"}, {"HDR_HUE", "display"}, {"SHADOW_RES", "display"}, {"PROP_DISTANCE", "display"},
-    {"DLAA", "display"}, {"DLSS", "display"}, {"DLSS_PRESET", "display"}, {"DLSS_CHAR_MASK", "display"}, {"FXAA", "display"}, {"FRAMEGEN", "display"},
+    {"HDR_UI_NITS", "display"}, {"HDR_HUE", "display"}, {"SHADOW_RES", "display"}, {"PROP_DISTANCE", "display"}, {"BUILDING_DISTANCE", "display"},
+    {"DLAA", "display"}, {"DLSS", "display"}, {"DLSS_PRESET", "display"}, {"DLSS_CHAR_MASK", "display"}, {"FXAA", "display"}, {"FRAMEGEN", "display"}, {"FRAMEGEN_PRELOAD", "display"},
     {"DEVICE_PROFILE", "display"}, {"ASSUME_FOCUS", "display"},
     {"DISCORD_RPC", "discord"}, {"DISCORD_APP_ID", "discord"}, {"DISCORD_IMAGE", "discord"},
     {"SHADOW_SCALE", "display"}, {"ZA_RES", "display"},
@@ -87,12 +87,12 @@ static const struct { const char *key, *section; } sections[] = {
     {"MODS_DIR", "mods"}, {"MODS_ORDER", "mods"}, {"MODS_DISABLED", "mods"}, {"MODS_REBUILD", "mods"},
     {"TEX_HEAP_EXTRA_MB", "mods"},
     {"MENU_LANG", "language"}, {"LANG", "language"}, {"OPERATION_MODE", "language"},
-    {"ZA_HIGHFPS", "frame rate"}, {"ZA_LADDER60", "frame rate"}, {"SCENE_UPSCALER", "display"}, {"DLSS_HDR_INPUT", "display"},
+    {"ZA_HIGHFPS", "frame rate"}, {"ZA_LADDER60", "frame rate"}, {"ZA_FLAG_REALSTEP", "frame rate"}, {"SCENE_UPSCALER", "display"}, {"DLSS_HDR_INPUT", "display"},
     {"NPC_BUDGET", "performance"}, {"MYSTERY_GIFT", "files"},
     {"VOLUME", "audio"}, {"AUDIO_CHANNELS", "audio"},
     {"MOTION", "input"}, {"RUMBLE_STRENGTH", "input"}, {"RUMBLE_CURVE", "input"}, {"RUMBLE_TRIGGERS", "input"},
-    {"PAD_LAYOUT", "input"}, {"PROMPTS", "input"}, {"STICK_DEADZONE", "input"}, {"LSTICK_DEADZONE", "input"}, {"RSTICK_DEADZONE", "input"},
-    {"MOUSE_SENS", "input"}, {"MOUSE_DEG", "input"}, {"WALK_KEY", "input"}, {"WALK_SCALE", "input"}, {"INPUT_RECORD", "input"},
+    {"PAD_LAYOUT", "input"}, {"PAD_BACKGROUND", "input"}, {"PROMPTS", "input"}, {"STICK_DEADZONE", "input"}, {"LSTICK_DEADZONE", "input"}, {"RSTICK_DEADZONE", "input"},
+    {"MOUSE_SENS", "input"}, {"MOUSE_DEG", "input"}, {"MOUSE_FLICK", "input"}, {"WALK_KEY", "input"}, {"WALK_SCALE", "input"}, {"INPUT_RECORD", "input"},
     {"BIND_A", "input"}, {"BIND_B", "input"}, {"BIND_X", "input"}, {"BIND_Y", "input"}, {"BIND_LCLICK", "input"},
     {"BIND_RCLICK", "input"}, {"BIND_L", "input"}, {"BIND_R", "input"}, {"BIND_ZL", "input"}, {"BIND_ZR", "input"},
     {"BIND_PLUS", "input"}, {"BIND_MINUS", "input"}, {"BIND_LEFT", "input"}, {"BIND_UP", "input"},
@@ -100,11 +100,11 @@ static const struct { const char *key, *section; } sections[] = {
     {"BIND_LSTICK_RIGHT", "input"}, {"BIND_LSTICK_DOWN", "input"}, {"BIND_RSTICK_LEFT", "input"},
     {"BIND_RSTICK_UP", "input"}, {"BIND_RSTICK_RIGHT", "input"}, {"BIND_RSTICK_DOWN", "input"}, {"BIND_SHAKE", "input"},
     {"ASYNC_PREEMPT", "performance"}, {"REPLAY_ASYNC", "performance"}, {"FREE_CORES", "performance"},
-    {"TIMER_1MS", "performance"}, {"PIPE_WAIT", "performance"}, {"PIPE_SKIP", "performance"},
+    {"TIMER_1MS", "performance"}, {"PIPE_WAIT", "performance"}, {"PIPE_SKIP", "performance"}, {"SKIP_TWO_FRAMES", "performance"},
     {"LIB_PREBUILD", "performance"}, {"LIB_PREBUILD_THREADS", "performance"}, {"PIPE_PREBUILD", "performance"},
     {"PREWARM_XLATE", "performance"}, {"GPL", "performance"}, {"ASTC", "performance"}, {"MEMORY", "performance"},
     {"TEX_ALIAS", "performance"}, {"TEX_VRAM_PRESSURE", "performance"}, {"ASTC_BAND", "performance"}, {"ASTC_BC", "performance"}, {"LOD_GUARD", "performance"}, {"FIX_C0", "performance"}, {"FIX_ZERO", "performance"},
-    {"BIND_SKIP", "performance"}, {"SHADER_MEMO", "performance"}, {"PIPE_MEMO", "performance"}, {"TEX_MEMO", "performance"}, {"TEX_RAW", "performance"}, {"DONE_FIRST", "performance"}, {"PIPE_SAVE_QUIET", "performance"}, {"VB_USED", "performance"}, {"DESC_TEMPLATE", "performance"}, {"NGX_BG", "performance"},
+    {"BIND_SKIP", "performance"}, {"SHADER_MEMO", "performance"}, {"PIPE_MEMO", "performance"}, {"TEX_MEMO", "performance"}, {"TEX_RAW", "performance"}, {"DONE_FIRST", "performance"}, {"PIPE_SAVE_QUIET", "performance"}, {"PIPE_CACHE_CHECK", "performance"}, {"VB_USED", "performance"}, {"DESC_TEMPLATE", "performance"}, {"NGX_BG", "performance"},
     {"PUSH_SKIP", "performance"}, {"SPLIT_DRAWS", "performance"}, {"SPLIT_US", "performance"}, {"VK_VALIDATION", "performance"},
     {"VK_DYN_VERTEX", "performance"}, {"VK_DYN_A2C", "performance"}, {"VK_SUBGROUP_PIN", "performance"},
     {"TRACE", "diagnostics"}, {"FLIGHT", "diagnostics"}, {"PASS_CRUMBS", "diagnostics"}, {"FLIGHT_SPIKE_MS", "diagnostics"},
@@ -128,7 +128,8 @@ static const CfgMeta metas[] = {
     {"DLAA", "1", "0|1", RESTART}, {"DLSS", "dlaa", "dlaa|quality|balanced|performance|ultra_performance", LIVE},
     {"DLSS_PRESET", "default", "default|k|j", LIVE},
     {"DLSS_CHAR_MASK", "65", "0|35|65|100", LIVE}, {"DLSS_LOD_BIAS", "0", "-1..0", LIVE},
-    {"FXAA", "1", "0|1", LIVE}, {"FRAMEGEN", "0", "0|1|2|3|4", RESTART},
+    {"FXAA", "1", "0|1", LIVE}, {"FRAMEGEN", "0", "0|1|2|3|4", LIVE},   // vk_slfg.cpp: live once Streamline is loaded
+    {"FRAMEGEN_PRELOAD", "0", "0|1", RESTART},
     {"ASPECT", "fit", "fit|stretch", LIVE}, {"MOVIE_ASPECT", "keep", "keep|stretch", LIVE},
     {"ULTRAWIDE", "0", "0|1", RESTART},   // za_res.c: Hor+ on a window wider than 16:9, the interface in a 16:9 box
     {"ANISO", "game", "game|2|4|8|16", RESTART},   // vk_texture.c sampler_features
@@ -144,6 +145,7 @@ static const CfgMeta metas[] = {
     {"SHADOW_SCALE", "1", "1..4", RESTART},
     {"OQ_BATCH", "0", "0|1", RESTART}, {"PROC_TUNE", "0", "0|1", RESTART},
     {"PROP_DISTANCE", "1", "1|2|3|4", RESTART},   // za_props.c
+    {"BUILDING_DISTANCE", "1", "1|1.5|2|3", RESTART},   // za_blocks.c
     {"ZA_RES", "", NULL, RESTART},   // za_res.c: <w>x<h>, 1280x720..7680x4320; empty = the game's 1920x1080
     {"PCSS", "0", "0..200", RESTART},
     // Game
@@ -153,6 +155,7 @@ static const CfgMeta metas[] = {
     {"HIGHFPS_FIX", "1", "0|1", RESTART},
     {"ZA_HIGHFPS", "0", "0|1", RESTART},   // frame_rate.c: limits above 60 (experimental)
     {"ZA_LADDER60", "0", "0|1", RESTART},   // frame_rate.c: ladder climbs at 60, with ZA_HIGHFPS
+    {"ZA_FLAG_REALSTEP", "0", "0|1", RESTART},   // frame_rate.c: real-time step under the loading/pause flag, with ZA_HIGHFPS
     {"NPC_BUDGET", "64", NULL, RESTART},   // za_npc.c: 0 or 25..256
     {"MYSTERY_GIFT", "0", "0|1", RESTART},   // ov_gift.c
     {"DLSS_HDR_INPUT", "0", "0|1", LIVE},   // vk_dlaa.c (experimental)
@@ -163,10 +166,11 @@ static const CfgMeta metas[] = {
     {"VOLUME", "100", "0..100", LIVE}, {"AUDIO_CHANNELS", "stereo", "auto|stereo|5.1", RESTART},
     {"MOTION", "1", "0|1", LIVE}, {"RUMBLE_STRENGTH", "130", "0..300", LIVE}, {"RUMBLE_CURVE", "0.6", "0.2..1.5", LIVE},
     {"RUMBLE_TRIGGERS", "0", "0|1", LIVE}, {"PAD_LAYOUT", "auto", "auto|nintendo|xbox", LIVE},
+    {"PAD_BACKGROUND", "0", "0|1", LIVE},
     {"PROMPTS", "nintendo", "nintendo|xbox|pc|ps|auto", RESTART},
     {"STICK_DEADZONE", "8", "0..50", LIVE},
     {"LSTICK_DEADZONE", "", "0..50", LIVE}, {"RSTICK_DEADZONE", "", "0..50", LIVE},
-    {"MOUSE_SENS", "1", "0..10", LIVE}, {"MOUSE_DEG", "0.10", "0.025..0.275", LIVE},
+    {"MOUSE_SENS", "1", "0..10", LIVE}, {"MOUSE_DEG", "0.10", "0.025..0.275", LIVE}, {"MOUSE_FLICK", "200", "0..2000", LIVE},
     {"WALK_KEY", "none", NULL, LIVE}, {"WALK_SCALE", "0.51", "0.2..0.9", LIVE},
     {"MENU_LANG", "", "en|ru|pt-BR|zh-Hans", LIVE},
     // Discord Rich Presence (discord_rpc.c): off by default, the Menu tab of the settings menu switches it.
@@ -179,6 +183,7 @@ static const CfgMeta metas[] = {
     {"HOST_LIBC", "0", "0|1|check|ab", RESTART},   // ov_libc.c
     // shaders and pipelines
     {"PIPE_WAIT", "default", "default|draw", RESTART}, {"PIPE_SKIP", "fullscreen", "strict|any|fullscreen", RESTART},
+    {"SKIP_TWO_FRAMES", "0", "0|1", RESTART},   // vk_targets.h
     {"LIB_PREBUILD", "1", "0|1", RESTART}, {"LIB_PREBUILD_THREADS", "", "1..64", RESTART},
     {"PIPE_PREBUILD", "1", "0|1", RESTART}, {"PREWARM_XLATE", "", "1..64", RESTART}, {"GPL", "1", "0|1", RESTART},
     // textures and memory
@@ -186,7 +191,7 @@ static const CfgMeta metas[] = {
     {"TEX_ALIAS", "1", "0|1", RESTART}, {"TEX_VRAM_PRESSURE", "90", "0..100", RESTART}, {"ASTC_BAND", "1", "0|1", RESTART}, {"ASTC_BC", "", "0|1", RESTART},
     // render fixes
     {"LOD_GUARD", "1", "0|1", RESTART}, {"FIX_C0", "1", "0|1", RESTART}, {"FIX_ZERO", "1", "0|1", RESTART},
-    {"BIND_SKIP", "1", "0|1", RESTART}, {"SHADER_MEMO", "1", "0|1", RESTART}, {"PIPE_MEMO", "1", "0|1", RESTART}, {"TEX_MEMO", "1", "0|1", RESTART}, {"TEX_RAW", "1", "0|1", RESTART}, {"DONE_FIRST", "1", "0|1", RESTART}, {"PIPE_SAVE_QUIET", "1", "0|1", RESTART},
+    {"BIND_SKIP", "1", "0|1", RESTART}, {"SHADER_MEMO", "1", "0|1", RESTART}, {"PIPE_MEMO", "1", "0|1", RESTART}, {"TEX_MEMO", "1", "0|1", RESTART}, {"TEX_RAW", "1", "0|1", RESTART}, {"DONE_FIRST", "1", "0|1", RESTART}, {"PIPE_SAVE_QUIET", "1", "0|1", RESTART}, {"PIPE_CACHE_CHECK", "1", "0|1", RESTART},
     {"VB_USED", "1", "0|1", RESTART},
     {"DESC_TEMPLATE", "1", "0|1", RESTART},
     {"NGX_BG", "0", "0|1", RESTART},
@@ -231,7 +236,8 @@ static void add(char *key, char *value, int line) {
     size_t vl = strlen(value);
     if (vl >= 2 && value[0] == '"' && value[vl - 1] == '"') value[vl - 1] = 0, value++;
     if (!*key) return;
-    if (!is_known(key)) rt_log("cfg: lumen.ini line %d: unknown key '%s'", line, key);
+    if (!is_known(key) && strcmp(key, "OUTPUT_RES_AUTO")) rt_log(   // the launcher's own key
+        "cfg: lumen.ini line %d: unknown key '%s'", line, key);
     if (!*value) return;   // "key =" leaves the setting at its default
     for (int i = 0; i < n_entries; i++)
         if (!strcmp(entries[i].key, key)) {   // a repeated key: the later line wins
