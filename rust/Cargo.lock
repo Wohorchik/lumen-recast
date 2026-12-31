@@ -7,10 +7,18 @@ name = "lumen-core"
 version = "0.1.0"
 
 [[package]]
+name = "lumen-input"
+version = "0.1.0"
+dependencies = [
+ "lumen-core",
+]
+
+[[package]]
 name = "lumen-launcher"
 version = "0.1.0"
 dependencies = [
  "lumen-core",
+ "lumen-input",
 ]
 
 [[package]]
@@ -18,4 +26,5 @@ name = "lumen-runtime"
 version = "0.1.0"
 dependencies = [
  "lumen-core",
+ "lumen-input",
 ]
