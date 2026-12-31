@@ -790,7 +790,7 @@ static void load_ini(void) {
         if (i == LOAD_TRIES) {
             // The default settings also mean another save: profile_dir names the player's slot. There is no log file and
             // no status for the launcher yet: it takes the line below from the output, a double click shows nothing.
-            if (plat_console_closed()) plat_message("Lumen Recast", menu_text(UI_MENU_INI_BUSY));
+            if (plat_double_click()) plat_message("Lumen Recast", menu_text(UI_MENU_INI_BUSY));
             rt_fatal("cfg: cannot read the settings file %s: another program may hold it (close that and start the game "
                      "again)", ini_path);
         }

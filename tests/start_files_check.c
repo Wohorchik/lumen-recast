@@ -23,15 +23,15 @@ static uint8_t *shim_read(const char *path, uint64_t *size) {
 #define plat_sleep_ms shim_sleep_ms
 #define plat_file_read shim_read
 static int double_click, box;   // a start without any output, and its message box
-static int shim_closed(void) { return double_click; }
+static int shim_double_click(void) { return double_click; }
 static void shim_message(const char *title, const char *text) { (void)title, box += text && *text; }
-#define plat_console_closed shim_closed
+#define plat_double_click shim_double_click
 #define plat_message shim_message
 #include "../runtime/cfg.c"
 #include "../runtime/playtime.c"
 #undef plat_sleep_ms
 #undef plat_file_read
-#undef plat_console_closed
+#undef plat_double_click
 #undef plat_message
 #include "../runtime/dispatch.h"
 #include "../runtime/ov_gift.h"
