@@ -172,6 +172,7 @@ static int remove_tree(const char *path) {
     }
     int bad = 0;
     if (kind == PLAT_FS_DIR) {
+        plat_file_set_readonly(path, 0);   // Linux deletes nothing in a read-only directory
         Listing l;
         list_dir(path, &l);
         for (int i = 0; i < l.n; i++) {
@@ -421,8 +422,9 @@ static int backup_writable(void) {
 // another program holds a file in it: it stays whole for the next try, as deleting what can be deleted would lose a
 // backup and leave a part of it that a later try files as a good one. The name always sorts after every existing one: a
 // commit in the same millisecond as the newest backup (or after the clock went back) takes its time and the next -NNN
-// suffix. A name that sorted lower would be the first one pruned, losing the backup just made.
-static int rotate_backup(void) {
+// suffix. A name that sorted lower would be the first one pruned, losing the backup just made. A Commit gives it few
+// tries: the game's next change to its save data waits for the Commit.
+static int rotate_backup(int tries) {
     if (!exists(old_root)) return 0;
     static char names[64][48];
     int n = backup_names(names);
@@ -441,7 +443,7 @@ static int rotate_backup(void) {
         while (strcmp(name, newest) <= 0 && k < 100000);
     }
     char *dst = join(backup_root, name);
-    int e = move_dir(old_root, dst, MOVE_TRIES);
+    int e = move_dir(old_root, dst, tries);
     if (e == PLAT_FS_BUSY && backup_writable()) {
         char why[512];
         plat_fs_busy_reason(old_root, why, sizeof why);
@@ -485,7 +487,7 @@ static int swap_in(void) {
     }
     free(superseded.e);
     superseded = (Listing){0};
-    if (rotate_backup() && exists(save_root)) {   // an old left by a failed (5): (3) needs its name
+    if (rotate_backup(SWAP_TRIES) && exists(save_root)) {   // an old left by a failed (5): (3) needs its name
         rt_log("fs: save commit: the commit waits in %s and the next Commit or start retries", ready_root);
         return -1;
     }
@@ -504,7 +506,7 @@ static int swap_in(void) {
     }
     *ready_root = 0;
     if (crashed()) return -1;
-    rotate_backup();
+    rotate_backup(SWAP_TRIES);
     return 0;
 }
 
@@ -677,7 +679,7 @@ static void save_recover(void) {
         if (move_dir(old_root, save_root, MOVE_TRIES)) rt_fatal("fs: cannot roll back an interrupted save commit");
         did = "rolled back an interrupted commit";
     } else if (exists(old_root))
-        did = rotate_backup() ? "the save an earlier commit replaced stays in save-tx"
+        did = rotate_backup(MOVE_TRIES) ? "the save an earlier commit replaced stays in save-tx"
                               : "moved the save an interrupted commit replaced to save-backup";
     if (*ready_root)
         did = swap_in() ? "a finished commit still waits in save-tx; the game loads it from there"

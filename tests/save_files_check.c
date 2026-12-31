@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -22,7 +23,11 @@ static int kill_at, changes; // the process ends before its kill_at-th change to
 static uint64_t slept;
 
 static uint64_t shim_now_ms(void) { return plat_now_ms() + slept; }
-static void shim_sleep_ms(uint32_t ms) { __atomic_add_fetch(&slept, ms, __ATOMIC_RELAXED); }
+static int real_sleep; // --probe-save: its retry thread must not run through many tries at once
+static void shim_sleep_ms(uint32_t ms) {
+    if (real_sleep) plat_sleep_ms(ms);
+    else __atomic_add_fetch(&slept, ms, __ATOMIC_RELAXED);
+}
 static int is_held(void) { return *held && (!held_until || shim_now_ms() < held_until); }
 static int holds(const char *dir) {
     size_t n = strlen(dir);
@@ -154,16 +159,22 @@ static int gen_of(const char *dir) {
     return g > 0 && number_in(dir, "backup") == g && number_in(dir, "poke") == 1 ? g : -2;
 }
 
+static uint32_t *longest;   // ms the longest Commit of a run waited, shared with the child processes
+
 // One run of the game: start, load, make the saves first to last. Exit code: the generation it loaded.
 static void game(int first, int last) {
     config.profile = P;
     if (mount_save("save", me)) rt_fatal("mount");
     int loaded = gen_of(work_root);
+    *longest = 0;
     for (int g = first; g <= last; g++) {
         put("save:/main", g), put("save:/backup", g);
         if (g == 1) put("save:/poke", 1);
+        uint32_t before = __atomic_load_n(&slept, __ATOMIC_RELAXED);
         commit("save");
         save_wait_commit();
+        uint32_t ms = __atomic_load_n(&slept, __ATOMIC_RELAXED) - before;
+        if (ms > *longest) *longest = ms;
     }
     unmount("save");
     fflush(stdout);
@@ -244,6 +255,7 @@ static void check_held_old(void) {
     CHECK(loaded == 5 && pending() == 6 && gen_of(SAVE) == 5 && gen_of(OLD) == 4 && !strcmp(backups(), "1 2 3"),
           "the next run and Commit: loaded %d, waits %d, save %d, old %d, backups %s", loaded, pending(), gen_of(SAVE),
           gen_of(OLD), backups());
+    CHECK(*longest <= 500, "a Commit with old held waited %u ms", *longest);
     loaded = run(7, 8);
     CHECK(loaded == 6 && pending() == 8 && gen_of(OLD) == 4, "the run after it: loaded %d, waits %d, old %d", loaded,
           pending(), gen_of(OLD));
@@ -324,10 +336,11 @@ static void check_held_save(void) {
 
 int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    longest = mmap(NULL, sizeof *longest, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     fflush(stdout);
     pid_t pid = fork();
-    if (!pid) exit(probe_save());   // lumen.exe --probe-save
+    if (!pid) real_sleep = 1, exit(probe_save());   // lumen.exe --probe-save
     int status;
     waitpid(pid, &status, 0);
     CHECK(!status, "--probe-save");

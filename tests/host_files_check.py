@@ -70,7 +70,7 @@ def main():
                                '-Wl,--gc-sections,--unresolved-symbols=ignore-all', '-lpthread', '-ldl', '-lm',
                                '-o', str(run_dir / name)])
         env = {k: v for k, v in os.environ.items() if not k.startswith(('LUMEN_', 'TOTK_', 'ZA_', 'SteamDeck'))}
-        failed |= subprocess.run([str(run_dir / name)], cwd=run_dir, env=env, timeout=120).returncode != 0
+        failed |= subprocess.run([str(run_dir / name)], cwd=run_dir, env=env, timeout=300).returncode != 0
     print('host_files_check: FAILED' if failed else 'host_files_check: passed')
     return int(failed)
 
