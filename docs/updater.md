@@ -57,13 +57,14 @@ right. A launcher opened by hand while files are being replaced says so and clos
    finished by the next run too (`rollback` also undoes an interrupted `apply`). Copies are flushed to the disk before they are renamed into place.
 
 The updater trusts its own files in `updates/` no more than a manifest: every path of the journal and of
-`installed-manifest.json` passes the manifest's checks before anything is touched, and the backup must be a
-`backup-...` folder of `updates/`. When an interrupted update cannot be undone (the backup is gone or damaged) or
-`update-state.json` is unreadable, the state is `damaged` and `check` offers the latest release even at the same
-version: `apply` then puts every wrong file right. A damaged `installed-manifest.json` only means that nothing is
-deleted by the next update. The same holds after a release was unpacked by hand over an updated folder (`VERSION` is then
-not the file that manifest lists): the version comes from `VERSION`, and `rollback` refuses, because the backup of the
-earlier update would mix the files of two releases.
+`installed-manifest.json` passes the manifest's checks before anything is touched, and the backup must be a `backup-...`
+folder of `updates/`. When an interrupted update cannot be undone (the backup is gone or damaged) or `update-state.json`
+is unreadable, the state is `damaged` and `check` offers the latest release even at the same version: `apply` then puts
+every wrong file right. When that repair fails or is cut, the damaged files are put back and the state is `damaged`
+again; a finished repair cannot be rolled back, its backup holds the damaged files. A damaged `installed-manifest.json`
+only means that nothing is deleted by the next update. The same holds after a release was unpacked by hand over an
+updated folder (`VERSION` is then not the file that manifest lists): the version comes from `VERSION`, and `rollback`
+refuses, because the backup of the earlier update would mix the files of two releases.
 
 One run at a time: the updater and the setup (`installer/prepare_za.py`) hold a lock on the release folder
 (`updater/folder_lock.py`, `updates/install.lock`; the system drops it when the process ends). A second one stops at
