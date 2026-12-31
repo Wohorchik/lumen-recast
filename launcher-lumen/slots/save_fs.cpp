@@ -3,8 +3,8 @@
 #include <algorithm>
 #include <cstdio>
 #include <cwchar>
-#include <fstream>
 
+#include "read_file.hpp"
 #include "za_check.hpp"
 
 #include "../lang.hpp"
@@ -55,10 +55,8 @@ bool flush_file(const fs::path &p) {
 }  // namespace
 
 bool file_sha256(const fs::path &p, std::string *hex) {
-    std::ifstream in(p, std::ios::binary);
-    if (!in) return false;
-    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) return false;
+    std::string data;
+    if (!read_whole_file(p, &data)) return false;
     *hex = sha256_hex(reinterpret_cast<const unsigned char *>(data.data()), data.size());
     return true;
 }

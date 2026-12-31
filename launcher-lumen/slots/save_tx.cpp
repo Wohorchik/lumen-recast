@@ -188,7 +188,13 @@ bool save_tx_install(const fs::path &profile, const fs::path &source, const fs::
 
     // Backup of the current save, verified, before anything in the slot changes.
     std::string why;
-    if (!uid.empty() && fs::is_directory(root / uid, ec) && !fs::is_empty(root / uid, ec)) {
+    // A folder whose state cannot be read is not an absent one: going on would replace the save without a backup.
+    const fs::file_type kind = uid.empty() ? fs::file_type::not_found : fs::status(root / uid, ec).type();
+    const bool empty = kind == fs::file_type::directory && fs::is_empty(root / uid, ec);
+    if (kind == fs::file_type::none || kind == fs::file_type::unknown || (kind == fs::file_type::directory && ec))
+        return fail(tr("резервная копия не получилась, слот не изменён: не читается папка ",
+                "the backup failed, the slot was not changed: cannot read folder ") + (root / uid).u8string());
+    if (kind == fs::file_type::directory && !empty) {
         if (!copy_save_tree(root / uid, backup_dir / "save" / uid, &why))
             return fail(tr("резервная копия не получилась, слот не изменён: ",
                 "the backup failed, the slot was not changed: ") + why);

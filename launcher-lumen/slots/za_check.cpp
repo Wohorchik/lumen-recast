@@ -3,9 +3,10 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
 #include <unordered_set>
 #include <vector>
+
+#include "read_file.hpp"
 
 #include "../lang.hpp"
 
@@ -212,11 +213,10 @@ ZaCheck za_check_main(const std::filesystem::path &main_file) {
     ZaCheck c;
     std::error_code ec;
     const auto size = std::filesystem::file_size(main_file, ec);
-    std::ifstream in(main_file, std::ios::binary);
-    if (ec || !in || size > ((uintmax_t)64 << 20)) {
+    std::string raw;
+    if (ec || size > ((uintmax_t)64 << 20) || !read_whole_file(main_file, &raw)) {
         c.error = tr("файл main не читается или слишком большой", "the main file cannot be read or is too large");
         return c;
     }
-    std::vector<unsigned char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    return za_check_bytes(raw.data(), raw.size());
+    return za_check_bytes(reinterpret_cast<const unsigned char *>(raw.data()), raw.size());
 }

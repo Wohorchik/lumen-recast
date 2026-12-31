@@ -7,6 +7,8 @@
 #include <fstream>
 #include <set>
 
+#include "read_file.hpp"
+
 #include "../lang.hpp"
 
 #ifdef _WIN32
@@ -257,9 +259,8 @@ static bool zip_extract_impl(const fs::path &zip, const fs::path &dest, std::str
     const auto zsize = fs::file_size(zip, fec);
     if (fec) return fail(tr("не удалось открыть ZIP", "could not open the ZIP"));
     if (zsize > ((uintmax_t)1 << 30)) return fail(tr("ZIP слишком большой", "the ZIP is too large"));
-    std::ifstream in(zip, std::ios::binary);
-    if (!in) return fail(tr("не удалось открыть ZIP", "could not open the ZIP"));
-    std::string buf((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::string buf;
+    if (!read_whole_file(zip, &buf)) return fail(tr("не удалось открыть ZIP", "could not open the ZIP"));
     if (buf.size() > (size_t)1 << 30) return fail(tr("ZIP слишком большой", "the ZIP is too large"));
     const unsigned char *b = (const unsigned char *)buf.data();
     const size_t n = buf.size();
@@ -354,9 +355,7 @@ static bool zip_write_impl(const fs::path &zip, const std::vector<ZipItem> &item
     for (const ZipItem &it : items) {
         std::string data = it.data;
         if (!it.src.empty()) {
-            std::ifstream f(it.src, std::ios::binary);
-            if (!f) return fail(tr("не удалось прочитать ", "could not read ") + it.src.u8string());
-            data.assign((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+            if (!read_whole_file(it.src, &data)) return fail(tr("не удалось прочитать ", "could not read ") + it.src.u8string());
         }
         if (data.size() >= 0xffffffffu || out.size() >= 0xf0000000u) return fail(tr("архив получился бы слишком большим",
                 "the archive would be too large"));

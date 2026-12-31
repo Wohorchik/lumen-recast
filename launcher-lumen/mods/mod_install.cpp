@@ -138,7 +138,9 @@ bool generic_name(const std::string &s) {
 
 // Beside mods, not in it: a folder left by a crash must not show up as a mod.
 fs::path staging_of(const fs::path &mods_dir) {
-    return fs::absolute(mods_dir).lexically_normal().parent_path() / "mods-staging";
+    fs::path mods = fs::absolute(mods_dir).lexically_normal();
+    if (!mods.has_filename()) mods = mods.parent_path();   // "D:\\mods\\": parent_path only takes the separator off
+    return mods.parent_path() / "mods-staging";
 }
 
 struct File {

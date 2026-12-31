@@ -227,6 +227,15 @@ int main() {
     fs::create_directories(root);
     bool running = false;
     SlotStore st(root / "saves", [&](const std::string &) { return running; });
+    {   // a range another program has locked is a read error, not the end of the file
+        put(root / "locked.bin", std::string(300000, 'a'));
+        HANDLE h = CreateFileW((root / "locked.bin").c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(LockFile(h, 200000, 0, 1000, 0), "lock a range");
+        std::string hash;
+        if (get(root / "locked.bin").size() == 300000) printf("skip: this system reads locked ranges (Wine)\n");
+        else CHECK(!file_sha256(root / "locked.bin", &hash), "a file cut by a read error has no hash");
+        CloseHandle(h);
+    }
     CHECK(st.create("A"), "create slot");
     const std::string id = st.slots()[0].id;
     const fs::path prof = st.slots()[0].folder;
@@ -366,6 +375,19 @@ int main() {
         it.push_back(m); it.push_back(f);
         CHECK(zip_write(root / "t.lumensave", it, &e), "write tampered lumensave");
         CHECK(!st.import_save(id, root / "t.lumensave", "20260102-000004"), "manifest mismatch refused");
+        const std::string main5 = fake_main("listed twice"), entry = "{\"path\": \"save/main\", \"size\": " +
+            std::to_string(main5.size()) + ", \"sha256\": \"" + sha256_hex((const unsigned char *)main5.data(), main5.size()) + "\"}";
+        for (int listed = 1; listed <= 2; listed++) {
+            it[0].data = "{\"format\": \"LumenSave\", \"version\": 2, \"title_id\": \"0100F43008C44000\", \"game_version\": \"2.0.2\", "
+                         "\"entries\": [" + entry + (listed == 2 ? ", " + entry : "") + "]}";
+            it[1].data = main5;
+            it.resize(2);
+            if (listed == 2) { ZipItem more; more.name = "save/stranger.bin"; more.data = "x"; it.push_back(more); }
+            const fs::path zip = root / ("listed" + std::to_string(listed) + ".lumensave");
+            CHECK(zip_write(zip, it, &e), "write lumensave");
+            CHECK(st.import_save(id2, zip, "2026010" + std::to_string(listed) + "-100004") == (listed == 1),
+                  listed == 1 ? "manifest with the right hash accepted" : "a file listed twice does not hide an unlisted one");
+        }
         for (const char *bad : {"save/CON", "save/nul.txt", "save/MAIN"}) {
             std::vector<ZipItem> z2;
             ZipItem a; a.name = "save/main"; a.data = "a";
