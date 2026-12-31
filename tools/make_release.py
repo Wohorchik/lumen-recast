@@ -184,7 +184,11 @@ def fetch(name):
                 if have and r.status != 206:   # the server ignored the range: start over
                     have = 0
                 with open(part, 'ab' if have else 'wb') as f:
+                    expected = r.length   # Content-Length of this answer (with a range: of the rest); None: not given
                     shutil.copyfileobj(r, f, 1 << 20)
+                    got = f.tell() - have
+            if expected is not None and got < expected:   # read(n) ends without an error when the connection is cut
+                raise ConnectionError(f'cut after {got} of {expected} bytes')
             break
         except urllib.error.HTTPError as e:
             if e.code == 416:   # the .part already holds the whole file

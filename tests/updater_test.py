@@ -2,6 +2,7 @@
 """Synthetic tests of updater/lumen_updater.py: no network, keys made on the fly."""
 import base64
 import errno
+import http.client
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -421,6 +423,36 @@ class Tests(unittest.TestCase):
                 u.download()
         finally:
             lu.shutil.disk_usage = real
+
+    def http_answer(self, body, length):
+        """lu.http_fetch's answer for a body and a Content-Length header (None: no header), without a network."""
+        head = 'HTTP/1.1 200 OK\r\n' + ('' if length is None else f'Content-Length: {length}\r\n') + '\r\n'
+        r = http.client.HTTPResponse(types.SimpleNamespace(makefile=lambda *a: io.BytesIO(head.encode() + body)))
+        r.begin()
+        r.geturl = lambda: 'https://example.invalid/x'
+        return r
+
+    def test_cut_connection_is_not_a_wrong_file(self):
+        """http.client ends a body that is cut short like a whole one: no error, only fewer bytes."""
+        real, dest = lu.urllib.request.urlopen, self.w.tmp / 'x.zip'
+        body = b'x' * 3_000_000
+        m = {'archive': {'url': 'https://example.invalid/x', 'size': len(body), 'sha256': lu.hashlib.sha256(body).hexdigest()}}
+        try:
+            lu.urllib.request.urlopen = lambda *a, **k: self.http_answer(body[:1_500_000], len(body))
+            with self.assertRaisesRegex(lu.UpdateError, 'download failed: the connection was cut after 1500000 of 3000000'):
+                lu.Updater(self.w.root, pubkey=self.w.pub)._fetch_archive(m, dest)
+            with self.assertRaisesRegex(lu.UpdateError, 'download failed'):
+                lu.http_fetch('https://example.invalid/x', limit=len(body))
+            for length in (len(body), None):   # whole, with the header and without
+                lu.urllib.request.urlopen = lambda *a, **k: self.http_answer(body, length)
+                lu.Updater(self.w.root, pubkey=self.w.pub)._fetch_archive(m, dest)
+            # a whole answer that is another file, and a short one without the header, still fail the check
+            for wrong in (self.http_answer(b'y' * len(body), len(body)), self.http_answer(body[:-1], None)):
+                lu.urllib.request.urlopen = lambda *a, **k: wrong
+                with self.assertRaisesRegex(lu.UpdateError, 'does not match the manifest'):
+                    lu.Updater(self.w.root, pubkey=self.w.pub)._fetch_archive(m, dest)
+        finally:
+            lu.urllib.request.urlopen = real
 
     def test_only_the_backup_for_the_rollback_stays(self):
         u = self.w.updater()

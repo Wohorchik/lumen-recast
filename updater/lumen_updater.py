@@ -222,6 +222,7 @@ def http_fetch(url, dest=None, limit=MAX_MANIFEST):
         with urllib.request.urlopen(req, timeout=60) as r:
             if not r.geturl().startswith('https://'):
                 raise UpdateError('redirected to a non-https URL')
+            expected = r.length   # Content-Length; None when the server does not say
             while True:
                 chunk = r.read(1 << 20)
                 if not chunk:
@@ -234,6 +235,8 @@ def http_fetch(url, dest=None, limit=MAX_MANIFEST):
                     out.write(chunk)
                 else:
                     buf += chunk
+            if expected is not None and total < expected:   # read(n) ends without an error when the connection is cut
+                raise UpdateError(f'download failed: the connection was cut after {total} of {expected} bytes')
     except UpdateError:
         raise
     except Exception as e:
