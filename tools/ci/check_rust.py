@@ -52,8 +52,6 @@ def main():
     cargo = ['--offline', '--locked', '--workspace', '--target', target]
     step('format', ['cargo', 'fmt', '--all', '--check'], cwd=RUST)
     step('lints', ['cargo', 'clippy', *cargo, '--all-targets', '--', '-D', 'warnings'], cwd=RUST)
-    if not a.llvm:   # the test programs of the other target would need a linker of its own
-        step('unit tests', ['cargo', 'test', *cargo], cwd=RUST)
     if not step('build', ['cargo', 'build', '--release', *cargo], cwd=RUST):
         sys.exit('check_rust: the Rust build failed')
     libs = RUST / 'target' / target / 'release'
@@ -66,6 +64,14 @@ def main():
     else:
         cc, cxx = shutil.which('clang') or 'cc', shutil.which('clang++') or 'c++'
         static = []
+    env = {}
+    if a.llvm:   # the test programs link with llvm-mingw too; crt-static: libunwind goes in, no DLL to find
+        env = {'CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_LINKER': str(cc),
+               'CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUSTFLAGS': '-C target-feature=+crt-static',
+               'CARGO_TARGET_DIR': str(RUST / 'target' / 'tests')}
+        if a.run_with:
+            env['CARGO_TARGET_X86_64_PC_WINDOWS_GNULLVM_RUNNER'] = a.run_with
+    step('unit tests', ['cargo', 'test', *cargo], cwd=RUST, env=env)
     link = build_rust.LINK_LIBS[target]
     start = shlex.split(a.run_with)
     bridges = [LAUNCHER / b for b in build_rust.LAUNCHER_BRIDGES]
@@ -88,7 +94,7 @@ def main():
                  [cxx, '-std=c++17', *static, '-Wall', '-I', RUNTIME, LAUNCHER / 'tests' / 'test_input_bindings.cpp',
                   LAUNCHER / 'input_bindings.cpp', LAUNCHER / 'ini.cpp', launcher, *link, '-o', exe], [*start, exe], cwd=tmp)
             step('no instructions above x86-64-v2 without a check',
-                 [sys.executable, ROOT / 'tools' / 'check_isa.py', '--objdump', a.llvm / 'bin' / f'llvm-objdump{ext}', rt])
+                 [sys.executable, ROOT / 'tools' / 'check_isa.py', '--objdump', a.llvm / 'bin' / f'llvm-objdump{ext}', rt, launcher])
         else:
             step('tests/mod_install_test.py with the Rust installer', [sys.executable, ROOT / 'tests' / 'mod_install_test.py', cxx],
                  env={'LUMEN_RUST_LIB': str(launcher)})

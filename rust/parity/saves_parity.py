@@ -1,6 +1,6 @@
 """Builds saves_parity.cpp against the old C++ sources (renamed) and the Rust library, and runs it.
 
-    python rust/parity/saves_parity.py [rounds] [seed] [--part NAME] [--jobs N] [--lib FILE] [--out DIR] [--no-build]
+    python rust/parity/saves_parity.py [rounds] [seed] [--part NAME] [--jobs N] [--share N] [--lib FILE] [--out DIR] [--no-build]
         [--cxx clang++] [--run-with PROGRAM]
 
 --lib is liblumen_launcher.a of the same target as --cxx (cargo rustc -p lumen-launcher --crate-type staticlib). For
@@ -24,6 +24,7 @@ def main():
     p.add_argument('seed', nargs='?', type=int, default=1)
     p.add_argument('--part', default='')
     p.add_argument('--jobs', type=int, default=1, help='processes that share the scenarios out')
+    p.add_argument('--share', type=int, default=1, help='runs one scenario in N, which ones depends on the seed')
     p.add_argument('--cxx', default='clang++')
     p.add_argument('--run-with', default='')
     p.add_argument('--lib', type=Path, default=ROOT / 'rust' / 'target' / 'release' / 'liblumen_launcher.a')
@@ -51,7 +52,7 @@ def main():
     def run(k):
         folder = out / f'run-{k}'
         folder.mkdir(exist_ok=True)
-        args = [program, str(a.rounds), str(a.seed), a.part, f'{k}/{a.jobs}']
+        args = [program, str(a.rounds), str(a.seed), a.part, f'{a.seed % a.share * a.jobs + k}/{a.jobs * a.share}']
         r = subprocess.run([*a.run_with.split(), *args], cwd=folder, capture_output=True)
         return r.returncode, r.stdout.decode('utf-8', 'replace') + r.stderr.decode('utf-8', 'replace')
 

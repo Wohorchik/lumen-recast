@@ -107,6 +107,8 @@ def main():
                 cmd = [sys.executable, script, n, a.seed, '--cxx', cxx, '--lib', a.libs / 'liblumen_launcher.a']
                 if name == 'saves':
                     cmd += ['--out', tmp / 'saves', '--jobs', os.cpu_count() or 1]
+                    if a.llvm:   # its fixed scenarios are thousands of file operations each, slow on Windows
+                        cmd += ['--share', max(1, round(0.5 / a.effort))]
                 else:
                     cmd += [f'--flags={static}', f'--link={" ".join(a.link)}']
                 if a.run_with:

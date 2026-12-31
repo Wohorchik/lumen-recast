@@ -348,7 +348,7 @@ jobs:
         run: rustup toolchain install
       - name: Build LumenRecast.exe with the Rust parts
         run: python tools/ci/build_launcher.py build/ci-launcher --rust
-      - name: C and C++ tests with the Rust libraries, parity
-        run: python tools/ci/check_rust.py --effort 0.05 --llvm build/ci-launcher/llvm
       - name: Compile and link the runtime with the Rust parts, run its self-checks
         run: python tools/ci/build_runtime.py build/ci-runtime --rust
+      - name: C and C++ tests with the Rust libraries, parity
+        run: python tools/ci/check_rust.py --effort 0.05 --llvm build/ci-launcher/llvm
