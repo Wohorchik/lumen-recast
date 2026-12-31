@@ -9,12 +9,14 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'installer'))
 import report_collect as rc  # noqa: E402
 
 USER = 'TestUser'
+real_user_names = rc.user_names
 rc.user_names = lambda: [USER]          # fixed for the test; the real collector reads the environment
 
 
@@ -183,6 +185,32 @@ def test_binary_encodings(base: Path):
     print('binary encodings ok')
 
 
+def test_profile_folder_in_dump(base: Path):
+    """The profile folder keeps its name when the account is renamed, and a name of one or two letters is looked for
+    as a folder under Users only: either drops the dump; a dump that merely holds those letters stays."""
+    cases = [('vanya', r'C:\Users\ivanpetrov', r'D:\x C:\Users\IVANPETROV\Games', True),
+             ('vanya', 'C:\\Users\\ivanpetrov\\', 'name ivanpetrov', True),
+             ('Ян', r'C:\Users\Ян', r'C:\Users\Ян\Games', True),
+             ('Ян', r'C:\Users\Ян', r'c:\users\ян\games', True),
+             ('Ян', r'C:\Users\Ян', 'C:/Users/Ян/Games', True),
+             ('Ян', r'C:\Users\Ян', r'{"dir": "C:\\Users\\Ян\\Games"}', True),
+             ('longname', r'C:\Users\jo', r'C:\Users\jo\Games', True),
+             ('Ян', r'C:\Users\Ян', 'Январь', False),
+             ('Ян', r'C:\Users\Ян', r'C:\Users\Public', False)]
+    with mock.patch.object(rc, 'user_names', real_user_names):
+        for i, (account, profile, text, dropped) in enumerate(cases):
+            env = dict.fromkeys(('USERNAME', 'USER', 'LOGNAME', 'LNAME'), account)
+            with mock.patch.dict(os.environ, env, USERPROFILE=profile):
+                for codec in ('utf-8', 'utf-16-le'):
+                    root, session = make_install(base / f'{i}-{codec}')
+                    write(session / 'crash.dmp', b'MDMP' + b'\x00' * 8 + text.encode(codec))
+                    out = base / 'out' / f'{i}-{codec}.zip'
+                    res = rc.build(session, root, 'extended', out, None, [], False)
+                    assert ('crash.dmp' in res['dropped']) == dropped, (account, profile, text, codec, res['dropped'])
+                    assert ('crash.dmp' in zip_names(out)) != dropped
+    print('profile folder in a dump ok')
+
+
 def test_trace_decoding(base: Path):
     import struct
     rec = struct.Struct('<IHHQIIQ')
@@ -335,6 +363,7 @@ if __name__ == '__main__':
         test_private_values(base / 'privacy')
         test_binary_with_user_is_dropped(base / 'c')
         test_binary_encodings(base / 'i')
+        test_profile_folder_in_dump(base / 'm')
         test_utf16_log_scrub(base / 'd')
         test_trace_decoding(base / 'h')
         test_user_name_that_is_a_placeholder_word(base / 'j')
