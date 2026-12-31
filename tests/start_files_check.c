@@ -84,9 +84,15 @@ static void ini_held_a_second(void) {
 static void ini_held_for_good(void) {
     ini("volume = 20\n");
     held = "lumen.ini", held_ms = 1u << 30;
-    cfg_init();
-    CHECK(!cfg_get("TOTK_VOLUME") && says("cannot read") && !says("no settings file"), "lumen.ini held for good: %s", logged);
-    CHECK(slept >= 1000 && slept <= 5000, "waited %u ms", slept);
+    fflush(stdout);
+    pid_t pid = fork();
+    if (!pid) {
+        cfg_init();
+        _exit(0);
+    }
+    int status;
+    waitpid(pid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3, " <- lumen.ini held for good: no start with another save");
 }
 static void ini_missing(void) {
     ini(NULL);

@@ -787,8 +787,9 @@ static void load_ini(void) {
             return;
         }
         if (i == LOAD_TRIES) {
-            rt_log("cfg: cannot read %s (another program may hold it); this run has the default settings", ini_path);
-            return;
+            // the default settings also mean another save: profile_dir names the player's slot
+            rt_fatal("cfg: cannot read the settings file %s: another program may hold it (close that and start the game "
+                     "again)", ini_path);
         }
         plat_sleep_ms(50);
     }
