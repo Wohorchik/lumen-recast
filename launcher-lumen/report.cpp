@@ -120,7 +120,8 @@ bool dump_process(void *process_handle, void *job, const std::wstring &path, std
     bool ok = false;
     const char *why = "MiniDumpWriteDump missing";
     if (write_dump) {
-        HANDLE file = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+        const std::wstring tmp = path + L".tmp";   // a failed dump keeps the one of an earlier stall
+        HANDLE file = CreateFileW(tmp.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
                                   FILE_ATTRIBUTE_NORMAL, nullptr);
         if (file != INVALID_HANDLE_VALUE) {
             DWORD pid = GetProcessId(proc);
@@ -129,7 +130,8 @@ bool dump_process(void *process_handle, void *job, const std::wstring &path, std
             ok = mdp_write_report_dump(dbg, write_dump, proc, pid, file, nullptr, 0, &ctx) != 0;
             if (!ok) why = ctx.error ? ctx.error : "MiniDumpWriteDump failed";
             CloseHandle(file);
-            if (!ok) DeleteFileW(path.c_str());
+            if (ok && !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) ok = false, why = "dump file not replaced";
+            if (!ok) DeleteFileW(tmp.c_str());
         } else {
             why = "dump file not created";
         }

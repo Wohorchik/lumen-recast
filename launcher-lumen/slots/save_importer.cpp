@@ -4,9 +4,10 @@
 #include <cstdint>
 #include <cstring>
 #include <chrono>
-#include <fstream>
+#include <set>
 #include <vector>
 
+#include "read_file.hpp"
 #include "save_fs.hpp"
 #include "za_check.hpp"
 #include "zip.hpp"
@@ -57,7 +58,7 @@ bool verify_manifest(const std::string &j, const fs::path &save_dir, std::string
     if (a == std::string::npos) return false;
     std::vector<TreeEntry> files;
     if (!list_save_files(save_dir, &files, err)) return false;
-    size_t listed = 0;
+    std::set<std::string> listed;   // a file listed twice must not stand in for one that is not listed
     for (;;) {
         const size_t open = j.find_first_of("{]", a + 1);
         if (open == std::string::npos) return false;
@@ -81,9 +82,9 @@ bool verify_manifest(const std::string &j, const fs::path &save_dir, std::string
             *err = tr("архив повреждён: нет файла ", "the archive is damaged: file ") + path + tr(" из manifest.json", " from manifest.json is missing");
             return false;
         }
-        listed++;
+        listed.insert(path);
     }
-    if (listed != files.size()) {
+    if (listed.size() != files.size()) {
         *err = tr("архив повреждён: в нём есть файлы, которых нет в manifest.json",
                "the archive is damaged: it has files that are not in manifest.json");
         return false;
@@ -137,8 +138,10 @@ bool resolve_save_source(const fs::path &src, const fs::path &tmp_parent, SaveSo
     // Manifest of our own format (only at the top of the scanned folder).
     std::string manifest;
     {
-        std::ifstream m(scan / "manifest.json", std::ios::binary);
-        if (m) manifest.assign((std::istreambuf_iterator<char>(m)), std::istreambuf_iterator<char>());
+        const fs::path m = scan / "manifest.json";
+        // Ours lies beside save/: without it the hashes would go unchecked. Another program's is not needed.
+        if (!read_whole_file(m, &manifest) && fs::is_regular_file(m, ec) && fs::is_directory(scan / "save", ec))
+            return fail(tr("повреждён manifest.json", "manifest.json is damaged"));
     }
     const bool lumen = json_str(manifest, "format") == "LumenSave";
 

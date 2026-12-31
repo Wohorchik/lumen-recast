@@ -39,12 +39,21 @@ inline bool backup_saves(const std::filesystem::path &profile, const std::string
         fs::copy(profile / L"save", to / L"save", fs::copy_options::recursive, ec);
     if (!ec && fs::is_directory(profile / L"save-tx", probe)) {
         fs::create_directory(to / L"save-tx", ec);
+        // The game loads save\ or a finished commit (ready-<n>); beside one, "old" is only the save it replaced, which
+        // another program can hold.
+        std::error_code scan;
+        const bool saved = fs::is_directory(profile / L"save", scan) && !fs::is_empty(profile / L"save", scan);
+        bool newer = saved;
+        scan.clear();
+        for (fs::directory_iterator it(profile / L"save-tx", scan), end; !scan && it != end; it.increment(scan))
+            newer |= it->path().filename().wstring().rfind(L"ready-", 0) == 0;
         for (fs::directory_iterator it(profile / L"save-tx", probe), end; !ec && !probe && it != end; it.increment(probe)) {
             const std::wstring name = it->path().filename().wstring();
             if (name == L"work" || name.rfind(L"work-", 0) == 0 || name.rfind(L"new-", 0) == 0) continue;
             fs::copy(it->path(), to / L"save-tx" / name, fs::copy_options::recursive, ec);
             // "new" is a save only when save\ holds none (an older build's cut-off commit)
-            if (ec && name == L"new" && holds(L"save")) fs::remove_all(to / L"save-tx" / name, ec);
+            if (ec && ((name == L"new" && saved) || (name == L"old" && newer)))
+                fs::remove_all(to / L"save-tx" / name, ec);
         }
         if (!ec) ec = probe;
     }

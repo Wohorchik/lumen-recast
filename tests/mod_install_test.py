@@ -205,6 +205,14 @@ def main():
             out, _ = case([('romfs/a', b'2')], 'replace', name='Linked.zip', mods=mods)
             check((target / 'keep').read_bytes() == b'k' and not (target / 'romfs').exists(), 'link not followed', out)
 
+        # the staging folder lies beside mods, also when the setting ends in a separator
+        out, mods = case([('romfs/a', b'1')])
+        aside = mods.parent / 'mods-staging/old/Lost/romfs'
+        aside.mkdir(parents=True)
+        (aside / 'a').write_bytes(b'old')
+        subprocess.run([exe, mods.parent / 'missing.zip', f'{mods}{os.sep}', 'recover'], capture_output=True, check=True)
+        check((mods / 'Lost/romfs/a').is_file(), 'staging beside mods with a trailing separator', tree(mods.parent))
+
         # UTF-8 names
         out, mods = case([('Мод/romfs/файл', b'1')])
         check(tree(mods) == ['Мод/romfs/файл'], 'cyrillic', tree(mods))

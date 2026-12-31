@@ -74,6 +74,30 @@ const char *busy_text() {
 
 const char *kHeader = "# TotK launcher slots v1";
 
+// A rename can reach the disk before the data does: without this a power loss leaves an empty list.
+bool flush_file(const fs::path &p) {
+#ifdef _WIN32
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    const bool ok = FlushFileBuffers(h) != 0;
+    CloseHandle(h);
+    return ok;
+#else
+    (void)p;
+    return true;
+#endif
+}
+
+// Copies a folder to a new one; a copy that fails half way leaves nothing.
+bool copy_folder(const fs::path &from, const fs::path &to, std::error_code *ec) {
+    fs::create_directories(to.parent_path(), *ec);
+    if (!*ec) fs::copy(from, to, fs::copy_options::recursive, *ec);
+    if (!*ec) return true;
+    std::error_code ignored;
+    fs::remove_all(to, ignored);
+    return false;
+}
+
 }  // namespace
 
 fs::path path_inside(const fs::path &base, const fs::path &p) {
@@ -84,10 +108,12 @@ fs::path path_inside(const fs::path &base, const fs::path &p) {
 }
 
 bool valid_slot_name(const std::string &name) {
-    if (name.empty() || name.size() > 40) return false;
-    for (char c : name)
+    int letters = 0;   // UTF-8: a Russian letter is two bytes
+    for (char c : name) {
         if (c == '\t' || c == '\n' || c == '\r') return false;
-    return true;
+        if ((c & 0xC0) != 0x80) letters++;
+    }
+    return letters > 0 && letters <= 40;
 }
 
 SlotStore::SlotStore(fs::path root, IsRunning is_running) : root_(std::move(root)), is_running_(std::move(is_running)) {}
@@ -166,10 +192,12 @@ bool SlotStore::load() {
     }
     std::string line;
     int lineno = 0;
+    bool header = false;
     bool old_form = false;   // a path inside the game folder still written in full
     while (std::getline(in, line)) {
         lineno++;
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        header |= line == kHeader;
         if (line.empty() || line[0] == '#') continue;
         std::vector<std::string> f;
         std::stringstream ss(line);
@@ -191,6 +219,11 @@ bool SlotStore::load() {
         slots_.push_back(s);
     }
     in.close();
+    if (!header && slots_.empty()) {   // save() always writes the header: a power loss emptied the file
+        error_ = tr("файл slots.txt пуст или повреждён", "slots.txt is empty or damaged");
+        broken_ = true;
+        return false;
+    }
     if (old_form) save(), error_.clear();   // rewritten now: after the game folder moves the full paths are no use
     recovery_ = recover();
     return true;
@@ -269,7 +302,7 @@ bool SlotStore::save() {
         for (const Slot &s : slots_)
             out << s.id << '\t' << s.name << '\t' << path_inside(root_.parent_path(), s.folder).u8string() << '\t' << (s.adopted ? "1" : "0") << "\n";
         out.close();   // a full disk shows up only when the buffer is written out
-        if (!out) {
+        if (!out || !flush_file(tmp)) {
             error_ = tr("не удалось записать ", "could not write ") + tmp.u8string();
             return false;
         }
@@ -285,10 +318,6 @@ bool SlotStore::save() {
 bool SlotStore::adopt_existing(const fs::path &profile_dir, const std::string &name, const std::string &stamp) {
     error_.clear();
     if (list_broken()) return false;
-    if (!slots_.empty()) {
-        error_ = tr("в списке уже есть слоты", "the list already has slots");
-        return false;
-    }
     if (!valid_slot_name(name)) {
         error_ = tr("недопустимое название слота", "invalid slot name");
         return false;
@@ -298,23 +327,52 @@ bool SlotStore::adopt_existing(const fs::path &profile_dir, const std::string &n
         error_ = tr("папка профиля не найдена: ", "profile folder not found: ") + profile_dir.u8string();
         return false;
     }
+    if (lists_folder(profile_dir)) {
+        error_ = tr("эта папка уже есть в списке слотов", "this folder is already in the slot list");
+        return false;
+    }
     ProfileHold hold;
     if (!take(profile_dir, &hold)) return false;
     // Backup first. The original folder is never moved or edited.
     const fs::path backup = root_ / "backup" / (stamp + "-migrate");
-    fs::create_directories(backup.parent_path(), ec);
-    fs::copy(profile_dir, backup, fs::copy_options::recursive, ec);
-    if (ec) {
+    if (fs::exists(backup, ec)) {
+        error_ = tr("такая папка уже есть: ", "that folder already exists: ") + backup.u8string();
+        return false;
+    }
+    if (!copy_folder(profile_dir, backup, &ec)) {
         error_ = tr("не удалось сделать копию, ничего не изменено: ", "could not make a copy, nothing was changed: ") + ec.message();
         return false;
     }
     Slot s;
-    s.id = "slot-1";
+    s.id = profile_id();
     s.name = name;
     s.folder = fs::absolute(profile_dir);
     s.adopted = true;
     slots_.push_back(s);
-    return save();
+    if (save()) return true;
+    slots_.pop_back();
+    fs::remove_all(backup, ec);
+    return false;
+}
+
+bool SlotStore::lists_folder(const fs::path &folder) const {
+    for (const Slot &s : slots_) {
+        std::error_code ec;
+        if (s.folder == folder || fs::equivalent(s.folder, folder, ec)) return true;
+    }
+    return false;
+}
+
+// The profile folder is slot-1, also when it comes back to the list: its earlier copies are filed under that number.
+std::string SlotStore::profile_id() const {
+    const std::string id = "slot-1", tail = "-" + id;
+    std::error_code ec;
+    if (find(id) || fs::exists(root_ / "slots" / id, ec)) return new_id();
+    for (fs::directory_iterator it(root_ / "_deleted", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().u8string();
+        if (name.size() > tail.size() && name.compare(name.size() - tail.size(), tail.size(), tail) == 0) return new_id();
+    }
+    return id;
 }
 
 bool SlotStore::create(const std::string &name) {
@@ -337,7 +395,10 @@ bool SlotStore::create(const std::string &name) {
         return false;
     }
     slots_.push_back(Slot{id, name, folder, false});
-    return save();
+    if (save()) return true;
+    slots_.pop_back();
+    fs::remove(folder, ec);
+    return false;
 }
 
 bool SlotStore::rename(const std::string &id, const std::string &name) {
@@ -366,8 +427,8 @@ bool SlotStore::remove(const std::string &id, const std::string &typed_name, con
         return false;
     }
     std::error_code ec;
+    const fs::path dest = root_ / "_deleted" / (stamp + "-" + id);
     if (!s->adopted) {
-        const fs::path dest = root_ / "_deleted" / (stamp + "-" + id);
         fs::create_directories(dest.parent_path(), ec);
         hold.drop();   // Windows renames no folder with an open file in it; a game starting now has one open and wins
         fs::rename(s->folder, dest, ec);   // same volume: one step, nothing copied
@@ -377,12 +438,19 @@ bool SlotStore::remove(const std::string &id, const std::string &typed_name, con
         }
     }
     // An adopted slot keeps its folder: the player's existing save is never moved away by this action.
+    const std::vector<Slot> before = slots_;
     for (size_t i = 0; i < slots_.size(); i++)
         if (slots_[i].id == id) {
             slots_.erase(slots_.begin() + i);
             break;
         }
-    return save();
+    if (save()) return true;
+    slots_ = before;   // slots.txt still lists the slot, so its folder goes back too
+    if (const Slot *kept = find(id); kept && !kept->adopted) {
+        fs::rename(dest, kept->folder, ec);
+        if (ec) error_ += tr("; папка слота осталась в ", "; the slot's folder stayed in ") + dest.u8string();
+    }
+    return false;
 }
 
 bool SlotStore::duplicate(const std::string &id, const std::string &name) {
@@ -401,13 +469,15 @@ bool SlotStore::duplicate(const std::string &id, const std::string &name) {
         error_ = tr("такая папка уже есть: ", "that folder already exists: ") + dest.u8string();
         return false;
     }
-    fs::copy(src->folder, dest, fs::copy_options::recursive, ec);
-    if (ec) {
+    if (!copy_folder(src->folder, dest, &ec)) {
         error_ = tr("не удалось скопировать: ", "could not copy: ") + ec.message();
         return false;
     }
     slots_.push_back(Slot{new_slot, name, dest, false});
-    return save();
+    if (save()) return true;
+    slots_.pop_back();
+    fs::remove_all(dest, ec);
+    return false;
 }
 
 std::string save_dir_name(const fs::path &profile) {

@@ -356,6 +356,7 @@ int wmain(int argc, wchar_t **argv) {
         ok = report::dump_process(proc, job, hang, &why);
         if (!ok) printf("      dump_process: %s\n", why.c_str());
         CHECK(ok, "hang: report::dump_process wrote the dump");
+        CHECK(report::dump_process(proc, job, hang, &why) && !exists(hang + L".tmp"), "hang: the next stall's dump replaces it");
         if (proc) CloseHandle(proc);
         auto hd = read_file(hang);
         DumpInfo hinfo = inspect(hd);

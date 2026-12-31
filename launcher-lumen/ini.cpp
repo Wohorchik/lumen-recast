@@ -204,3 +204,20 @@ std::string list_with(const std::string &list, const std::string &name, bool in)
     if (in) out += (out.empty() ? "" : "|") + name;
     return out;
 }
+
+std::string get_fps_limit(const IniFile &ini) {
+    std::string v, old;
+    if (ini.get("fps_limit", &v)) return v;
+    return ini.get("fps60", &old) && old == "0" ? "30" : "";
+}
+
+void set_fps_limit(IniFile &ini, const std::string &value, const std::string &section) {
+    if (value.empty()) {
+        ini.unset("fps_limit");
+        ini.unset("fps60");
+        return;
+    }
+    ini.set("fps_limit", value, section);
+    if (value == "30" || value == "40" || value == "45" || value == "60")   // exact caps need FPS60 to match
+        ini.set("fps60", value == "30" ? "0" : "1", section);
+}
