@@ -27,7 +27,7 @@ The downloadable Preview, `v0.4.0` (30 December 2026), was built from these sour
 - **Saves.** Several save slots; import from a folder, a ZIP or a single `main` file (JKSV, Checkpoint, Ryujinx, yuzu and Eden layouts) and export to a ZIP. A copy is made before an import and before the first start of a new build. Only one game runs on a save profile at a time ([docs/saves.md](docs/saves.md)).
 - **DLC.** The setup can unpack your own Mega Dimension DLC, for now only from the command line (`--prepare ... --dlc <file>`). Not tested in depth ([docs/installer.md](docs/installer.md)).
 - **Problem reports.** After a crash or a hang, or from the "Сообщить о проблеме" button, the launcher builds a report ZIP on your PC. It sends nothing. Memory dumps are written only if you switch them on.
-- **Updates.** The launcher has a button that checks for, installs and undoes updates ([docs/updater.md](docs/updater.md)). It is not enabled yet: the repository holds no signing key, so it only points to the Releases page.
+- **Updates.** The launcher has a button that checks for, installs and undoes updates ([docs/updater.md](docs/updater.md)). It is not enabled in 0.4.0, which shipped without the public key: there the button only points to the Releases page. Install the next version by hand once; from that version on the button can update.
 
 ## Compatibility
 
