@@ -543,7 +543,7 @@ class Run:
     def read(self, raw, base):
         """The printed lines of every case, with the run's own folder taken out of the paths."""
         own = [str(base).replace('\\', '/')]
-        own.append(('Z:' + own[0]).replace('/', r'\x5c'))
+        own += [('Z:' + own[0]).replace('/', r'\x5c'), str(base).replace('\\', r'\x5c')]   # under Wine, on Windows
         out, lines = {}, None
         for line in raw.decode('utf-8', 'surrogateescape').replace('\r\n', '\n').split('\n')[:-1]:
             if line.startswith('== '):

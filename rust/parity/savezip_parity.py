@@ -165,7 +165,7 @@ def main():
     bridge = HERE.parents[1] / 'launcher-lumen' / 'rust'
     with tempfile.TemporaryDirectory(prefix='savezip-') as tmp:
         exe = Path(tmp) / 'savezip_parity.exe'
-        subprocess.run([*shlex.split(a.cxx), '-std=c++17', '-O2', '-Wall', *shlex.split(a.flags), str(HERE / 'savezip_parity.cpp'),
+        subprocess.run([a.cxx, '-std=c++17', '-O2', '-Wall', *shlex.split(a.flags), str(HERE / 'savezip_parity.cpp'),
                         str(bridge / 'zip_rs.cpp'), str(bridge / 'za_check_rs.cpp'), str(a.lib), *shlex.split(a.link), '-o', str(exe)],
                        check=True)
         r = random.Random(a.seed)
