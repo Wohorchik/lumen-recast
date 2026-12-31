@@ -997,7 +997,7 @@ void plat_crash_hook(void (*fn)(const PlatCrash *c)) {
 }
 
 void plat_console_policy(void) {}
-int plat_console_closed(void) { return 0; }
+int plat_double_click(void) { return 0; }
 
 void plat_reexec(void) {
     static char args[16384];
