@@ -63,6 +63,8 @@ int main() {
     check(!n.bad && n.rebuild && has(n.text, "0.4.0") && has(n.text, "заново"), "updated, the game has to be set up again");
     n = read_news("{\"status\": \"rolled-back\", \"version\": \"0.3.13+973c626\", \"cmd\": \"rollback\"}", State());
     check(!n.bad && !n.rebuild && has(n.text, "0.3.13.") && !has(n.text, "973c626"), "rolled back");
+    n = read_news("{\"error\": \"nothing to roll back: version 0.6.0 was unpacked by hand over the last update (0.5.0)\", \"cmd\": \"rollback\"}", State());
+    check(n.bad && has(n.text, "распаковали поверх"), "no way back over a release unpacked by hand");
     n = read_news("{\"error\": \"nothing to roll back\", \"cmd\": \"rollback\"}", State());
     check(n.bad && n.page, "a failure");
     check(read_news("{\"status\": \"upd", State()).bad && read_news("", State()).bad && read_news("{}", State()).bad, "a damaged last-run.json");

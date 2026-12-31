@@ -215,6 +215,9 @@ inline Why why(const std::string &e) {
         has("hash mismatch") || has("archive lacks"))
         return {tr("Скачанное обновление не прошло проверку, поэтому не установлено. Попробуйте позже.",
                 "The downloaded update failed verification, so it was not installed. Try later.")};
+    if (has("was unpacked by hand over the last update"))
+        return {tr("Вернуть прошлую версию нельзя: после обновления вы распаковали поверх другую версию.",
+                "Cannot go back to the previous version: another one was unpacked over the update."), true};
     if (has("nothing to roll back") || has("the state file names no backup") || has("the backup of the last update") ||
         has("the journal of the last update"))
         return {tr("Вернуть прошлую версию нельзя: её копии нет или она повреждена.",
