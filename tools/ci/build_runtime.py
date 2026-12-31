@@ -6,7 +6,7 @@ the fps60 patch switch. The addresses are arbitrary and nothing comes from a gam
 that the runtime compiles, that every runtime symbol resolves, and that the checks below pass.
 
 Downloads only what make_release.py pins (sha256). Needs Python 3.14 (tarfile reads the .zst packages). Windows only.
-Usage: python tools/ci/build_runtime.py [out-dir]   (default build/ci-runtime)
+Usage: python tools/ci/build_runtime.py [out-dir] [--rust]   (default build/ci-runtime; --rust as in build_game.py)
 """
 import json
 import os
@@ -85,14 +85,16 @@ def check(out):
 
 
 def main():
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else 'build/ci-runtime').resolve()
+    rust = ['--rust'] if '--rust' in sys.argv else []
+    args = [a for a in sys.argv[1:] if a != '--rust']
+    out = Path(args[0] if args else 'build/ci-runtime').resolve()
     out.mkdir(parents=True, exist_ok=True)
     release.build_llvm(out)
     release.build_deps(out)
     write_made_up_game(out / 'gen')
-    build(out, 'v3', '--probes')
+    build(out, 'v3', '--probes', *rust)
     # the second library of the release, for CPUs without AVX2: other code in runtime/fma.c, and check_isa.py runs on it
-    build(out, 'v2', '--cpu', 'v2', '--compile-only')
+    build(out, 'v2', '--cpu', 'v2', '--compile-only', *rust)
     check(out)
     print('build_runtime: ok')
 

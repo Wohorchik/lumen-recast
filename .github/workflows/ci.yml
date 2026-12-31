@@ -312,3 +312,43 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tests/vk_depth_copy_check.py --cc $cc --deps build/ci-runtime/runtime/deps/include
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+  rust:
+    name: Rust parts against the C and C++ code (rust/README.md)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: The Rust compiler that rust/rust-toolchain.toml pins
+        working-directory: rust
+        run: rustup toolchain install
+      - name: Format, lints, unit tests, C and C++ tests, parity
+        run: python tools/ci/check_rust.py --effort 0.1
+
+  rust-windows:
+    name: Windows launcher and runtime with the Rust parts
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Cache the pinned downloads (make_release.py checks their sha256 on every use)
+        uses: actions/cache@v4
+        with:
+          path: toolchain/release-dl
+          key: runtime-deps-${{ hashFiles('tools/make_release.py') }}
+          restore-keys: runtime-deps-
+      - name: The Rust compiler that rust/rust-toolchain.toml pins
+        working-directory: rust
+        run: rustup toolchain install
+      - name: Build LumenRecast.exe with the Rust parts
+        run: python tools/ci/build_launcher.py build/ci-launcher --rust
+      - name: C and C++ tests with the Rust libraries, parity
+        run: python tools/ci/check_rust.py --effort 0.05 --llvm build/ci-launcher/llvm
+      - name: Compile and link the runtime with the Rust parts, run its self-checks
+        run: python tools/ci/build_runtime.py build/ci-runtime --rust
