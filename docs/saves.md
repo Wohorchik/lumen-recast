@@ -45,6 +45,13 @@ it. The hashes catch damage; they do not prove who made the file.
 - The slot keeps its own `account.uid`; a slot without one gets it as part of the same journaled step.
 - Earlier copies (before imports, and the game's own `save-backup`) can be restored from the slot page.
 
+## The slot list
+
+`saves/slots.txt` names the slots. The `profile` folder, where the first game saves, becomes the slot "Основной"
+("Main") by itself while the list is empty; if it cannot be copied, no other slot is made first. Deleting that slot only
+takes it off the list, and a button under the list puts it back. A `slots.txt` that is empty or damaged is reported and
+never written over.
+
 ## One game per profile
 
 A running game holds `<profile>/lumen.lock` (`runtime/profile_lock.h`), and the launcher takes it for each import,

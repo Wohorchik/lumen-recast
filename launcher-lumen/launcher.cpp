@@ -1820,9 +1820,11 @@ static void binds_block(float s) {
 // A slot is a profile folder (slots/slots.hpp). The page keeps the list; "Сделать активным" writes the slot's folder into
 // profile_dir, which Save then stores like any other setting. The running game's slot is noted at launch.
 static SlotStore *g_slots;
-static bool g_adopt;                   // the existing profile is not slot 1 yet: a game has it
+static bool g_adopt;                   // the existing profile is not slot 1 yet: a game has it, or it could not be copied
+static bool g_adopt_off;               // the player took it off the list: only the button brings it back
+static std::string g_adopt_msg;        // why it could not be added, as shown to the player
 static std::string g_slot_pick;        // id of the slot selected in the list
-static char g_slot_name[64];           // name typed for create, rename, copy and (typed) delete
+static char g_slot_name[256];          // name typed for create, rename, copy and (typed) delete
 static std::string g_slot_msg;
 static bool g_slot_msg_bad;
 static std::string g_running_slot;     // id of the slot the running game uses
@@ -1869,6 +1871,32 @@ static bool game_process_running() {
     return found;
 }
 
+static std::filesystem::path own_profile() { return std::filesystem::path(g_game.dir) / L"profile"; }
+
+static void slot_say(const std::string &m, bool bad) {
+    g_slot_msg = m;
+    g_slot_msg_bad = bad;
+}
+
+// The player's current save becomes slot 1. The first game makes it after the list was read, so this looks each time;
+// tried again while a game has it, and every few seconds when it could not be copied.
+static void adopt_profile() {
+    static ULONGLONG next;
+    std::error_code ec;
+    if (g_adopt_off || g_slots->broken() || !g_slots->slots().empty() || !std::filesystem::is_directory(own_profile(), ec)) {
+        g_adopt = false;
+        g_adopt_msg.clear();
+        return;
+    }
+    if (g_adopt && GetTickCount64() < next) return;
+    g_adopt = !g_slots->adopt_existing(own_profile(), tr("Основной", "Main"), stamp_now());
+    next = g_adopt && !g_slots->busy() ? GetTickCount64() + 5000 : 0;
+    const std::string was = g_adopt_msg;
+    g_adopt_msg = next ? tr("Текущее сохранение ещё не добавлено в список слотов: ", "The current save is not in the slot list yet: ") +
+                             g_slots->last_error() : std::string();
+    if (g_adopt_msg != was && (next || g_slot_msg == was)) slot_say(g_adopt_msg, true);
+}
+
 static SlotStore &slots_store() {
     if (!g_slots) {
         g_slots = new SlotStore(std::filesystem::path(g_game.dir) / L"saves",
@@ -1884,20 +1912,9 @@ static SlotStore &slots_store() {
             g_slot_msg = g_slots->recovery_note();
             g_slot_msg_bad = true;
         }
-        g_adopt = g_slots->slots().empty();
     }
-    // The player's current save becomes slot 1; tried again while a game has it.
-    if (g_adopt) {
-        std::filesystem::path prof = std::filesystem::path(g_game.dir) / L"profile";
-        g_adopt = std::filesystem::is_directory(prof) && !g_slots->adopt_existing(prof, tr("Основной", "Main"), stamp_now()) &&
-                  g_slots->busy();
-    }
+    adopt_profile();
     return *g_slots;
-}
-
-static void slot_say(const std::string &m, bool bad) {
-    g_slot_msg = m;
-    g_slot_msg_bad = bad;
 }
 
 static void slot_store_save() {
@@ -1948,6 +1965,20 @@ static bool profile_is(const std::string &value, const std::filesystem::path &fo
     return folder == used || std::filesystem::equivalent(folder, used, ec);
 }
 
+// A deleted slot is no longer the profile: back to "profile", in lumen.ini too, so the game does not make the folder
+// again after Cancel. False when the file could not be written; "Сохранить и назад" then writes it.
+static bool forget_profile_dir(Item *pi, bool shown, bool saved) {
+    if (shown) pi->value.clear(), pi->buf[0] = 0;
+    if (!saved) return true;
+    IniFile fresh;
+    if (!fresh.load(g_game.ini_path)) return false;
+    fresh.unset("profile_dir");
+    if (!fresh.save(g_game.ini_path)) return false;
+    g_game.ini = fresh;
+    pi->loaded.clear();
+    return true;
+}
+
 static void slots_block(float s) {
     SlotStore &st = slots_store();
     Item *pi = profile_item();
@@ -1975,6 +2006,18 @@ static void slots_block(float s) {
         bool active = pi && profile_is(pi->value, pick->folder);
         ImGui::TextDisabled("%s", active ? tr("Активный слот: этот", "This is the active slot") : tr("Этот слот не активен", "This slot is not active"));
     }
+    std::error_code ec;
+    if (!g_adopt && !st.broken() && std::filesystem::is_directory(own_profile(), ec) && !st.lists_folder(own_profile())) {
+        ImGui::TextDisabled("%s", tr("Сохранения из папки profile нет в списке слотов.",
+                "The save in the “profile” folder is not in the slot list."));
+        if (button(tr("Добавить папку profile", "List the “profile” folder"), false, 260 * s)) {
+            if (st.adopt_existing(own_profile(), tr("Основной", "Main"), stamp_now())) {
+                g_slot_pick = st.slots().back().id;
+                slot_say(tr("Папка profile добавлена в список: слот «Основной».", "The “profile” folder is in the list: slot “Main”."), false);
+            } else slot_say(st.last_error(), true);
+            pick = st.find(g_slot_pick);
+        }
+    }
     ImGui::SetNextItemWidth(360 * s);
     ImGui::InputText(tr("Название", "Name"), g_slot_name, sizeof g_slot_name);
     ImGui::TextDisabled("%s", tr("Чтобы удалить слот, впишите сюда его название и нажмите «Удалить».",
@@ -1991,6 +2034,7 @@ static void slots_block(float s) {
     if (button(tr("Новый слот", "New slot"), false, 140 * s)) {
         if (!valid_slot_name(name)) slot_say(tr("Введите название слота (до 40 знаков, без табуляции).",
                 "Type a slot name (up to 40 characters, no tabs)."), true);
+        else if (!g_adopt_msg.empty()) slot_say(g_adopt_msg, true);
         else if (g_adopt) slot_say(tr("Сначала закройте игру: текущее сохранение ещё не добавлено в список слотов.",
                 "Close the game first: the current save is not in the slot list yet."), true);
         else if (st.create(name)) { slot_store_save(); g_slot_pick = st.slots().back().id; slot_say(tr("Слот «",
@@ -2012,18 +2056,32 @@ static void slots_block(float s) {
     // Deleting the slot the game starts with takes a second click: the next start would begin a new game.
     static std::string remove_armed;
     if (button(tr("Удалить", "Delete"), false, 120 * s) && pick) {
-        const bool active = !pick->adopted && pi &&
-                            (profile_is(pi->value, pick->folder) || profile_is(pi->loaded, pick->folder));
-        if (active && name == pick->name && remove_armed != pick->id) {
+        const bool adopted = pick->adopted, shown = !adopted && pi && profile_is(pi->value, pick->folder),
+                   saved = !adopted && pi && profile_is(pi->loaded, pick->folder);
+        if ((shown || saved) && name == pick->name && remove_armed != pick->id) {
             remove_armed = pick->id;
-            slot_say(tr("Это активный слот: после удаления игра начнётся заново, пока вы не выберете другой слот. "
+            slot_say(std::filesystem::is_directory(own_profile(), ec)
+                ? tr("Это активный слот: после удаления игра будет запускаться с сохранением из папки profile, пока вы не выберете другой слот. "
+                     "Чтобы всё равно удалить, нажмите «Удалить» ещё раз.",
+                "This is the active slot: after deleting it the game starts with the save in the “profile” folder until you pick another slot. To delete it anyway, press “Delete” again.")
+                : tr("Это активный слот: после удаления игра начнётся заново, пока вы не выберете другой слот. "
                      "Чтобы всё равно удалить, нажмите «Удалить» ещё раз.",
                 "This is the active slot: after deleting it the game starts from scratch until you pick another slot. To delete it anyway, press “Delete” again."), true);
         }
         else if (!st.remove(pick->id, name, stamp_now())) slot_say(st.last_error(), true);
-        else { slot_store_save(); g_slot_pick.clear(); slot_say(tr("Слот удалён (папка в _deleted).",
-                "Slot deleted (the folder is in _deleted)."), false); }
+        else {
+            slot_store_save();
+            g_slot_pick.clear();
+            g_adopt_off |= adopted;
+            if (adopted) slot_say(tr("Слот убран из списка. Его сохранение осталось в папке profile; вернуть слот можно кнопкой под списком.",
+                "Slot taken off the list. Its save stays in the “profile” folder; the button under the list puts the slot back."), false);
+            else if (forget_profile_dir(pi, shown, saved)) slot_say(tr("Слот удалён (папка в _deleted).",
+                "Slot deleted (the folder is in _deleted)."), false);
+            else slot_say(tr("Слот удалён (папка в _deleted), но lumen.ini записать не удалось. Нажмите «Сохранить и назад».",
+                "Slot deleted (the folder is in _deleted), but lumen.ini could not be written. Press “Save and back”."), true);
+        }
     }
+    pick = st.find(g_slot_pick);   // the buttons above change the list
     // Save files: open the folder, export to a folder the player picks, import from one (replaces the slot's save,
     // after a backup; the first click only arms it). Both need the game closed (checked in SlotStore).
     static bool import_armed = false;
