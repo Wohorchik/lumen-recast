@@ -566,6 +566,9 @@ class Updater:
                 break
             bdir = bdir.with_name(re.sub(r'(-\d{8}-\d{6}).*$', rf'\1-{n}', bdir.name))
         journal = {'from': cur, 'to': m['version'], 'entries': []}
+        st = self.state()
+        if st.get('status') == 'damaged':   # the backup will hold damaged files: see _undone()
+            journal['damaged'] = st.get('to_version') or cur
         bdir.mkdir(parents=True)
         try:
             for rel in todo + removed:
@@ -594,7 +597,7 @@ class Updater:
             write_synced(self.installed_path, manifest_bytes)
         except Exception as e:
             self._restore(bdir, journal)
-            self._write_state(status='rolled-back', error=str(e))
+            self._undone(journal, error=str(e))
             shutil.rmtree(bdir, ignore_errors=True)   # every old file is back in its place
             raise UpdateError(f'update failed, previous version restored: {error_text(e)}')
         self._write_state(status='done', version=m['version'], backup=bdir.name,
@@ -668,6 +671,14 @@ class Updater:
         elif not j.get('had_manifest'):
             self.installed_path.unlink(missing_ok=True)
 
+    def _undone(self, j, **kw):
+        """The state once the files of the backup j describes are back: "rolled-back", or "damaged" when the update it
+        belongs to was the repair of a damaged install. Those files are the damaged ones, still to be repaired."""
+        if j.get('damaged'):
+            kw.update(status='damaged', to_version=str(j['damaged']))
+        self._write_state(**{'status': 'rolled-back', **kw})
+        self._put_back = True
+
     def _other_release(self, j):
         """Is VERSION from neither release of the interrupted run j?"""
         try:
@@ -682,6 +693,7 @@ class Updater:
         (status "replaced"): the backup holds only some files. Returns the status it found."""
         st = self.state()
         found = st.get('status')
+        self._put_back = False
         if found in ('applying', 'rolling-back'):
             try:
                 bdir, j = self._backup(st)
@@ -697,10 +709,10 @@ class Updater:
                 return found
             self._restore(bdir, j)
             if found == 'applying':
-                self._write_state(status='rolled-back', error='an earlier update was interrupted')
+                self._undone(j, error='an earlier update was interrupted')
                 shutil.rmtree(bdir, ignore_errors=True)   # every old file is back in its place
             else:
-                self._write_state(status='rolled-back', version=j['from'], error=None)
+                self._undone(j, version=j['from'], error=None)
         return found
 
     def rollback(self):
@@ -708,10 +720,10 @@ class Updater:
             return self._rollback()
 
     def _rollback(self):
-        found = self.recover()
+        self.recover()
         self.cleanup_old()
         st = self.state()
-        if found in ('applying', 'rolling-back') and st.get('status') == 'rolled-back':   # recover() has just done it
+        if self._put_back:   # recover() has just done it
             return {'status': 'rolled-back', 'version': self.current_version()}
         if st.get('status') != 'done':
             raise UpdateError('nothing to roll back')
@@ -722,7 +734,7 @@ class Updater:
         bdir, j = self._backup(st)
         self._write_state(status='rolling-back')
         self._restore(bdir, j)
-        self._write_state(status='rolled-back', version=j['from'], error=None)
+        self._undone(j, version=j['from'], error=None)
         return {'status': 'rolled-back', 'version': j['from']}
 
     def cleanup(self):
