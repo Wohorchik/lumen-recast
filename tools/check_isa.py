@@ -38,6 +38,18 @@ WIDE = re.compile(r'%[yz]mm\d|%k[0-7]\b')
 DISPATCHED = {
     'blocks_ni': 'runtime/sha256.c sha256_blocks: __builtin_cpu_supports("sha") && __builtin_cpu_supports("sse4.1")',
 }
+# The same for Rust functions (liblumen_rt.a, tools/build_rust.py): their symbols carry a hash of the crate, so a pattern
+# names them.
+DISPATCHED_RUST = {
+    re.compile(r'^_RNvNtCs\w+_10lumen_core6sha25610blocks_sha$'):
+        'rust/crates/core/src/sha256.rs: is_x86_feature_detected!("sha"), ("ssse3") and ("sse4.1")',
+    re.compile(r'^_RN\w+_6memchr4arch6x86_644avx2\w+$'):
+        'memchr, which the standard library uses for backtraces: std::is_x86_feature_detected!("avx2")',
+}
+
+
+def dispatched(func):
+    return func in DISPATCHED or any(p.match(func or '') for p in DISPATCHED_RUST)
 
 
 def find_objdump(hint=None):
@@ -92,13 +104,13 @@ def scan_one(path, objdump):
         if not line[:1].isspace():
             continue
         mn = mnemonic(line)
-        if mn and func not in DISPATCHED and is_non_v2(line, mn):
+        if mn and is_non_v2(line, mn) and not dispatched(func):
             hits[(obj, func)][mn] += 1
     return hits
 
 
 def scan(paths, objdump):
-    """{(file, function): Counter of mnemonics} for every function outside DISPATCHED with a non-v2 instruction."""
+    """{(file, function): Counter of mnemonics} for every function outside DISPATCHED and DISPATCHED_RUST with a non-v2 instruction."""
     hits = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=min(16, os.cpu_count() or 1)) as pool:
         for h in pool.map(lambda p: scan_one(p, objdump), paths):
