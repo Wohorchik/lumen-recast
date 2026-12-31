@@ -64,9 +64,9 @@ def build(out, name, *options):
                    check=True)
 
 
-def check(out):
+def check(out, name='v3', modes=CHECKS):
     """Run lumen.exe --selftest and the probes that need neither the game nor a GPU."""
-    build_dir = out / 'v3'
+    build_dir = out / name
     shutil.copy2(release.unpack('sdl3-dll') / 'SDL3.dll', build_dir)
     shutil.copy2(release.unpack('opus') / 'ucrt64' / 'bin' / 'libopus-0.dll', build_dir)
     # a PC has the Vulkan loader from its GPU driver, a CI runner has no driver
@@ -74,7 +74,7 @@ def check(out):
         shutil.copy2(dll, build_dir)
     write_made_up_exefs(out / 'gen' / 'exefs')
     failed = []
-    for mode in CHECKS:
+    for mode in modes:
         print(f'--- lumen.exe {mode}', flush=True)
         r = subprocess.run([str(build_dir / 'lumen.exe'), '--exefs', str(out / 'gen' / 'exefs'), mode], cwd=build_dir,
                            timeout=300)
@@ -94,8 +94,11 @@ def main():
     write_made_up_game(out / 'gen')
     build(out, 'v3', '--probes', *rust)
     # the second library of the release, for CPUs without AVX2: other code in runtime/fma.c, and check_isa.py runs on it
-    build(out, 'v2', '--cpu', 'v2', '--compile-only', *rust)
+    build(out, 'v2', '--cpu', 'v2', '--make-runtime-lib' if rust else '--compile-only', *rust)
     check(out)
+    if rust:   # what an install does with such a release: link the two libraries, no Rust compiler needed
+        build(out, 'v2-install', '--cpu', 'v2', '--runtime-lib', str(out / 'v2' / 'libtotkrt.a'))
+        check(out, 'v2-install', ['--selftest'])
     print('build_runtime: ok')
 
 
