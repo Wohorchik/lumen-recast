@@ -38,15 +38,10 @@ started the game with these libraries.
 
 The parity programs allow these differences or leave such inputs out; any other difference fails them.
 
-- **Mod archives**: names with a NUL or that are not valid Unicode are refused. The staging folder is always beside
-  `mods`, also when the path ends in a separator (before the fix of #59 the C++ code put it inside). A path too long for
-  Windows is refused before anything is written. A read error of the archive is reported as one, not as a damaged
-  archive.
-- **Saves**: a read error during a copy or its check is an error (before the fix of #59 the C++ code took it for the end
-  of the file, so a cut copy could pass). A folder that cannot be listed or a file whose state cannot be read stops the
-  import before the old save is touched, and so does a `manifest.json` beside `save/` that cannot be read (its hashes
-  would go unchecked). A junction inside a folder to delete is removed, not followed. The export archive is flushed to
-  disk.
+- **Mod archives**: names with a NUL or that are not valid Unicode are refused. A path too long for Windows is refused
+  before anything is written. A read error of the archive is reported as one, not as a damaged archive.
+- **Saves**: a folder that cannot be listed or a file whose state cannot be read stops the import before the old save is
+  touched. A junction inside a folder to delete is removed, not followed. The export archive is flushed to disk.
 - **Resource size table**: sizes whose product does not fit 64 bits are refused instead of wrapping.
 - **PNG**: a picture whose size does not fit the format is refused.
 - **Reverb, compressor**: a zero reference frequency or a zero ratio gives silence or the plain sound, not NaN. The release

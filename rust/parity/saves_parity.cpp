@@ -709,8 +709,7 @@ static void blocked_part() {
             const Held h(at(dir + "/main"), 0);
             install(api, log, 0, at("new"));
         });
-        // A good source, but nobody can read its manifest: Rust refuses. The C++ code goes on without the hashes, until
-        // it is fixed too (#59).
+        // A good source, but nobody can read its manifest: both refuse (#59), it would go in without its hashes checked.
         const string data = good(1);
         const Scene source = {
             file("s/manifest.json",
@@ -735,7 +734,7 @@ static void blocked_part() {
                 const bool ok = api.resolve(at("s"), at("tmp"), &out, &err);
                 log += step("resolve", ok, err);
             },
-            [](const string &, const string &n) { return n.find("resolve: no") != string::npos; }, true);
+            [](const string &o, const string &n) { return o == n && n.find("resolve: no") != string::npos; }, true);
 #endif
     }
 }
