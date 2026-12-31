@@ -414,7 +414,7 @@ static void gift_login_update(Cpu *c) {
     }
     g_login_orig(c);
 }
-__attribute__((constructor)) static void gift_register(void) {   // before hostfn_seal builds the dispatch table
+void gift_init(void) {   // rt_boot: after cfg_init read lumen.ini, before hostfn_seal builds the dispatch table
     if (za_gift_on() && rt_game_version == 202) rt_dispatch_wrap(0x700191f284ull, gift_login_update, &g_login_orig);
 }
 

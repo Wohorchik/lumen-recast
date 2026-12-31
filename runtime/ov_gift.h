@@ -3,7 +3,8 @@
 #pragma once
 #include "host.h"
 
-int za_gift_on(void);                       // ZA_MYSTERY_GIFT=1 (default off)
+int za_gift_on(void);                       // ZA_MYSTERY_GIFT=1 (default off); after cfg_init
+void gift_init(void);                       // the login hook; between cfg_init and hostfn_seal
 
 // nn::bcat over <profile>/mystery_gift/bcat/<directory>/<file>
 void gift_bcat_enum(Cpu *c);                // EnumerateDeliveryCacheDirectory(int *, DirectoryName *, int)
