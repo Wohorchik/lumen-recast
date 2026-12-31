@@ -52,6 +52,13 @@ int main() {
     is(SAVE_ACCESS, ended("fatal", "FATAL", "FATAL: fs: cannot create directory D:/x"), "a folder the game cannot make");
     is(GAME_FILES, ended("fatal", "FATAL", "FATAL: loader: main has SHA-256 ab, expected cd"), "another main");
     is(GAME_FILES, ended("fatal", "FATAL", "FATAL: RomFS read failure"), "RomFS");
+    is(FILE_BUSY, ended("fatal", "FATAL", "FATAL: RomFS overlay D:/mods/a/romfs/x.bin cannot be opened: another program may hold it (close that and restart the game)"),
+       "a mod's file another program holds is not a damaged game");
+    Ending ini = no_status(70);
+    ini.fatal_line = "FATAL: cfg: cannot read the settings file D:/lumen.ini: another program may hold it (close that and start the game again)";
+    is(FILE_BUSY, ini, "a held lumen.ini, before there is a status");
+    is(SAVE_ACCESS, ended("fatal", "FATAL", "FATAL: fs: cannot read D:/save/1/main (another program may hold it); the save itself is unchanged. Close the program"),
+       "a held save file is still about the saves");
     is(GPU_DRIVER, ended("crash", "ACCESS_VIOLATION", "", "nvoglv64.dll"), "a fault in the NVIDIA driver");
     is(GPU_DRIVER, ended("crash", "ACCESS_VIOLATION", "", "AMDVLK64.dll"), "a fault in the AMD driver, any case");
     is(INTERNAL, ended("crash", "ACCESS_VIOLATION", "", ""), "a fault in the port");
@@ -61,7 +68,7 @@ int main() {
 
     if (fatal_line("a\nFATAL: one\nb\nFATAL: two (-2)\r\nc\n") != "FATAL: two (-2)") printf("FAIL: the last FATAL line\n"), fails++;
     if (!fatal_line("nothing here\n").empty()) printf("FAIL: a log without FATAL\n"), fails++;
-    for (int k = NONE; k <= MISSING_DLL; k++)
+    for (int k = NONE; k <= FILE_BUSY; k++)
         if (!text((Kind)k).head[0] || !text((Kind)k).advice[0]) printf("FAIL: kind %d has no text\n", k), fails++;
 
     printf("%s\n", fails ? "FAILED" : "all passed");

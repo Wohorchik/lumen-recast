@@ -234,6 +234,8 @@ _Noreturn void plat_reexec(void);
 // Called first in main: hides the console window unless LUMEN_CONSOLE=1 (or TOTK_CONSOLE=1); the copies of the game
 // the process starts (plat_reexec, plat_restart) then start without a window as well. Nothing on other platforms.
 void plat_console_policy(void);
+// Whether plat_console_policy closed this process's own console: started with a double click, nobody sees its output.
+int plat_console_closed(void);
 
 // A crash goes to fn, which reports it and must end the process. The write-fault hook above runs first.
 // - A fault in this executable's own code (an access violation, an illegal instruction, a division by zero, a stack

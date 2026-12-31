@@ -50,6 +50,9 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PROFILE_BUSY] = "This save profile is already in use: the game is already running with it, or the launcher is working with "
         "the saves right now.\n\nClose the other copy of the game (or wait for the launcher) and start the game again. "
         "Your saves were not touched.",
+    [UI_MENU_INI_BUSY] = "The settings file lumen.ini cannot be read: another program is using it. Without it the game would start "
+        "with another save.\n\nClose the program that holds the file (an antivirus, a sync program, an editor) and start "
+        "the game again.",
     [UI_MENU_VERSION] = "Lumen Recast %s, game %s",
 
     [UI_MENU_FULLSCREEN] = "Fullscreen", [UI_MENU_FULLSCREEN_DESC] = "Fills the screen with the game; F11 toggles it.",
@@ -512,6 +515,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_GAME_SAVE_FAILED] = "Игра не сохранилась! Освободите место на диске и не закрывайте игру.",
     [UI_MENU_PROFILE_BUSY] = "Этот профиль сохранений уже занят: игра с ним уже запущена, или лаунчер сейчас работает с сохранениями."
         "\n\nЗакройте другую копию игры (или дождитесь лаунчера) и запустите игру снова. Сохранения не тронуты.",
+    [UI_MENU_INI_BUSY] = "Файл настроек lumen.ini не читается: его держит другая программа. Без него игра открыла бы другое сохранение."
+        "\n\nЗакройте программу, которая держит файл (антивирус, синхронизация папок, редактор), и запустите игру снова.",
     [UI_MENU_VERSION] = "Lumen Recast %s, игра %s",
 
     [UI_MENU_FULLSCREEN] = "Полный экран", [UI_MENU_FULLSCREEN_DESC] = "Игра на весь экран; F11 переключает режим.",
@@ -1012,6 +1017,9 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_PROFILE_BUSY] = "Este perfil de salvamento já está em uso: o jogo já está aberto com ele, ou o launcher está trabalhando "
         "com os salvamentos agora.\n\nFeche a outra cópia do jogo (ou espere o launcher) e abra o jogo de novo. "
         "Seus salvamentos não foram alterados.",
+    [UI_MENU_INI_BUSY] = "O arquivo de configurações lumen.ini não pode ser lido: outro programa o está usando. Sem ele o jogo "
+        "abriria outro salvamento.\n\nFeche o programa que usa o arquivo (antivírus, sincronização, editor) e abra o jogo "
+        "de novo.",
     [UI_MENU_VERSION] = "Lumen Recast %s, jogo %s",
 
     [UI_MENU_FULLSCREEN] = "Tela cheia", [UI_MENU_FULLSCREEN_DESC] = "O jogo ocupa a tela inteira; F11 alterna.",
@@ -1507,6 +1515,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_GAME_SAVE_FAILED] = "游戏未能存档！请清理磁盘空间，不要关闭游戏。",
     [UI_MENU_PROFILE_BUSY] = "该存档配置正在使用中：游戏已经在用它运行，或者启动器正在处理存档。\n\n请关闭另一个游戏（或等启动器完成）后重新启动游戏。"
         "存档未被改动。",
+    [UI_MENU_INI_BUSY] = "无法读取设置文件 lumen.ini：另一个程序正在使用它。没有它，游戏会打开另一个存档。"
+        "\n\n请关闭占用该文件的程序（杀毒软件、同步软件或编辑器），然后重新启动游戏。",
     [UI_MENU_VERSION] = "Lumen Recast %s，游戏 %s",
     [UI_MENU_FULLSCREEN] = "全屏",
     [UI_MENU_FULLSCREEN_DESC] = "游戏铺满屏幕；按 F11 切换。",

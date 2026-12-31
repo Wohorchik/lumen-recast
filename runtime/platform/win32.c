@@ -1175,6 +1175,9 @@ void plat_test_foreign_fault(void) {
 static int g_no_console;
 static DWORD child_flags(void) { return g_no_console ? CREATE_NO_WINDOW : 0; }
 
+static int console_closed;
+int plat_console_closed(void) { return console_closed; }
+
 void plat_console_policy(void) {
     const char *keep = getenv("LUMEN_CONSOLE");
     if (!keep) keep = getenv("TOTK_CONSOLE");
@@ -1186,7 +1189,7 @@ void plat_console_policy(void) {
     DWORD owners[2];
     if (GetConsoleProcessList(owners, 2) == 1) {   // this process alone owns the window: close it
         FreeConsole();
-        g_no_console = 1;
+        g_no_console = console_closed = 1;
     }
 }
 
