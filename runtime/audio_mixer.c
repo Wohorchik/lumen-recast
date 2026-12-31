@@ -233,6 +233,7 @@ static void output_open(Mixer *m, int rate) {
     SDL_AudioSpec dev = {0};
     int period = 0;
     if (!SDL_GetAudioDeviceFormat(SDL_GetAudioStreamDevice(m->stream), &dev, &period) || period <= 0) period = m->frame;
+    else if (dev.freq > 0) period = (int)(((int64_t)period * rate + dev.freq - 1) / dev.freq);   // the device's frames, in ours
     m->period = period;
     m->target = m->frame * m->prefill > 2 * period ? m->frame * m->prefill : 2 * period;
     if (m->target > RING_FRAMES / 2) m->target = RING_FRAMES / 2;
