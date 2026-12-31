@@ -815,27 +815,37 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(lu.UpdateError, 'previous version restored'):
                 u.apply()
 
-        def go_back(u):
-            u.apply()
-            self.assertEqual(u.rollback()['status'], 'rolled-back')
-
-        def cut_going_back(u):
-            u.apply()
+        def fail_at_version(u):   # cut before VERSION, which is still that of the update cut first
             self.interrupt(u, 0)
             with self.assertRaises(KeyboardInterrupt):
-                u.rollback()
+                u.apply()
 
         for first in (False, True):
-            for how in (cut, cut_and_go_back, fail, go_back, cut_going_back):
-                with self.subTest(how.__name__, first=first), tempfile.TemporaryDirectory() as t:
-                    w = self.damaged(t, first)
-                    how(w.updater())
-                    u = w.updater()
-                    self.assertTrue(u.check()['update_available'])
-                    self.assertEqual(u.apply()['status'], 'updated')
-                    self.assertEqual([(w.root / n).read_text() for n in ('VERSION', 'a.txt', 'b.txt')], ['0.3.0', 'a3', 'b3'])
-                    self.assertFalse(u.check()['update_available'])
-                    self.assertEqual(u.state()['status'], 'done')
+            for to in ('0.3.0', '0.4.0'):
+                for how in (cut, cut_and_go_back, fail, fail_at_version):
+                    with self.subTest(how.__name__, first=first, to=to), tempfile.TemporaryDirectory() as t:
+                        w = self.damaged(t, first)
+                        new = {'VERSION': to, 'a.txt': 'a' + to, 'b.txt': 'b' + to}
+                        w.publish(to, new)
+                        how(w.updater())
+                        u = w.updater()
+                        self.assertTrue(u.check()['update_available'])
+                        self.assertEqual(u.state()['status'], 'damaged')
+                        self.assertEqual(u.apply()['status'], 'updated')
+                        self.assertEqual({n: (w.root / n).read_text() for n in new}, new)
+                        self.assertFalse(u.check()['update_available'])
+
+    def test_repair_is_not_undone(self):
+        """Its backup holds the damaged files."""
+        with tempfile.TemporaryDirectory() as t:
+            w = self.damaged(t, False)
+            u = w.updater()
+            u.apply()
+            self.assertEqual((u.state()['from_version'], u.state()['to_version']), ('0.3.0', '0.3.0'))
+            with self.assertRaisesRegex(lu.UpdateError, 'nothing to roll back: the last update repaired'):
+                u.rollback()
+            self.assertEqual((w.root / 'b.txt').read_text(), 'b3')
+            self.assertFalse(u.check()['update_available'])
 
     def test_damaged_version_file_keeps_the_manifest(self):
         u = self.w.updater()

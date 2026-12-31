@@ -567,8 +567,9 @@ class Updater:
             bdir = bdir.with_name(re.sub(r'(-\d{8}-\d{6}).*$', rf'\1-{n}', bdir.name))
         journal = {'from': cur, 'to': m['version'], 'entries': []}
         st = self.state()
-        if st.get('status') == 'damaged':   # the backup will hold damaged files: see _undone()
-            journal['damaged'] = st.get('to_version') or cur
+        repair = st.get('status') == 'damaged'
+        if repair:   # the backup will hold damaged files, VERSION maybe that of the update which was cut: see _undone()
+            journal.update(damaged=True, damaged_version=st.get('to_version'))
         bdir.mkdir(parents=True)
         try:
             for rel in todo + removed:
@@ -600,7 +601,8 @@ class Updater:
             self._undone(journal, error=str(e))
             shutil.rmtree(bdir, ignore_errors=True)   # every old file is back in its place
             raise UpdateError(f'update failed, previous version restored: {error_text(e)}')
-        self._write_state(status='done', version=m['version'], backup=bdir.name,
+        # from == to: there is nothing to go back to after a repair (launcher-lumen/update_result.hpp read_state)
+        self._write_state(status='done', version=m['version'], backup=bdir.name, from_version=m['version'] if repair else cur,
                           requires_rebuild=bool(m.get('requires_rebuild')),
                           runtime_abi=m.get('runtime_abi'), shader_cache_schema=m.get('shader_cache_schema'),
                           shader_cache_changed=bool(old and old.get('shader_cache_schema') != m.get('shader_cache_schema')),
@@ -675,17 +677,17 @@ class Updater:
         """The state once the files of the backup j describes are back: "rolled-back", or "damaged" when the update it
         belongs to was the repair of a damaged install. Those files are the damaged ones, still to be repaired."""
         if j.get('damaged'):
-            kw.update(status='damaged', to_version=str(j['damaged']))
+            kw.update(status='damaged', to_version=j.get('damaged_version'))
         self._write_state(**{'status': 'rolled-back', **kw})
         self._put_back = True
 
     def _other_release(self, j):
-        """Is VERSION from neither release of the interrupted run j?"""
+        """Is VERSION from none of the releases that the interrupted run j found or brought?"""
         try:
             version_key((self.root / 'VERSION').read_text(encoding='utf-8'))
         except (OSError, UpdateError, ValueError):
             return False
-        return not self._version_in(j['from'], j.get('to'))
+        return not self._version_in(j['from'], j.get('to'), j.get('damaged_version'))
 
     def recover(self):
         """A run that died half way leaves status "applying" or "rolling-back": put (the rest of) the old files back.
@@ -732,6 +734,8 @@ class Updater:
             raise UpdateError(f'nothing to roll back: version {self.current_version()} was unpacked by hand over the last '
                               f'update ({m["version"]})')
         bdir, j = self._backup(st)
+        if j.get('damaged'):
+            raise UpdateError('nothing to roll back: the last update repaired a damaged install')
         self._write_state(status='rolling-back')
         self._restore(bdir, j)
         self._undone(j, version=j['from'], error=None)
