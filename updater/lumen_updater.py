@@ -576,6 +576,7 @@ class Updater:
         except Exception as e:
             self._restore(bdir, journal)
             self._write_state(status='rolled-back', error=str(e))
+            shutil.rmtree(bdir, ignore_errors=True)   # every old file is back in its place
             raise UpdateError(f'update failed, previous version restored: {error_text(e)}')
         self._write_state(status='done', version=m['version'], backup=bdir.name,
                           requires_rebuild=bool(m.get('requires_rebuild')),
@@ -662,6 +663,7 @@ class Updater:
             self._restore(bdir, j)
             if found == 'applying':
                 self._write_state(status='rolled-back', error='an earlier update was interrupted')
+                shutil.rmtree(bdir, ignore_errors=True)   # every old file is back in its place
             else:
                 self._write_state(status='rolled-back', version=j['from'], error=None)
         return found

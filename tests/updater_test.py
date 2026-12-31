@@ -439,6 +439,42 @@ class Tests(unittest.TestCase):
         self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'new-exe')
         self.data_intact()
 
+    def test_failed_update_leaves_no_backup(self):
+        u = self.w.updater()
+        undo = self.lock('tools/a.py', rename_too=True)
+        try:
+            for _ in range(2):
+                with self.assertRaisesRegex(lu.UpdateError, 'previous version restored'):
+                    u.apply()
+        finally:
+            undo()
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.assertEqual(list(u.dir.glob('backup-*')), [])
+        self.interrupt(u, 1)
+        with self.assertRaises(KeyboardInterrupt):
+            u.apply()
+        self.assertEqual(len(list(u.dir.glob('backup-*'))), 1)
+        self.assertEqual(self.w.updater().recover(), 'applying')
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.assertEqual(list(u.dir.glob('backup-*')), [])
+
+    def test_backup_stays_until_the_restore_has_worked(self):
+        u = self.w.updater()
+
+        def broken(bdir, journal):
+            raise OSError(errno.EIO, 'read error')
+        undo, u._restore = self.lock('tools/a.py', rename_too=True), broken
+        try:
+            with self.assertRaises(OSError):
+                u.apply()
+        finally:
+            undo()
+        self.assertEqual(u.state()['status'], 'applying')
+        self.assertEqual([p.name for p in u.dir.glob('backup-*')], [u.state()['backup']])
+        self.w.updater().recover()   # the next run puts the old files back from it
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.data_intact()
+
     def test_backups_stay_when_in_doubt(self):
         u = self.w.updater()
         u.apply()

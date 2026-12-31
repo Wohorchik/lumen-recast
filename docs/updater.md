@@ -52,8 +52,8 @@ right. A launcher opened by hand while files are being replaced says so and clos
    deleted and a new one. Before the first change it checks that the disk can hold the backup and the new files.
    Then the backups of earlier updates are deleted: only the one the state names can be rolled back to. They all stay
    when that one is not whole, and after a repair of the same version.
-5. Any failure, or a run that died half way (found at the next start), restores the backup. `rollback` does the
-   same for the last finished update; its state is `rolling-back` until it ends, so a rollback that died half way is
+5. Any failure, or a run that died half way (found at the next start), restores the backup and, once every file is
+   back, deletes it. `rollback` restores that of the last finished update; its state is `rolling-back` until it ends, so a rollback that died half way is
    finished by the next run too (`rollback` also undoes an interrupted `apply`). Copies are flushed to the disk before they are renamed into place.
 
 The updater trusts its own files in `updates/` no more than a manifest: every path of the journal and of
