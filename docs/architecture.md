@@ -142,7 +142,7 @@ Why Vulkan rather than D3D12 or wgpu:
 ### 5. Toolchain
 
 - Generated C: MSYS2 UCRT64 Clang + LLD. The generated code uses GNU extensions (`__int128`, `musttail`, vector types) that `cl.exe` cannot compile.
-- Host code: the same Clang, C11.
+- Host code: the same Clang, C11. With `--rust`, part of it comes from [rust/](../rust/README.md) behind the same headers.
 - Builds: `tools/build_game.py` writes a Ninja file and runs MSYS2 Ninja. Every object is hashed before linking, because a faulty RAM module once flipped bits in stored objects.
 - Analysis: Ghidra with the Switch loader, Capstone, `llvm-objdump`.
 - Players: the installer ([installer.md](installer.md)) builds the game code on the player's machine with a bundled llvm-mingw, so no recompiled code is ever distributed.

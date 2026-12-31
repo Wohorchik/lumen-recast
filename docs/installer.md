@@ -71,7 +71,7 @@ games/                the game profiles (games/za: ids and version values, no ga
 shader-prep/          Z-A's first-start shader warm-up: prepare_shaders.py, ooz_fetch.py, za-shader-list.bin
 llvm/                 llvm-mingw, x86_64-only subset (Apache-2.0 with LLVM exception; mingw-w64 parts permissive)
 runtime/              libtotkrt.a, libtotkrt-v2.a and the headers the generated code and modules.c/romfs.c/patches.c
-                      include
+                      include; liblumen_rt.a when the release was made with --rust (rust/README.md)
 bin/                  totk_xlate.exe (+ totk_xlate.id), hactool.exe, SDL3.dll, libopus-0.dll, ninja.exe
 data/                 shader_list.tsv (for Z-A only a comment line: the list of the base project's game is not used);
                       pgo-<ver>.profdata + .json when an execution profile exists (building.md, "Profile-guided build")

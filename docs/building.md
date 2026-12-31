@@ -131,6 +131,14 @@ Settings live in `lumen.ini` next to `lumen.exe` ([lumen.ini.example](../lumen.i
 
 Not adapted to Z-A, from the base project's first game: `tools/make_romfs_patches.py` (the RomFS overlay with the frame-rate fix and the Xbox and PC button prompts of that game's files; Z-A's PC and PlayStation prompts come from `tools/make_za_icons.py`, see [controls.md](controls.md)), `tools/extract.py`, `tools/prepare_shaders.py` and `tools/shader_census.py`.
 
+### Rust parts (optional)
+
+`tools/build_game.py --rust` and `tools/make_release.py --rust` answer part of the runtime and of the launcher from `rust/`
+instead of the C and C++ files: the ZIP readers, the save import, the mod installer, the mod tables, the texture decoder and
+some more ([rust/README.md](../rust/README.md)). Rust comes from rustup, which fetches the version `rust/rust-toolchain.toml`
+pins. For `build_game.py` pass `--toolchain` with an llvm-mingw folder; linking with MSYS2's libraries has not been tried.
+Nothing needs Rust without the switch.
+
 ### Portable folder
 
 `.venv\Scripts\python tools\package_build.py --version <ver>` (not tried for Z-A) writes `build\<ver>-portable`, which runs on another of
@@ -250,6 +258,8 @@ CI builds the runtime without a game: `python tools\ci\build_runtime.py` (Python
 compiler and headers, compiles all of `runtime\` with the release's flags against a made-up two-module layout, links a
 `lumen.exe` that holds no game code and runs `--selftest` and the probes that need neither the game nor a GPU. It shows
 compile and link errors before a merge; it does not show that the game runs.
+
+`python tools/ci/check_rust.py` compares the Rust parts with the C and C++ files they stand in for ([rust/README.md](../rust/README.md)).
 
 Shaders: `.venv-py314\Scripts\python tools\shader_census.py --version <ver> --translate` extracts every Maxwell shader
 to `build\<ver>\shaders\` and runs it through the translator and `spirv-val`; failure groups go to `failures.txt`.
