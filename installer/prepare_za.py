@@ -256,7 +256,11 @@ def drop_warmup_without_ooz(out):
     if (out / 'ooz' / 'ooz.pyd').is_file():
         return
     for name in ('tools/prepare_shaders.py', 'data/za-shader-list.bin'):
-        (out / name).unlink(missing_ok=True)
+        try:
+            (out / name).unlink(missing_ok=True)
+        except OSError as e:   # a virus scanner can hold the file just copied; it costs only the message
+            print(f'prepare: warning: {name} could not be removed ({e}); the game will say that the shader preparation '
+                  'failed', file=sys.stderr)
 
 
 # the runtime's DLLs and the shader translator, from the release's bin/ (the game does not start without the DLLs)
