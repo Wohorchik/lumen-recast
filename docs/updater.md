@@ -61,7 +61,9 @@ The updater trusts its own files in `updates/` no more than a manifest: every pa
 `backup-...` folder of `updates/`. When an interrupted update cannot be undone (the backup is gone or damaged) or
 `update-state.json` is unreadable, the state is `damaged` and `check` offers the latest release even at the same
 version: `apply` then puts every wrong file right. A damaged `installed-manifest.json` only means that nothing is
-deleted by the next update.
+deleted by the next update. The same holds after a release was unpacked by hand over an updated folder (`VERSION` is then
+not the file that manifest lists): the version comes from `VERSION`, and `rollback` refuses, because the backup of the
+earlier update would mix the files of two releases.
 
 One run at a time: the updater and the setup (`installer/prepare_za.py`) hold a lock on the release folder
 (`updater/folder_lock.py`, `updates/install.lock`; the system drops it when the process ends). A second one stops at

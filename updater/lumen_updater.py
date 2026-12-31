@@ -296,11 +296,30 @@ class Updater:
 
     def installed_manifest(self):
         """The manifest of the installed release, or None. It says which files an update deletes, so it passes the same
-        checks as a downloaded one; a damaged one counts as none (nothing is deleted, the version comes from VERSION)."""
+        checks as a downloaded one; a damaged one counts as none (nothing is deleted, the version comes from VERSION), and
+        so does one that describes another release than the files (see _unpacked_over)."""
+        m = self._last_manifest()
+        return None if m and self._unpacked_over(m) else m
+
+    def _last_manifest(self):
+        """The manifest of the last update made here, or None; the files can be another release's by now."""
         try:
             return parse_manifest(self.installed_path.read_bytes(), allow_any_archive=True)
         except (FileNotFoundError, UpdateError):
             return None
+
+    def _unpacked_over(self, m):
+        """Was another release unpacked by hand over the one m describes? Then VERSION is not the file m lists. A missing
+        VERSION or one that holds no version is damage, not another release."""
+        want = next((f['sha256'] for f in m['files'] if f['path'].lower() == 'version'), None)
+        v = self.root / 'VERSION'
+        if want is None or not v.is_file() or sha256_file(v) == want:
+            return False
+        try:
+            version_key(v.read_text(encoding='utf-8'))
+        except (UpdateError, ValueError):
+            return False
+        return True
 
     def current_version(self):
         m = self.installed_manifest()
@@ -659,6 +678,10 @@ class Updater:
             return {'status': 'rolled-back', 'version': self.current_version()}
         if st.get('status') != 'done':
             raise UpdateError('nothing to roll back')
+        m = self._last_manifest()
+        if m and self._unpacked_over(m):   # the backup holds only some files: putting them back would mix two releases
+            raise UpdateError(f'nothing to roll back: version {self.current_version()} was unpacked by hand over the last '
+                              f'update ({m["version"]})')
         bdir, j = self._backup(st)
         self._write_state(status='rolling-back')
         self._restore(bdir, j)

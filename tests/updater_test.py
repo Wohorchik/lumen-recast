@@ -644,6 +644,36 @@ class Tests(unittest.TestCase):
         self.assertEqual(u.apply()['removed'], 0)
         self.assertTrue((self.w.root / 'tools/a.py').is_file())
 
+    def test_release_unpacked_by_hand_over_an_update(self):
+        u = self.w.updater()
+        u.apply()
+        by_hand = {'LumenRecast.exe': 'v5', 'tools/a.py': 'v5-a', 'VERSION': '0.5.0+abc1234\n', 'v5.txt': 'x'}
+        for n, d in by_hand.items():
+            (self.w.root / n).write_bytes(d.encode())
+        self.w.publish('0.5.0', by_hand)
+        self.assertEqual(u.current_version(), '0.5.0+abc1234')
+        self.assertFalse(u.check()['update_available'])
+        with self.assertRaisesRegex(lu.UpdateError, r'nothing to roll back: version 0\.5\.0.*\(0\.2\.0\)'):
+            u.rollback()
+        self.assertEqual(u.state()['status'], 'done')
+        for n, d in by_hand.items():
+            self.assertEqual((self.w.root / n).read_bytes(), d.encode(), n)
+        # the next update by button works, deletes nothing by the old list, and can be undone
+        self.w.publish('0.6.0', {'LumenRecast.exe': 'v6', 'VERSION': '0.6.0'})
+        self.assertEqual((u.apply()['removed'], u.current_version()), (0, '0.6.0'))
+        self.assertEqual(u.rollback(), {'status': 'rolled-back', 'version': '0.5.0+abc1234'})
+        for n, d in by_hand.items():
+            self.assertEqual((self.w.root / n).read_bytes(), d.encode(), n)
+        self.data_intact()
+
+    def test_damaged_version_file_keeps_the_manifest(self):
+        u = self.w.updater()
+        u.apply()
+        for damage in (lambda v: v.write_bytes(b'\xff\0\0'), lambda v: v.write_text(''), lambda v: v.unlink()):
+            damage(self.w.root / 'VERSION')
+            self.assertEqual(u.check()['current'], '0.2.0')
+        self.assertEqual(u.rollback()['version'], '0.1.0')
+
     def test_second_run_is_refused(self):
         u = self.w.updater()
         plain, seen = u.fetch, []
