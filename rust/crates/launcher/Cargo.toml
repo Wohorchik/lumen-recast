@@ -1,0 +1,18 @@
+[package]
+name = "lumen-launcher"
+description = "The launcher's C++ functions that Rust answers (include/lumen_launcher.h)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "lumen_launcher"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+lumen-core.workspace = true
+
+[lints]
+workspace = true

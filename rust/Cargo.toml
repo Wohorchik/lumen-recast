@@ -1,0 +1,29 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/runtime", "crates/launcher"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+# No crates from outside this workspace: nothing to download, audit or list in THIRD_PARTY_NOTICES.md besides Rust's own
+# standard library. tools/build_rust.py builds with --offline --locked.
+[workspace.dependencies]
+lumen-core = { path = "crates/core" }
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unsafe_code = "deny"            # allowed by name in the ffi and os modules only
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+# panic stays "unwind": every exported function catches a panic and returns its error value (crates/*/src/ffi.rs), so a
+# bug in a parser is a refused file, not a closed game.
+overflow-checks = true
+debug = false
+strip = "debuginfo"
