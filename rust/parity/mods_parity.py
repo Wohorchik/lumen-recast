@@ -586,6 +586,11 @@ class Run:
                     x.startswith('apply write_failed') for x in new):
                 self.known['a path longer than the game can open, refused by Rust'] += 1
                 return None
+            # both stop there on Windows, the C++ code after it made the mods folder
+            if self.windows and old == new and old_tree == {**new_tree, b'mods': None} and any(
+                    x.startswith('apply write_failed') for x in new):
+                self.known['an empty mods folder left by C++ after a path that is too long'] += 1
+                return None
             diff = [f'- {x}' for x in old if x not in new] + [f'+ {x}' for x in new if x not in old]
             names = sorted(n for n in {*old_tree, *new_tree} if old_tree.get(n, 0) != new_tree.get(n, 0))
             for n in names[:20]:
