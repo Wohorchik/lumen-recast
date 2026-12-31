@@ -62,6 +62,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_game  # noqa: E402
+import build_rust  # noqa: E402
 import build_xlate  # noqa: E402
 import check_content  # noqa: E402
 import shader_list  # noqa: E402
@@ -130,7 +131,7 @@ LLVM_SKIP_DIRS = {'aarch64-w64-mingw32', 'armv7-w64-mingw32', 'i686-w64-mingw32'
 LLVM_SKIP_SUFFIXES = {'.idl', '.tlb'}
 
 # tools/ files copied from the repo into the release folder.
-TOOLS_FILES = ['build_game.py', 'build_shaders.py', 'button_icons.py', 'check_content.py', 'check_isa.py', 'extract.py',
+TOOLS_FILES = ['build_game.py', 'build_rust.py', 'build_shaders.py', 'button_icons.py', 'check_content.py', 'check_isa.py', 'extract.py',
                'hostmem.py', 'make_romfs_patches.py', 'ncz.py', 'pack_shader_cache.py',
                'romfs_index.py', 'shader_census.py', 'shader_list.py', 'code_patch.py',
                'exefs_patches.py', 'game_profile.py']
@@ -245,6 +246,15 @@ def clean_env(*path_dirs):
     env = {k: v for k, v in os.environ.items() if k.upper() in keep}
     env['PATH'] = os.pathsep.join([*(str(Path(d)) for d in path_dirs), rf'{system}\System32', system])
     return env
+
+
+def rust_env(env):
+    """env with the Rust compiler reachable: the folder rustc is in, and rustup's and cargo's homes where they are set."""
+    found = shutil.which('rustc')
+    if not found:
+        sys.exit(f'--rust: no rustc on PATH: install rustup (https://rustup.rs); it fetches Rust {build_rust.pinned()} itself')
+    homes = {k: os.environ[k] for k in ('RUSTUP_HOME', 'CARGO_HOME') if k in os.environ}
+    return {**env, **homes, 'PATH': env['PATH'] + os.pathsep + str(Path(found).parent)}
 
 
 def run(cmd, **kw):
@@ -522,6 +532,11 @@ OTHER_LICENSES = ['LumenRecast-LICENSE.txt', 'FidelityFX-FSR-LICENSE.txt', 'Robo
                   'vulkan-headers-LICENSE.txt', 'vulkan-loader-LICENSE.txt', 'vulkan-memory-allocator-LICENSE.txt',
                   'zstd-LICENSE.txt', 'libvpx-LICENSE.txt', 'libvpx-PATENTS.txt', 'llvm-mingw-LICENSE.txt',
                   'Tcl-Tk-license.terms']
+# With --rust the Rust standard library is in LumenRecast.exe and libtotkrt.a's companion: the compiler's
+# share/doc/rust/<path> -> name in licenses/. The copyright list holds the notices of the crates the library uses.
+RUST_LICENSES = {'COPYRIGHT-library.html': 'Rust-std-COPYRIGHT.html', 'licenses/MIT.txt': 'Rust-MIT.txt',
+                 'licenses/Apache-2.0.txt': 'Rust-Apache-2.0.txt', 'licenses/LLVM-exception.txt': 'Rust-LLVM-exception.txt',
+                 'licenses/Unicode-3.0.txt': 'Rust-Unicode-3.0.txt'}
 # Texts that stay in their component's own folder.
 IN_PLACE_LICENSES = ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'llvm/LICENSE.TXT', 'python/LICENSE.txt',
                      'python/tcl/tk9.0/demos/license.terms',   # Tcl/Tk: the only copy the python.org component carries
@@ -558,6 +573,16 @@ def collect_licenses(out):
     shutil.copy2(out / 'python' / 'tcl' / 'tk9.0' / 'demos' / 'license.terms', lic / 'Tcl-Tk-license.terms')
 
 
+def collect_rust_licenses(out):
+    """The Rust standard library is linked into LumenRecast.exe and lumen.exe: its copyright list and licence texts, as
+    the compiler's own documentation carries them. license_problems asks for them when runtime/ holds liblumen_rt.a."""
+    docs = build_rust.sysroot() / 'share' / 'doc' / 'rust'
+    for path, name in RUST_LICENSES.items():
+        if not (docs / path).is_file():
+            sys.exit(f'{docs / path} not found: the rustc component of the pinned toolchain carries it')
+        shutil.copy2(docs / path, out / 'licenses' / name)
+
+
 def license_problems(out):
     """What keeps the folder from being released: a missing or blank licence text, a component without one, a file that
     must not be shipped."""
@@ -574,6 +599,9 @@ def license_problems(out):
         need(rel, 'every release')
     for name in OTHER_LICENSES:
         need(f'licenses/{name}', 'every release')
+    if (out / 'runtime' / build_rust.RT_LIB).is_file():
+        for name in RUST_LICENSES.values():
+            need(f'licenses/{name}', f'runtime/{build_rust.RT_LIB}')
     for folder, table, what in (('bin', BIN_LICENSES, 'BIN_LICENSES'),
                                 ('runtime/third_party', THIRD_PARTY_LICENSES, 'THIRD_PARTY_LICENSES')):
         for p in sorted((out / folder).glob('*')):
@@ -645,22 +673,27 @@ def profiles():
     return found
 
 
-def runtime_lib(out, llvm, pgo):
+def runtime_lib(out, llvm, pgo, rust=False):
     """Build libtotkrt.a (x86-64-v3) and libtotkrt-v2.a (x86-64-v2) with the folder's llvm/, and copy them, the headers
-    and the install-side sources into runtime/. pgo: profiles() of the release."""
+    and the install-side sources into runtime/. pgo: profiles() of the release. rust: liblumen_rt.a beside them answers
+    for part of the runtime (build_game.py --rust); one file serves both libraries, since Rust code is built for plain
+    x86-64 and looks at the CPU at run time."""
     version = lifted_version()
     gen = gen_dir(version)
     rt = out / 'runtime'
     # the runtime is the same for every update: any update's profile covers it (the newest update's, as players run it)
     newest = sorted(pgo.items())[-1:]
+    env = clean_env(llvm / 'bin', out / 'bin')
     for cpu, name in (('v3', 'libtotkrt.a'), ('v2', 'libtotkrt-v2.a')):
         build = MAIN_ROOT / 'build' / 'release-check' / f'rtlib-{cpu}'
         run([sys.executable, ROOT / 'tools' / 'build_game.py', '--game', GAME, '--make-runtime-lib', '--toolchain', llvm, '--cpu', cpu,
              '--version', version, '--deps', out / 'runtime' / 'deps', '--ninja', out / 'bin' / 'ninja.exe',
              '--gen', gen, '--out', build, *(['--pgo', newest[0][1]] if newest else []),
-             *(['--expected', EXPECTED] if EXPECTED else [])],
-            env=clean_env(llvm / 'bin', out / 'bin'))
+             *(['--expected', EXPECTED] if EXPECTED else []), *(['--rust'] if rust else [])],
+            env=rust_env(env) if rust else env)
         shutil.copy2(build / 'libtotkrt.a', rt / name)
+        if rust:
+            shutil.copy2(build / build_rust.RT_LIB, rt / build_rust.RT_LIB)
     for p in sorted((ROOT / 'runtime').rglob('*')):
         if p.suffix in RUNTIME_SUFFIXES and p.is_file():
             (rt / p.relative_to(ROOT / 'runtime')).parent.mkdir(parents=True, exist_ok=True)
@@ -720,10 +753,11 @@ def version():
     return (ROOT / 'VERSION').read_text(encoding='utf-8').strip() + '+' + r.stdout.strip()
 
 
-def build_lumen(out, llvm):
+def build_lumen(out, llvm, rust=False):
     """LumenRecast.exe, the Lumen Recast launcher (launcher-lumen/: ImGui over DirectX 11). Built the way
     launcher-lumen's build.sh does, with the bundled llvm-mingw. Its --prepare mode runs python\\python.exe
-    installer\\prepare_za.py with the same arguments (RecompLauncher's prepare step)."""
+    installer\\prepare_za.py with the same arguments (RecompLauncher's prepare step). rust: the archive, mod and save code comes
+    from rust/ through launcher-lumen/rust/ instead of the C++ files of build_rust.LAUNCHER_SOURCES."""
     src = ROOT / 'launcher-lumen'
     imgui = src / 'third_party' / 'imgui'
     work = MAIN_ROOT / 'build' / 'release-check' / 'lumen'
@@ -741,6 +775,8 @@ def build_lumen(out, llvm):
     objects = []
 
     def compile_one(source, name, extra=()):
+        if rust and source.is_relative_to(src) and source.relative_to(src).as_posix() in build_rust.LAUNCHER_SOURCES:
+            return
         obj = work / (name + '.o')
         run([cxx, *flags, *extra, '-c', source, '-o', obj], env=env)
         objects.append(obj)
@@ -770,13 +806,20 @@ def build_lumen(out, llvm):
     compile_one(src / 'pad_capture.cpp', 'pad_capture')
     # the game's binding tables and rules (C): the Controls page writes what the game's F1 menu would
     cc = llvm / 'bin' / 'x86_64-w64-mingw32-clang.exe'
-    run([cc, '-O2', '-Wall', prefix_map, f'-I{ROOT / "runtime"}', '-c', ROOT / 'runtime' / 'input_map.c', '-o', work / 'input_map.o'],
-        env=env)
-    objects.append(work / 'input_map.o')
+    libs = []
+    if rust:
+        for f in build_rust.LAUNCHER_BRIDGES:
+            compile_one(src / f, Path(f).stem, (f'-I{ROOT / "rust" / "include"}',))
+        target = build_rust.WINDOWS
+        libs = [build_rust.build(work / 'rust', target) / build_rust.LAUNCHER_LIB, *build_rust.LINK_LIBS[target]]
+    else:
+        run([cc, '-O2', '-Wall', prefix_map, f'-I{ROOT / "runtime"}', '-c', ROOT / 'runtime' / 'input_map.c', '-o', work / 'input_map.o'],
+            env=env)
+        objects.append(work / 'input_map.o')
     compile_one(src / 'launcher.cpp', 'launcher')
     res = work / 'launcher_lumen_rc.o'   # the icon of LumenRecast.exe
     run([llvm / 'bin' / 'llvm-windres.exe', '-I', ROOT / 'runtime', '-O', 'coff', src / 'launcher.rc', '-o', res], env=env)
-    run([cxx, '-municode', '-mwindows', '-static', '-o', out / 'LumenRecast.exe', *objects, res,
+    run([cxx, '-municode', '-mwindows', '-static', '-o', out / 'LumenRecast.exe', *objects, res, *libs,
          '-ld3d11', '-ldxgi', '-ld3dcompiler', '-ldwmapi', '-lole32', '-luuid', '-lwindowscodecs', '-lshell32',
          '-lgdi32', '-luser32'], env=env)
     # the start screen picture; without it the launcher shows a placeholder
@@ -915,6 +958,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('--out', type=Path, required=True, help='release folder (replaced)')
     ap.add_argument('--zip', type=Path, help='also write the folder as this zip, with <zip>.sha256 beside it')
+    ap.add_argument('--rust', action='store_true',
+                    help='build the parts rust/ covers from Rust (rust/README.md); without it the release is C and C++ only')
     ap.add_argument('--prove', action='store_true', help='only run the compile-and-probe check on an existing folder')
     ap.add_argument('--cpu', choices=('v2', 'v3'), default='v3',
                     help='--prove: build and run the check for this CPU level (default v3)')
@@ -946,10 +991,12 @@ def main():
     build_bin(out)
     build_deps(out)
     pgo = profiles()
-    runtime_lib(out, llvm, pgo)
+    runtime_lib(out, llvm, pgo, args.rust)
     build_sources(out, pgo)
-    build_lumen(out, llvm)
+    build_lumen(out, llvm, args.rust)
     collect_licenses(out)
+    if args.rust:
+        collect_rust_licenses(out)
     check_licenses(out)
     check_folder(out)
     check_bundle_za(out)

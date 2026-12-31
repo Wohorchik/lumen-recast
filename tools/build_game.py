@@ -69,6 +69,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+import build_rust
 import check_isa
 import game_profile
 import romfs_index
@@ -296,6 +297,13 @@ def write_if_changed(path, text):
     path.write_text(text, encoding='utf-8', newline='\n')   # Ninja and clang read UTF-8; paths may be non-ASCII
 
 
+def copy_if_changed(src, dst):
+    """The same for a file another tool writes on every run."""
+    if not dst.is_file() or dst.read_bytes() != src.read_bytes():
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, dst)
+
+
 def copy_romfs_patches(version, out):
     """lumen.exe loads romfs-patches beside romfs-index.bin (runtime/romfs.c overlay_init). tools/make_romfs_patches.py
     writes them into build/<version> only, so a build in another directory ran without the 60 fps overlay (the quick
@@ -383,7 +391,7 @@ def runtime_sources(skip=()):
     return sorted(p for p in found if p.name not in skip and not other_os(p.name))
 
 
-def install_stamp(out, runtime_lib):
+def install_stamp(out, runtime_lib, rust_lib=None):
     """Write obj/runtime/inputs.sha256, one hash over the runtime library, the INSTALL_SIDE sources and every runtime
     header, and return its path. Release zips up to 0.3.13 dated every file 1980-01-01, and a zip's dates are those of
     its build, not of the unpacking (make_release.py write_zip), so a new release extracted over an old Setup folder
@@ -399,6 +407,8 @@ def install_stamp(out, runtime_lib):
     for p in files:
         h.update(f'{p.relative_to(RUNTIME).as_posix()} {file_sha256(p)}\n'.encode())
     h.update(f'{LIB_NAME} {file_sha256(runtime_lib)}\n'.encode())
+    if rust_lib:
+        h.update(f'{rust_lib.name} {file_sha256(rust_lib)}\n'.encode())
     path = out / 'obj' / 'runtime' / 'inputs.sha256'
     write_if_changed(path, h.hexdigest() + '\n')
     return path
@@ -467,16 +477,20 @@ def port_version():
     return path.read_text(encoding='utf-8').strip() if path.is_file() else 'unknown'
 
 
-def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=None, make_lib=False, stamp=None):
+def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=None, make_lib=False, stamp=None,
+               rust_lib=None):
     """build.ninja text, and the object lists per module. With prebuilt the generated objects already exist in
     out/obj and are link inputs without a compile edge. runtime_lib: a prebuilt library replaces the runtime objects
     except INSTALL_SIDE. make_lib: build only that library, from the runtime objects except INSTALL_SIDE. stamp: the
-    install_stamp file, an extra input of the runtime objects and of the link."""
+    install_stamp file, an extra input of the runtime objects and of the link. rust_lib: liblumen_rt.a, which answers
+    for the runtime sources of build_rust.RUNTIME_SOURCES (--rust)."""
     inc = f'-I {cmd_path(RUNTIME)} -I {cmd_path(gen)}'
     vma = f'{cmd_path(DEPS / "include")} -I {cmd_path(DEPS / "include" / "vma")}' if DEPS else cmd_path(vma_include())
     imgui = cmd_path(RUNTIME / 'third_party' / 'imgui')
     rt_inc = f'{inc} -I {cmd_path(out)} -I {vma} -I {imgui}'   # romfs_config.h, vk_mem_alloc.h (+ deps headers), imgui.h
     libs = [f'-L {cmd_path(DEPS / "lib")}'] + (LLVM_LINK_LIBS if WIN else LINK_LIBS) if DEPS else LINK_LIBS
+    if rust_lib:   # an ordinary archive: only the members something refers to; its system libraries come after it
+        libs = [cmd_path(rust_lib)] + libs + build_rust.LINK_LIBS[build_rust.host_target()]
     # The released runtime library carries file names (__FILE__, debug info): none of them names a folder of the
     # builder's PC.
     prefix_maps = []
@@ -570,7 +584,7 @@ def ninja_file(gen, out, mods, pool_depth, skip=(), prebuilt=False, runtime_lib=
                   f'  command = $cc $ldflags @$out.rsp -Wl,--whole-archive {cmd_path(runtime_lib)} -Wl,--no-whole-archive $libs -o $out',
                   '  rspfile = $out.rsp', '  rspfile_content = $in_newline', '  description = LINK $out']
     lines += ['', f'build {ninja_path(exe)}: {rule} ' + ' '.join(ninja_path(o) for o in every) +
-              (f' | {ninja_path(runtime_lib)}' if runtime_lib else '') + (f' {ninja_path(stamp)}' if stamp else ''),
+              (' |' + ''.join(f' {ninja_path(p)}' for p in (runtime_lib, rust_lib, stamp) if p) if runtime_lib or rust_lib else ''),
               'build objects: phony ' + ' '.join(ninja_path(o) for o in every), f'default {ninja_path(exe)}', '']
     return '\n'.join(lines), objs, exe
 
@@ -920,6 +934,10 @@ def main():
                     help=f'build only <out>/{LIB_NAME} from runtime/ (no generated C, no lumen.exe)')
     ap.add_argument('--runtime-lib', type=Path, help=f'link against this {LIB_NAME} instead of compiling runtime/ '
                                                     f'({", ".join(sorted(INSTALL_SIDE))} and modules.c still compile)')
+    ap.add_argument('--rust', action='store_true',
+                    help=f'answer {len(build_rust.RUNTIME_SOURCES)} runtime sources from {build_rust.RT_LIB} (rust/README.md; '
+                         'needs the Rust compiler rust/rust-toolchain.toml pins) instead of compiling their C. '
+                         f'With --make-runtime-lib it lands beside {LIB_NAME}; --runtime-lib links one it finds there')
     ap.add_argument('--pgo', metavar='gen|FILE',
                     help='profile-guided optimisation, generated code at -O2: gen builds an instrumented lumen.exe '
                          '(needs --toolchain on Windows: MSYS2 clang ships no profile runtime); FILE builds with that '
@@ -1050,6 +1068,10 @@ def main():
         global PROBES
         PROBES = True
         RT_FLAGS.append('-DLUMEN_PROBES')
+    if args.rust:
+        if args.runtime_lib:
+            sys.exit(f'build_game: --rust compiles the runtime; a {build_rust.RT_LIB} beside --runtime-lib is linked without it')
+        skip |= build_rust.RUNTIME_SOURCES
     main_out = (ROOT / 'build' / args.version).resolve()
     pairs = None
     if args.make_runtime_lib:
@@ -1078,9 +1100,15 @@ def main():
     if runtime_lib and missing:
         sys.exit(f'build_game: {", ".join(missing)} missing from {flag_path(RUNTIME)}: the release must ship every '
                  f'INSTALL_SIDE source beside {runtime_lib.name}')
-    stamp = install_stamp(out, runtime_lib) if runtime_lib else None
+    rust_lib = None
+    if args.rust:
+        rust_lib = out / build_rust.RT_LIB
+        copy_if_changed(build_rust.build(out / 'rust') / build_rust.RT_LIB, rust_lib)
+    elif runtime_lib and (runtime_lib.parent / build_rust.RT_LIB).is_file():
+        rust_lib = runtime_lib.parent / build_rust.RT_LIB   # the release was made with --rust
+    stamp = install_stamp(out, runtime_lib, rust_lib) if runtime_lib else None
     text, objs, exe = ninja_file(gen, out, mods, jobs, skip, pairs is not None, runtime_lib,
-                                 args.make_runtime_lib, stamp)
+                                 args.make_runtime_lib, stamp, rust_lib)
     write_if_changed(out / 'build.ninja', text)
 
     env = dict(os.environ)
@@ -1101,7 +1129,7 @@ def main():
     if args.cpu == 'v2':
         # Inline assembly, target attributes and intrinsics pass -march=x86-64-v2 by; one vmovdqa of a YMM register
         # stops a CPU without AVX (tools/check_isa.py)
-        fail = check_isa.check_objects(objs['runtime'], objdump_tool(), out / 'obj' / 'runtime' / 'isa-v2.json')
+        fail = check_isa.check_objects(objs['runtime'] + ([rust_lib] if rust_lib else []), objdump_tool(), out / 'obj' / 'runtime' / 'isa-v2.json')
         if fail:
             sys.exit(f'build_game: {fail}')
     if args.compile_only:

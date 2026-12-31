@@ -143,6 +143,11 @@ These tools run on the developer's or player's machine during the build. They ar
 | `ninja-COPYING.txt` | Ninja |
 | `Tcl-Tk-license.terms` | Tcl/Tk (the setup screen's Python) |
 | `llvm-mingw-LICENSE.txt` | LLVM, libc++, libunwind, compiler-rt |
+| `Rust-std-COPYRIGHT.html` | the Rust standard library and the crates it uses (only in a release made with `--rust`) |
+| `Rust-MIT.txt` | the Rust standard library (only with `--rust`) |
+| `Rust-Apache-2.0.txt` | the Rust standard library (only with `--rust`) |
+| `Rust-LLVM-exception.txt` | the parts of the Rust standard library under Apache-2.0 WITH LLVM-exception (only with `--rust`) |
+| `Rust-Unicode-3.0.txt` | the Unicode tables in the Rust standard library (only with `--rust`) |
 
 Kept in the component's own folder: Python (`python/LICENSE.txt`), Tcl/Tk (`python/tcl/tk9.0/demos/license.terms`, copied to `licenses/Tcl-Tk-license.terms`), the Python packages (`*.dist-info/licenses/`), mingw-w64 and winpthreads (`llvm/x86_64-w64-mingw32/share/mingw32/COPYING*`), Roboto Condensed (`ru-patcher/data/`).
 
@@ -174,6 +179,7 @@ The components marked MIT in the tables of this file are used under this text, e
 |---|---|---|---|
 | Dear ImGui 1.91.9 core and Win32 and DirectX 11 back ends, unmodified (same copy as the runtime row above) | https://github.com/ocornut/imgui, Copyright (c) 2014-2025 Omar Cornut | MIT | `launcher-lumen/third_party/imgui/` (licence text in `launcher-lumen/third_party/imgui/LICENSE.txt`) |
 | FidelityFX Super Resolution 1.0 headers (as in the row above) | https://github.com/GPUOpen-Effects/FidelityFX-FSR, Copyright (c) 2021 Advanced Micro Devices, Inc. | MIT | `runtime/shaders/ffx/` |
+| Rust ports in `rust/` of files listed above; each carries the sources, copyrights and licences of the C or C++ file it was made from | totk-pc-recomp (ZIP reader, gamepad rules), LAS Recomp (ASTC decoder), Ryujinx.Audio by way of MacNativeGames (audio effects, reverb), PokeZ-ARecomp (right stick's far end): links, commits and copyright lines in their rows above | MIT | `rust/crates/core/src/modzip.rs`, `inflate.rs`, `astc.rs`, `audio/`, `input/`; `rust/crates/launcher/src/mods.rs` |
 | Behaviour of the NPC capacity patch in `runtime/za_npc.c` (limits 20 and 25 raised to 64); code written independently, per the file header | https://github.com/lucabravi/MonZaMac (`runtime/za_mods.c`), MIT (Copyright (c) 2026 Peiikai, checked 2026-12-16); itself derived from https://github.com/Hexveil404/PokeZ-ARecomp, MIT | MIT | `runtime/za_npc.c` |
 | Function hook mechanism (`runtime/fnhook.c`, `fnhook.h`): the idea of guest-function hooks at FN_ENTER is taken from LZA-Recomp, MIT; the code here is a reduced rewrite (no build tables, no plugins, different text) | https://github.com/MrWifi1143/LZA-Recomp (branch LegendsZA, file runtime/fnhook.c, which is 229 lines and has the env-var dump feature we do not have). Licence MIT: Copyright (c) 2026 raulzito12345rrs (Let's Go Recomp); portions copyright (c) 2026 Peiikai (LAS Recomp); portions copyright (c) 2026 MrWifi1143 (LZ&A Recomp) | MIT | `runtime/fnhook.c`, `runtime/fnhook.h` |
 | DLSS Frame Generation through Streamline (`TOTK_FRAMEGEN`): the integration design (the exe's `vulkan-1.dll` imports pointed at `sl.interposer.dll`, Reflex markers around every present, `eOnlyValidNow` tags, frames without inputs pause DLSS-G) and the OBS-layer fix; the code in `runtime/vk_slfg.cpp` is adapted to this runtime's frame generation inputs | https://github.com/Grunttanamo/KarPur (`runtime/vk_slfg.cpp`, read 2026-12-19). Copyright (c) 2026 KarPur contributors | MIT | `runtime/vk_slfg.cpp`, `runtime/vk_slfg.h` |

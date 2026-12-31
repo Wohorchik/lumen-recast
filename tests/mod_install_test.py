@@ -1,5 +1,6 @@
 """launcher-lumen/mods/: installing a mod from a .zip. Builds the portable part with the host compiler and feeds it
-archives made here, harmless and hostile. Usage: python tests/mod_install_test.py [compiler]"""
+archives made here, harmless and hostile. Usage: python tests/mod_install_test.py [compiler]
+LUMEN_RUST_LIB=<liblumen_launcher.a> tests the installer of rust/ (rust/README.md) instead of the C++ one."""
 import io
 import os
 import shutil
@@ -25,9 +26,11 @@ def check(ok, what, got=''):
 def build(work):
     cxx = sys.argv[1] if len(sys.argv) > 1 else shutil.which('clang++') or shutil.which('g++')
     exe = work / 'mod_install_cli'
+    parts = [SRC / 'mods/mod_install.cpp', SRC / 'mods/mod_zip.cpp', SRC / 'slots/zip.cpp']
+    if os.environ.get('LUMEN_RUST_LIB'):
+        parts = [SRC / 'rust/mods_rs.cpp', os.environ['LUMEN_RUST_LIB'], '-lpthread', '-ldl']
     subprocess.run([cxx, '-std=c++17', '-O1', '-Wall', '-Werror', '-Wno-unused-function',
-                    SRC / 'tests/mod_install_cli.cpp', SRC / 'mods/mod_install.cpp', SRC / 'mods/mod_zip.cpp',
-                    SRC / 'slots/zip.cpp', '-o', exe], check=True)
+                    SRC / 'tests/mod_install_cli.cpp', *parts, '-o', exe], check=True)
     return exe
 
 

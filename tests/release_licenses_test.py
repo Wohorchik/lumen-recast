@@ -89,6 +89,14 @@ class ReleaseFolder(unittest.TestCase):
                     self.assertTrue([x for x in mr.license_problems(self.out) if x.startswith(rel + ':')])
                     put(p)
 
+    def test_rust_library_needs_its_texts(self):
+        put(self.out / 'runtime' / 'liblumen_rt.a')   # make_release.py --rust
+        self.assertEqual({p.split(':')[0] for p in mr.license_problems(self.out)},
+                         {f'licenses/{n}' for n in mr.RUST_LICENSES.values()})
+        for name in mr.RUST_LICENSES.values():
+            put(self.out / 'licenses' / name)
+        self.assertEqual(mr.license_problems(self.out), [])
+
     def test_unknown_program(self):
         put(self.out / 'bin' / 'new.dll')
         self.assertProblem('bin/new.dll: no licence listed')
@@ -140,7 +148,7 @@ class Repository(unittest.TestCase):
 
     def test_notices_name_every_text(self):
         notices = (ROOT / 'THIRD_PARTY_NOTICES.md').read_text(encoding='utf-8')
-        for name in required():
+        for name in required() | set(mr.RUST_LICENSES.values()):
             self.assertIn(f'| `{name}` |', notices)
 
 
