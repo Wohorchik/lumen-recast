@@ -183,6 +183,29 @@ class Tests(unittest.TestCase):
         self.assertEqual(code, prepare_za.BUILD_FAILED)
         self.assertIn('Закройте игру', err)
 
+    def test_no_warm_up_without_ooz(self):
+        """runtime/boot.c starts the shader preparation when its script and list are there; without ooz it always fails,
+        so both must be missing then, also after an earlier setup that copied them, and come back with ooz."""
+        boot = (ROOT / 'runtime' / 'boot.c').read_text(encoding='utf-8')
+        self.assertIn('!plat_file_exists(script) || !plat_file_exists(list)', boot)
+        exefs, romfs, gen = fill(self.dir / 'exefs', EXEFS), fill(self.dir / 'romfs', {}), fill(self.dir / 'gen', {})
+        fill(self.dir / 'release' / 'shader-prep', {name: b'x' for name, _ in prepare_za.SHADER_PAYLOAD})
+        out = self.dir / 'release' / 'build' / 'lumen-prepare'
+        script, listing, keys = (out / dst for _, dst in prepare_za.SHADER_PAYLOAD)
+        fill(out / 'tools', {'prepare_shaders.py': b'of an earlier setup'})
+        with mock.patch.multiple(prepare_za, copy_bin_payload=lambda *a: None, make_move_places=lambda *a: None,
+                                 SPACE_REBUILD=0, subprocess=types.SimpleNamespace(
+                                     run=lambda *a, **k: types.SimpleNamespace(returncode=0))):
+            for ooz in (False, True, False):
+                with self.subTest(ooz=ooz):
+                    if ooz:
+                        fill(out / 'ooz', {'ooz.pyd': b'x'})
+                    else:
+                        (out / 'ooz' / 'ooz.pyd').unlink(missing_ok=True)
+                    code, err = self.prepare('--exefs', exefs, '--romfs', romfs, '--gen', gen, '--no-prompts')
+                    self.assertEqual((code, err), (prepare_za.OK, ''))
+                    self.assertEqual([p.is_file() for p in (script, listing, keys)], [ooz, ooz, True])
+
     def test_ready_marker_names_the_release(self):
         """The launcher compares it with its own VERSION to see a game built by an older release."""
         exefs, romfs, gen = fill(self.dir / 'exefs', EXEFS), fill(self.dir / 'romfs', {}), fill(self.dir / 'gen', {})

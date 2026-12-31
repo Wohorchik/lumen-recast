@@ -25,7 +25,7 @@ Layout of --out after a successful run (the game folder):
   exefs/                 the 2.0.2 ExeFS (main, main.npdm, rtld, sdk)
   romfs/                 romfs.bin and index.json of the base game with the 2.0.2 update merged
   aoc/0100f43008c45002/  the Mega Dimension DLC's RomFS (keyfile.dat), only with --dlc; aoc/dlc-report.json
-  tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader preparation (needs ooz/ooz.pyd, fetched with --ooz-consent)
+  tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader preparation (only with ooz/ooz.pyd, fetched with --ooz-consent)
   pipeline-keys-starter.bin  the starter pipeline key set (280 records)
   ui-icons-<style>.bin   the button prompt tables (pc, ps, ps-label, xbox, xbox-label: runtime/ui_icons.c), drawn by
                          tools/make_za_icons.py from the player's own RomFS; needs ooz, so only with --ooz-consent.
@@ -249,6 +249,16 @@ def copy_shader_payload(root, out):
         shutil.copyfile(src, target)
 
 
+def drop_warmup_without_ooz(out):
+    """Without ooz the first-start preparation can only fail, and the game (runtime/boot.c) would start it and say
+    "failed" at every start: it is not started when its script and list are not there. A later setup with ooz puts them
+    back. The starter pipeline keys stay: they need no ooz."""
+    if (out / 'ooz' / 'ooz.pyd').is_file():
+        return
+    for name in ('tools/prepare_shaders.py', 'data/za-shader-list.bin'):
+        (out / name).unlink(missing_ok=True)
+
+
 # the runtime's DLLs and the shader translator, from the release's bin/ (the game does not start without the DLLs)
 BIN_PAYLOAD = ['SDL3.dll', 'libopus-0.dll', 'totk_xlate.exe', 'totk_xlate.id']
 
@@ -263,8 +273,8 @@ def copy_bin_payload(root, out):
 
 def fetch_ooz(root, out, consent):
     """The Oodle decompressor for the warm-up: ooz/ooz.pyd (pyooz 0.0.8, GPLv3) from PyPI, with the player's consent,
-    hash-checked by shader-prep/ooz_fetch.py. The release does not carry it. Without it the warm-up reports an error at
-    the first start and the game still starts."""
+    hash-checked by shader-prep/ooz_fetch.py. The release does not carry it. Without it there is no warm-up
+    (drop_warmup_without_ooz) and the game builds its shaders while it is played."""
     if (out / 'ooz' / 'ooz.pyd').is_file():
         return
     if not consent:
@@ -546,6 +556,7 @@ def prepare(a, root):
                 'Could not write the port files to the game folder. Close the game if it '
                     'is running, check the free space and try again.'))
     fetch_ooz(root, out, a.ooz_consent)
+    drop_warmup_without_ooz(out)
 
     # ---- build lumen.exe into the game folder
     cmd = [sys.executable, str(root / 'tools' / 'build_game.py'), '--game', 'za', '--version', GAME_VERSION,

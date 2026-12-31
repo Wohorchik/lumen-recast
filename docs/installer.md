@@ -29,7 +29,7 @@ The game folder after a successful run (`prepare_za.py` writes `.lumen-ready` la
   exefs/                         the 2.0.2 ExeFS: main, main.npdm, rtld, sdk
   romfs/                         romfs.bin and index.json: the base game with the update merged
   expected-local.json            SHA-256 of the modules of your own ExeFS (made on your machine, never shipped)
-  tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader warm-up
+  tools/prepare_shaders.py, data/za-shader-list.bin   the first-start shader warm-up (only with ooz)
   ooz/ooz.pyd                    only when you agreed to the download
   pipeline-keys-starter.bin      the starter pipeline keys
   prepare-work/                  the setup's work files (the lifted code)
@@ -50,7 +50,7 @@ What `prepare_za.py` does, in order:
 2. **Extract.** `exefs/` is kept in the game folder. The RomFS comes from `tools/extract_game_romfs.py --game za`: it unpacks both NSZ files, merges the update's BKTR section onto the base with hactool and writes `romfs/romfs.bin` and `index.json` (`--romfs DIR` skips this with an extracted RomFS).
 2a. **DLC (optional).** With `--dlc DLC.nsp|.nsz`, `tools/za_dlc.py` reads the Mega Dimension DLC (data id `0100F43008C45002`) from your own dump: it picks the Data NCA of that id, decrypts it with the title key from the dump's common ticket, checks the NCA's FS header hash and all six IVFC levels, and writes the RomFS files (one empty `keyfile.dat`) to `aoc/0100f43008c45002/` beside `romfs/`, with `aoc/dlc-report.json`. Nothing is made without your file. A failure (another DLC, no ticket, a missing key, a damaged file) does not stop the setup: the game is built without the DLC and `logs/prepare-dlc.txt` says why. `--dlc-only --dlc FILE --keys prod.keys` adds the DLC to a ready game folder later, without a rebuild. The runtime (`runtime/aoc.c`) tells the game it owns the DLC only when that folder holds `keyfile.dat`; `aoc = 0` in `lumen.ini` turns it off. The launcher passes `--dlc FILE` from its command line; it has no row for the file on the setup screen yet.
 3. **Lift.** `recomp/gen.py --exefs exefs --out <work>\gen --patches recomp\patches-v202.txt`. The script says "about 5 minutes". The patch table holds one set so far, `fps60`.
-4. **Copy.** `SDL3.dll`, `libopus-0.dll` and the shader translator `totk_xlate.exe` (+ `.id`) from the release's `bin\`; the first-start shader files from `shader-prep\` (a missing file only costs the warm-up, with a warning); `ooz` when you agreed.
+4. **Copy.** `SDL3.dll`, `libopus-0.dll` and the shader translator `totk_xlate.exe` (+ `.id`) from the release's `bin\`; the first-start shader files from `shader-prep\` (a missing file only costs the warm-up, with a warning); `ooz` when you agreed. Without `ooz` the script and the list are taken out again: the game would start them and report a failed preparation at every start.
 5. **Compile and link** `lumen.exe` with `tools/build_game.py --game za --version v202` against the release's prebuilt `libtotkrt.a`, with the bundled llvm-mingw and `ninja.exe` (the arguments are `--gen`, `--out`, `--expected`, `--exefs`, `--romfs`, `--runtime-lib`, `--toolchain`, `--ninja`, `--deps`).
 6. **Move places.** With ooz, `tools/make_za_places.py` writes `romfs-places-xbox/` from your own RomFS and mods ([controls.md](controls.md)); the launcher renews it before a start when mods or the language changed. A failure does not stop the setup.
 7. **Clean up.** The unpacked `*.unpacked.nsp` files in the work folder are deleted; `.lumen-ready` is written.
