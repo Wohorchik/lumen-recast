@@ -1312,6 +1312,7 @@ uint32_t romfs_mount(const char *name) {
     return 0;
 }
 
+#define OPEN_TRIES 40   // 2 s for an overlay file another program holds (a virus scanner, a sync client)
 uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
     fs_trace("rom", path);
     if (!out || mode != FS_OPEN_READ) return FS_R_UNSUPPORTED_OPEN;
@@ -1324,6 +1325,13 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
     if (ov) {
         const Overlay *o = &overlays[ov - 1];
         f = open_read(o->path);
+        for (int t = 0; !f && t < OPEN_TRIES && plat_file_exists(o->path); t++) {
+            plat_sleep_ms(50);
+            f = open_read(o->path);
+        }
+        if (!f && plat_file_exists(o->path))
+            rt_fatal("RomFS overlay %s cannot be opened: another program may hold it (close that and restart the game)",
+                     o->path);
         Identity id;
         if (f) id = identity_of(f);
         if (!f || memcmp(&id, &o->id, sizeof id))

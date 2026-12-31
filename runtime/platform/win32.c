@@ -570,7 +570,7 @@ void plat_file_mkdir_p(const char *path) {
 uint8_t *plat_file_read(const char *path, uint64_t *size) {
     wchar_t w[WPATH];
     if (!widen(path, w, WPATH)) return NULL;
-    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return NULL;
     LARGE_INTEGER sz;
@@ -1372,11 +1372,12 @@ int plat_random(void *out, size_t n) {
 }
 
 // FILE_FLAG_OVERLAPPED handles: a read names its offset, and each thread waits on an event of its own, so concurrent
-// reads on one handle do not share the file pointer or the event.
+// reads on one handle do not share the file pointer or the event. FILE_SHARE_DELETE: without it the open fails while a
+// virus scanner or a sync client has the file open with DELETE access.
 PlatFile *plat_file_open(const char *path) {
     wchar_t w[WPATH];
     if (!widen(path, w, WPATH)) return NULL;
-    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+    HANDLE h = CreateFileW(w, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
                            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED, NULL);
     return h == INVALID_HANDLE_VALUE ? NULL : (PlatFile *)h;
 }
