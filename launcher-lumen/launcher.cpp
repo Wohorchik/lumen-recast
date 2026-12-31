@@ -675,6 +675,7 @@ static void wait_all() {
         if (!QueryInformationJobObject(g_run.job, JobObjectBasicAccountingInformation, &info, sizeof info, nullptr) ||
             info.ActiveProcesses == 0)
             break;
+        maybe_hang_dump();   // a game that restarted itself writes the same status.json, with its own pid
         Sleep(500);
     }
 }
