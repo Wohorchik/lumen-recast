@@ -300,9 +300,25 @@ class Updater:
     def installed_manifest(self):
         """The manifest of the installed release, or None. It says which files an update deletes, so it passes the same
         checks as a downloaded one; a damaged one counts as none (nothing is deleted, the version comes from VERSION), and
-        so does one that describes another release than the files (see _unpacked_over)."""
+        so does one that describes another release than the files (see _unpacked_over). After an update cut off between
+        VERSION and the manifest the old one still counts: its repair deletes what the new release dropped."""
         m = self._last_manifest()
-        return None if m and self._unpacked_over(m) else m
+        if m and self._unpacked_over(m) and not self._half_installed():
+            return None
+        return m
+
+    def _half_installed(self):
+        """Is VERSION from an update that did not finish and cannot be undone?"""
+        st = self.state()
+        return st.get('status') == 'damaged' and self._version_in(st.get('to_version'))
+
+    def _version_in(self, *versions):
+        """Does VERSION hold one of these? False too when it holds no version."""
+        try:
+            have = version_key((self.root / 'VERSION').read_text(encoding='utf-8'))
+            return have in [version_key(v) for v in versions if v]
+        except (OSError, UpdateError, ValueError):
+            return False
 
     def _last_manifest(self):
         """The manifest of the last update made here, or None; the files can be another release's by now."""
@@ -652,9 +668,18 @@ class Updater:
         elif not j.get('had_manifest'):
             self.installed_path.unlink(missing_ok=True)
 
+    def _other_release(self, j):
+        """Is VERSION from neither release of the interrupted run j?"""
+        try:
+            version_key((self.root / 'VERSION').read_text(encoding='utf-8'))
+        except (OSError, UpdateError, ValueError):
+            return False
+        return not self._version_in(j['from'], j.get('to'))
+
     def recover(self):
         """A run that died half way leaves status "applying" or "rolling-back": put (the rest of) the old files back.
-        Without a usable backup the status becomes "damaged" (see state()). Returns the status it found."""
+        Without a usable backup the status becomes "damaged" (see state()). A release unpacked by hand meanwhile stays
+        (status "replaced"): the backup holds only some files. Returns the status it found."""
         st = self.state()
         found = st.get('status')
         if found in ('applying', 'rolling-back'):
@@ -662,6 +687,13 @@ class Updater:
                 bdir, j = self._backup(st)
             except UpdateError as e:
                 self._write_state(status='damaged', error=f'an earlier update was interrupted and cannot be undone: {e}')
+                return found
+            if self._other_release(j):
+                for e in j['entries']:
+                    t = self.root / e['path']
+                    t.with_name(t.name + NEW_SUFFIX).unlink(missing_ok=True)
+                self._write_state(status='replaced', error=None)
+                shutil.rmtree(bdir, ignore_errors=True)
                 return found
             self._restore(bdir, j)
             if found == 'applying':

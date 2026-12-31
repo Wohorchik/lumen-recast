@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -733,6 +734,44 @@ class Tests(unittest.TestCase):
         for n, d in by_hand.items():
             self.assertEqual((self.w.root / n).read_bytes(), d.encode(), n)
         self.data_intact()
+
+    def test_release_unpacked_by_hand_over_an_interrupted_update(self):
+        for again in ('check', 'rollback'):
+            with self.subTest(again), tempfile.TemporaryDirectory() as t:
+                w = World(t)
+                (w.root / 'tools').mkdir(exist_ok=True)
+                (w.root / 'VERSION').write_text('0.1.0')
+                w.publish('0.2.0', {'LumenRecast.exe': 'v2', 'tools/a.py': 'v2-a', 'VERSION': '0.2.0'})
+                u = w.updater()
+                self.interrupt(u, 2)
+                with self.assertRaises(KeyboardInterrupt):
+                    u.apply()
+                by_hand = {'LumenRecast.exe': 'v5', 'tools/a.py': 'v5-a', 'VERSION': '0.5.0'}
+                for n, d in by_hand.items():
+                    (w.root / n).write_text(d)
+                u = w.updater()
+                if again == 'check':
+                    self.assertEqual(u.check()['current'], '0.5.0')
+                else:
+                    with self.assertRaisesRegex(lu.UpdateError, 'nothing to roll back'):
+                        u.rollback()
+                self.assertEqual({n: (w.root / n).read_text() for n in by_hand}, by_hand)
+                self.assertEqual((u.state()['status'], list(u.dir.glob('backup-*'))), ('replaced', []))
+
+    def test_repair_of_a_cut_update_deletes_dropped_files(self):
+        u = self.w.updater()
+        u.apply()
+        kept = u.installed_path.read_bytes()
+        self.w.publish('0.3.0', {'LumenRecast.exe': 'v3', 'VERSION': '0.3.0'})
+        u.apply()
+        # the power went between VERSION and the manifest, before the delete was on the disk, and the backup is lost
+        u.installed_path.write_bytes(kept)
+        (self.w.root / 'tools/a.py').write_text('new-a')
+        u._write_state(status='applying')
+        shutil.rmtree(u.dir / u.state()['backup'])
+        self.assertTrue(u.check()['update_available'])
+        self.assertGreater(u.apply()['removed'], 0)
+        self.assertFalse((self.w.root / 'tools/a.py').exists())
 
     def test_damaged_version_file_keeps_the_manifest(self):
         u = self.w.updater()
