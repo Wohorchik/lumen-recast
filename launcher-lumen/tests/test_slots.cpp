@@ -533,6 +533,85 @@ int main() {
         copies = b.save_copies("slot-1");
         CHECK(copies.size() == 1 && get(copies[0].dir / "main") == "finished", "its finished commit is the copy");
     }
+    // 13. copying the first slot, and a copy that fails half way
+    {
+        const auto idle = [](const std::string &) { return false; };
+        const fs::path pr = root / "dup" / "profile";
+        put(pr / "a.bin", "a");
+        put(pr / "save" / "abc" / "main", "main");
+        SlotStore a(root / "dup" / "saves", idle);
+        CHECK(a.adopt_existing(pr, "Main", "20260106-000000"), "adopt for the copy");
+        HANDLE h = CreateFileW((pr / "save" / "abc" / "main").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(!a.duplicate("slot-1", "Copy") && a.slots().size() == 1, "a file another program holds: not copied");
+        CHECK(!fs::exists(root / "dup" / "saves" / "slots" / "slot-2"), "no part of a failed copy is left");
+        CloseHandle(h);
+        CHECK(a.duplicate("slot-1", "Copy"), ("the first slot is copied before any slot was made " + a.last_error()).c_str());
+        CHECK(a.slots().size() == 2 && get(a.slots()[1].folder / "save" / "abc" / "main") == "main", "the copy is whole");
+    }
+    // 14. an empty slots.txt is a damaged one: the header is always written
+    {
+        const auto idle = [](const std::string &) { return false; };
+        const fs::path z = root / "zero";
+        for (const std::string text : {"", "\n", "# TotK laun"}) {
+            put(z / "slots.txt", text);
+            fs::create_directories(z / "profile");
+            SlotStore a(z, idle);
+            CHECK(!a.load() && a.broken() && !a.last_error().empty(), "a list without its header is damaged");
+            CHECK(!a.create("two") && !a.adopt_existing(z / "profile", "x", "20260106-000001") && get(z / "slots.txt") == text,
+                  "and is not written over");
+        }
+        fs::remove(z / "slots.txt");
+        SlotStore b(z, idle);
+        CHECK(b.load() && b.save(), "an empty list is written");
+        SlotStore c(z, idle);
+        CHECK(c.load() && c.slots().empty(), "and read back");
+        CHECK(!fs::exists(z / "slots.txt.tmp"), "no temp list left");
+    }
+    // 15. the name limit counts letters, not bytes
+    {
+        std::string ru;
+        for (int i = 0; i < 40; i++) ru += "я";
+        CHECK(valid_slot_name("Прохождение без покупок") && valid_slot_name(ru), "40 Russian letters are a name");
+        CHECK(!valid_slot_name(ru + "я") && !valid_slot_name(std::string(41, 'a')) && valid_slot_name(std::string(40, 'a')),
+              "41 letters are not");
+        CHECK(!valid_slot_name("") && !valid_slot_name("a\tb"), "empty and tabs refused");
+    }
+    // 16. the profile folder: tried again after a failure, and back after it was taken off the list
+    {
+        const auto idle = [](const std::string &) { return false; };
+        const fs::path g = root / "adopt", pr = g / "profile", main = pr / "save" / "abc" / "main";
+        put(pr / "a.bin", "a");
+        put(main, "main");
+        const auto backups = [&] {
+            int n = 0;
+            std::error_code e;
+            for (fs::directory_iterator it(g / "saves" / "backup", e), end; !e && it != end; it.increment(e)) n++;
+            return n;
+        };
+        SlotStore a(g / "saves", idle);
+        CHECK(a.load(), "no list yet");
+        HANDLE h = CreateFileW(main.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(!a.adopt_existing(pr, "Main", "20260106-000002") && !a.busy() && a.slots().empty(), "held file: not adopted");
+        CHECK(backups() == 0, "no part of the failed copy is left");
+        CloseHandle(h);
+        fs::create_directories(g / "saves" / "slots.txt");   // the list cannot be written
+        CHECK(!a.adopt_existing(pr, "Main", "20260106-000003") && a.slots().empty() && backups() == 0,
+              "a list that cannot be written: not adopted");
+        fs::remove(g / "saves" / "slots.txt");
+        CHECK(a.adopt_existing(pr, "Main", "20260106-000004") && a.slots()[0].id == "slot-1", "adopted at the next try");
+        CHECK(!a.adopt_existing(pr, "Main", "20260106-000005") && a.slots().size() == 1, "one folder, one slot");
+        put(g / "saves" / "backup" / "20260106-000006-import-x" / "slot-1" / "save" / "abc" / "main", "before");
+        CHECK(a.create("Second") && a.remove("slot-1", "Main", "20260106-000007") && get(main) == "main",
+              "taken off the list, the folder stays");
+        CHECK(a.adopt_existing(pr, "Main", "20260106-000008") && a.slots().size() == 2 && a.slots()[1].folder == fs::absolute(pr),
+              ("back while other slots exist " + a.last_error()).c_str());
+        CHECK(a.slots().size() == 2 && a.save_copies(a.slots()[1].id).size() == 1, "its earlier copies are listed again");
+        SlotStore b(root / "adopt2" / "saves", idle);
+        put(root / "adopt2" / "profile" / "a.bin", "a");
+        CHECK(b.create("First") && b.remove("slot-1", "First", "20260106-000009") &&
+                  b.adopt_existing(root / "adopt2" / "profile", "Main", "20260106-000010") && b.slots()[0].id != "slot-1",
+              "the number of another removed slot is not taken");
+    }
     crash_tests(root / "crash");
     format_tests();
     real_tests(root);

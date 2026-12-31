@@ -37,7 +37,7 @@ public:
 
     SlotStore(std::filesystem::path root, IsRunning is_running);
 
-    // Reads <root>/slots.txt; a missing file is an empty list, not an error. After a failed load() the file is left as it
+    // Reads <root>/slots.txt; a missing file is an empty list, a file with neither the header nor a slot is damaged. After a failed load() the file is left as it
     // is: save(), create() and adopt_existing() refuse.
     bool load();
     bool save();   // writes <root>/slots.txt via a temp file and rename
@@ -45,10 +45,12 @@ public:
     const std::vector<Slot> &slots() const { return slots_; }
     const Slot *find(const std::string &id) const;
 
-    // Register an existing profile folder as the first slot. Nothing in the folder is moved or changed.
-    // Copies the folder to <root>/backup/<stamp>-migrate first. Fails if the list already has slots, or while a game uses
-    // the folder (busy()).
+    // Register an existing profile folder as a slot. Nothing in the folder is moved or changed.
+    // Copies the folder to <root>/backup/<stamp>-migrate first. Fails if a slot already has the folder, or while a game
+    // uses it (busy()); a failure leaves the list as it was, so it can be tried again.
     bool adopt_existing(const std::filesystem::path &profile_dir, const std::string &name, const std::string &stamp);
+
+    bool lists_folder(const std::filesystem::path &folder) const;   // a slot has this folder
 
     // New empty slot in <root>/slots/<id>. Its first game start creates a new account.uid and a new save.
     bool create(const std::string &name);
@@ -114,6 +116,7 @@ private:
     bool list_broken();
     bool pending_commit(const std::filesystem::path &profile) const;
     std::string new_id() const;
+    std::string profile_id() const;
     std::filesystem::path rescue_dir(const std::string &id) const;
     std::filesystem::path root_;
     IsRunning is_running_;
