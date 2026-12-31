@@ -41,9 +41,9 @@ def pinned():
     return re.search(r'^channel = "([^"]+)"', (RUST / 'rust-toolchain.toml').read_text(encoding='utf-8'), re.M).group(1)
 
 
-def run(cmd, **kw):
+def run(cmd, env=None, **kw):
     try:
-        return subprocess.run(cmd, cwd=RUST, **kw)
+        return subprocess.run(cmd, cwd=RUST, env={**os.environ, **(env or {})}, **kw)
     except FileNotFoundError:
         sys.exit(f'build_rust: no {cmd[0]} on PATH: install rustup (https://rustup.rs); it fetches Rust {pinned()} itself')
 
@@ -69,10 +69,11 @@ def build(out, target=None):
     target = target or host_target()
     check_version()
     # panic messages name source files: none of them may name a folder of the builder's PC
+    # CARGO_ENCODED_RUSTFLAGS goes before RUSTFLAGS and every cargo config, so a developer's own target-cpu=native stays
+    # out; \x1f is its separator.
     flags = [f'--remap-path-prefix={ROOT}=lumen']
-    config = 'build.rustflags=[' + ', '.join("'" + f + "'" for f in flags) + ']'
-    r = run(['cargo', 'build', '--release', '--offline', '--locked', '--target', target, '--target-dir', str(Path(out).resolve()),
-             '--config', config])
+    r = run(['cargo', 'build', '--release', '--offline', '--locked', '--target', target, '--target-dir', str(Path(out).resolve())],
+            env={'CARGO_ENCODED_RUSTFLAGS': '\x1f'.join(flags)})
     if r.returncode:
         sys.exit(r.returncode)
     return Path(out).resolve() / target / 'release'

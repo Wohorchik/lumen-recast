@@ -21,7 +21,6 @@ unsafe_code = "deny"            # allowed by name in the ffi and os modules only
 
 [profile.release]
 opt-level = 3
-lto = "fat"
 codegen-units = 1
 # panic stays "unwind": every exported function catches a panic and returns its error value (crates/*/src/ffi.rs), so a
 # bug in a parser is a refused file, not a closed game.
