@@ -59,6 +59,8 @@ jobs:
         run: |
           clang -O2 -Wall -I runtime tests/flicker_blip_check.c -o /tmp/flicker_blip_check
           /tmp/flicker_blip_check
+      - name: Saves, lumen.ini, play time and mod files that another program holds; saves with the game killed
+        run: python tests/host_files_check.py
 
   gpu-portability:
     name: GPU portability checks (no GPU)

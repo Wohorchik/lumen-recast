@@ -778,11 +778,20 @@ int cfg_save(void) {
     return 0;
 }
 
+#define LOAD_TRIES 40   // 2 s for a file another program holds (a virus scanner, a sync client, an editor)
 static void load_ini(void) {
     if (!find_ini()) return;
-    if (!cfg_load(ini_path)) {
-        rt_log("cfg: no settings file at %s", ini_path);
-        return;
+    for (int i = 0; !cfg_load(ini_path); i++) {
+        if (!plat_file_exists(ini_path) || !plat_file_size(ini_path)) {
+            rt_log("cfg: no settings file at %s", ini_path);
+            return;
+        }
+        if (i == LOAD_TRIES) {
+            // the default settings also mean another save: profile_dir names the player's slot
+            rt_fatal("cfg: cannot read the settings file %s: another program may hold it (close that and start the game "
+                     "again)", ini_path);
+        }
+        plat_sleep_ms(50);
     }
     rt_log("cfg: read %s: %d keys", ini_path, n_entries);
     for (int i = 0; i < n_entries; i++) {
@@ -803,14 +812,14 @@ static void alias_env(void) {
     char **env = environ;
 #endif
     char names[256][96];
-    char vals[256][512];
+    char *vals[256];
     int n = 0;
     for (; env && *env && n < 256; env++)
         if (!strncmp(*env, "LUMEN_", 6)) {
             const char *eq = strchr(*env, '=');
-            if (!eq || eq - *env - 6 <= 0 || eq - *env - 6 >= 90 || strlen(eq + 1) >= 512) continue;
+            if (!eq || eq - *env - 6 <= 0 || eq - *env - 6 >= 90) continue;
             snprintf(names[n], sizeof names[n], "TOTK_%.*s", (int)(eq - *env - 6), *env + 6);
-            snprintf(vals[n], sizeof vals[n], "%s", eq + 1);
+            if (!(vals[n] = strdup(eq + 1))) rt_fatal("cfg: out of memory reading the environment");
             n++;
         }
     for (int i = 0; i < n; i++) {
@@ -819,6 +828,7 @@ static void alias_env(void) {
 #else
         setenv(names[i], vals[i], 1);
 #endif
+        free(vals[i]);
     }
 }
 

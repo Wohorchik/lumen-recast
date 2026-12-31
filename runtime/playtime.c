@@ -12,7 +12,8 @@
 // install is updated or moved. It is plain text, "total_seconds <n>", written atomically (plat_file_write_atomic)
 // every SAVE_EVERY_MS while it grows and once more when the game exits (playtime_save from boot.c, svc.c and
 // gfx_present.c, next to prof_write); a crash loses at most SAVE_EVERY_MS. A file that does not read as that is kept
-// as playtime.txt.bad and the count starts again from zero. A scripted run (--seconds) reads the total and adds nothing.
+// as playtime.txt.bad and the count starts again from zero. A file that cannot be read (another program holds it) is
+// left alone: this run is not counted. A scripted run (--seconds) reads the total and adds nothing.
 #include <inttypes.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -26,11 +27,13 @@
 #define TICK_MS 1000
 #define TICK_CAP_MS 2000
 #define SAVE_EVERY_MS 30000
+#define READ_TRIES 40   // 2 s for a file another program holds (a virus scanner, a sync client)
 #define TOTAL_CAP_S (100ull * 365 * 24 * 3600)   // a hundred years: anything larger is a damaged file
 
 static PlatMutex lock = PLAT_MUTEX_INIT;   // the totals and the file
 static uint64_t total_ms, session_ms, saved_ms;
 static int loaded;                         // 1 once the file was read (or found missing), -1 when there is no profile
+                                           // or the file cannot be read
 static char path[1100];
 
 // The seconds of a playtime.txt: "total_seconds <n>", a line end or nothing after it, a UTF-8 byte order mark before it
@@ -59,6 +62,15 @@ static void load(const char *dir) {
     loaded = 1;
     uint64_t n = 0, s = 0;
     uint8_t *b = plat_file_read(path, &n);
+    for (int i = 0; !b && plat_file_exists(path) && plat_file_size(path); i++) {   // there, but not readable
+        if (i == READ_TRIES) {
+            loaded = -1;   // a save would put this run's time over the total
+            rt_log("playtime: cannot read %s; it is left as it is and this run is not counted", path);
+            return;
+        }
+        plat_sleep_ms(50);
+        b = plat_file_read(path, &n);
+    }
     if (!b) {
         rt_log("playtime: no %s yet; counting from zero", path);
         return;
