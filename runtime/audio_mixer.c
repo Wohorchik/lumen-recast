@@ -530,6 +530,7 @@ static int16_t adpcm_next(Walk *w, const AudrenWaveBuffer *b, const int16_t *coe
 static float sample_at(Walk *w, int ch) {
     if (w->ended || !w->valid[w->index]) return 0;
     ServerVoice *v = w->v; const AudrenWaveBuffer *b = &v->buffers[w->index];
+    if (audio_buffer_empty(b)) return 0;   /* the endless empty loop walk_skip_empty leaves: silence */
     uint64_t i = (uint64_t)b->start + w->offset; int f = v->in.sample_format, cc = (int)v->in.channel_count;
     if (f == FMT_ADPCM) {
         if (cc != 1 || !v->in.extra_address || v->in.extra_size < 32) return 0;
