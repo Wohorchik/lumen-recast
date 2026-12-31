@@ -78,6 +78,14 @@ int main() {
     }
     CHECK(f.text() == "[mods]\n# mods_disabled = X\n", "off and on again keeps one line");
 
+    f.parse("[frame rate]\nfps_limit = 60\n");
+    set_fps_limit(f, "30", "frame rate");
+    CHECK(get_fps_limit(f) == "30" && f.get("fps60", &v) && v == "0", "a limit of 30 is written with fps60 = 0");
+    set_fps_limit(f, "", "frame rate");
+    CHECK(!f.get("fps_limit", &v) && !f.get("fps60", &v) && get_fps_limit(f).empty(), "a reset limit leaves no fps60 = 0 behind");
+    f.parse("fps60 = 0\n");
+    CHECK(get_fps_limit(f) == "30", "fps60 = 0 alone is shown as the 30 the game runs at");
+
     // round trip through the disk, in the current folder (the build folder)
     f.parse("\xEF\xBB\xBF[display]\nfullscreen = 1\n");
     f.set("dlaa", "1", "display");

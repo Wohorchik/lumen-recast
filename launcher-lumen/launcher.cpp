@@ -482,7 +482,7 @@ static void load_model() {
     for (int i = 0; i < kItemCount; i++) {
         Item &it = g_items[i];
         std::string v;
-        it.loaded = g_game.ini.get(it.key, &v) ? v : "";
+        it.loaded = !strcmp(it.key, "fps_limit") ? get_fps_limit(g_game.ini) : g_game.ini.get(it.key, &v) ? v : "";
         it.value = it.kind == K_FIXED ? it.def : it.loaded;
         snprintf(it.buf, sizeof it.buf, "%s", it.value.c_str());
     }
@@ -551,10 +551,9 @@ static bool save_model(std::string *err) {
             far_houses_disable(ini, !houses);
             continue;
         }
-        if (it.value.empty()) ini.unset(it.key);
+        if (!strcmp(it.key, "fps_limit")) set_fps_limit(ini, it.value, it.section);
+        else if (it.value.empty()) ini.unset(it.key);
         else ini.set(it.key, it.value, it.section);
-        if (!strcmp(it.key, "fps_limit") && (it.value == "30" || it.value == "40" || it.value == "45" || it.value == "60"))   // exact caps need FPS60 to match
-            ini.set("fps60", it.value == "30" ? "0" : "1", "frame rate");
         if (!strcmp(it.key, "output_res")) {   // the window follows the game size, as run.bat did
             if (it.value.empty()) {
                 ini.unset("window_size");

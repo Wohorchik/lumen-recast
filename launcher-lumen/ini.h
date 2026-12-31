@@ -43,5 +43,10 @@ private:
 bool list_has(const std::string &list, const std::string &name);
 std::string list_with(const std::string &list, const std::string &name, bool in);
 
+// The frame limit as the runtime reads it (frame_rate.c limit_parse): fps_limit, or 30 when only the older fps60 = 0 is
+// there; "" when unset. Setting it keeps fps60 in step, and "" takes both out, so the game runs at its default.
+std::string get_fps_limit(const IniFile &ini);
+void set_fps_limit(IniFile &ini, const std::string &value, const std::string &section);
+
 // Key comparison used by the runtime: upper-case, without the TOTK_ prefix.
 std::string ini_norm_key(const std::string &key);
