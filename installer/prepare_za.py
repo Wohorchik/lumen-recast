@@ -125,8 +125,33 @@ def no_secrets(e):
     return re.sub(r'[0-9A-Fa-f]{32,}', '<hex removed>', str(e))
 
 
-def pc_problem(folders, need):
-    """Why the setup cannot run here, or None. The CPU is checked by LumenRecast.exe before it starts this."""
+def left_unpacked(sources, work, romfs):
+    """What a failed or cancelled setup left: the unpacked NSPs that za_recon.plain_container will take as they are for
+    sources ({tag: NSP or NSZ}). The files that nothing takes up again are deleted, so that they do not count against
+    the free space: half unpacked NSPs, NSPs of another file, and the RomFS extractor's unfinished folders."""
+    for name in ('.partial', '.work'):
+        shutil.rmtree(romfs.with_name(romfs.name + name), ignore_errors=True)
+    usable = []
+    for tag, source in sources.items():
+        nsp = work / f'{tag}.unpacked.nsp'
+        try:
+            nsp.with_name(nsp.name + '.part').unlink(missing_ok=True)
+            if not nsp.is_file() or any(nsp.samefile(f) for f in sources.values()):   # picked as the game file itself
+                continue
+            import ncz
+            if ncz.compressed(source) and ncz.unpacked_size(source) == nsp.stat().st_size:
+                usable.append(nsp)
+            else:
+                nsp.unlink()
+        except (SystemExit, Exception) as e:   # an unreadable source or a file in use: it only does not count
+            print(f'prepare: {nsp.name} of an earlier run left alone: {no_secrets(e)}', file=sys.stderr)
+    return usable
+
+
+def pc_problem(folders, need, have=()):
+    """Why the setup cannot run here, or None. have: files of an earlier run that this one need not write again; they
+    count on the drive they are on. The CPU is checked by LumenRecast.exe before it starts this."""
+    full = need
     for folder in folders:
         try:
             folder.mkdir(parents=True, exist_ok=True)
@@ -139,6 +164,7 @@ def pc_problem(folders, need):
                 (f'Cannot write files to the folder {folder}. Unpack Lumen Recast into an ordinary folder, '
                     'not Program Files.'))
         free = shutil.disk_usage(folder).free
+        need = full - sum(p.stat().st_size for p in have if p.stat().st_dev == folder.stat().st_dev)
         if free < need:
             return tr((f'Мало места на диске {folder.anchor}: свободно {free / 2**30:.1f} ГБ, '
                     f'нужно около {need / 2**30:.0f} ГБ.'),
@@ -410,7 +436,11 @@ def prepare(a, root):
         return fail(root, EXTRACT_FAILED, why) if why else OK
     if not a.check_only:
         extracted = a.romfs is not None or (out / 'romfs' / 'index.json').is_file()
-        why = pc_problem([out, work], SPACE_REBUILD if extracted else SPACE_FULL)
+        if extracted:
+            why = pc_problem([out, work], SPACE_REBUILD)
+        else:
+            sources = {tag: f for tag, f in (('base', a.base), ('update', a.update)) if f}
+            why = pc_problem([out, work], SPACE_FULL, left_unpacked(sources, work, out / 'romfs'))
         if why:
             print(f'prepare: {why}', file=sys.stderr)
             return fail(root, PC_PROBLEM, why)
