@@ -457,6 +457,15 @@ def lay_out(folder, case):
                 p.chmod(0o444)
 
 
+def remove(folder):
+    """shutil.rmtree, which on Windows stops at a read-only file."""
+    if os.name == 'nt':
+        for f in folder.rglob('*'):
+            if f.is_file() and not f.is_symlink():
+                f.chmod(0o666)
+    shutil.rmtree(folder)
+
+
 def tree(folder):
     """Every name below folder: what a file holds, where a link points, None for a folder."""
     out, todo = {}, [os.fsencode(folder)]
@@ -537,7 +546,7 @@ class Run:
             if code:
                 err = (base / f'{side}.err').read_text(errors='replace')
                 return cases[max(map(int, out[side]), default=0)], [f'{side}: exit code {code}', err[-6000:]]
-        shutil.rmtree(base)
+        remove(base)
         return None
 
     def read(self, raw, base):
