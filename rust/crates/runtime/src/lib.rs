@@ -8,6 +8,8 @@ mod astc_ffi;
 #[allow(unsafe_code)]
 mod audio_ffi;
 #[allow(unsafe_code)]
+mod fatal;
+#[allow(unsafe_code)]
 mod hash_ffi;
 #[allow(unsafe_code)]
 mod png_ffi;

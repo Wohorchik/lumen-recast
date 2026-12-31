@@ -12,7 +12,7 @@ of some pure calculation beside it. The C and C++ files stay and stay the defaul
 The logic is in `crates/core`: no unsafe code (one call into the SHA instructions aside), no I/O, no global state, no
 crates from outside. `crates/runtime`, `crates/input` and `crates/launcher` hold the C boundary and the file work. The C and
 C++ headers are the contract, so callers do not know which side answers. A panic does not cross the boundary: it becomes the
-function's error, or `rt_fatal` where the header has none.
+function's error; a hash, which has none to give, stops the game with `rt_fatal`; a sound effect or an input gate is skipped.
 
 ## Building
 
@@ -43,7 +43,7 @@ The parity programs allow these differences or leave such inputs out; any other 
   anything is written. A read error of the archive is reported as one, not as a damaged archive.
 - **Saves**: a read error during a copy or its check is an error (the C++ code takes it for the end of the file, so a cut copy
   can pass). A folder that cannot be listed or a file whose state cannot be read stops the import before the old save is
-  touched. A junction inside a folder to delete is removed, not followed. The export archive is flushed to disk.
+  touched, and so does a `manifest.json` beside `save/` that cannot be read (its hashes would go unchecked). A junction inside a folder to delete is removed, not followed. The export archive is flushed to disk.
 - **Resource size table**: sizes whose product does not fit 64 bits are refused instead of wrapping.
 - **PNG**: a picture whose size does not fit the format is refused.
 - **Reverb, compressor**: a zero reference frequency or a zero ratio gives silence or the plain sound, not NaN. The release

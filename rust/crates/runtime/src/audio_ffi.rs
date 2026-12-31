@@ -7,28 +7,15 @@
 
 use std::alloc::{Layout, alloc, alloc_zeroed};
 use std::cell::Cell;
-use std::ffi::{CStr, c_char, c_int, c_uint, c_void};
+use std::ffi::{c_int, c_uint, c_void};
 use std::ptr::null_mut;
 
 use lumen_core::audio::effects::{CompressorParam, DelayParam, Effect, Param, ReverbParam};
 use lumen_core::audio::reverb::{Reverb3d, Reverb3dParam};
 use lumen_core::audio::{CHANNELS, Channel, Fault};
 
+use crate::fatal::fatal;
 use crate::guard;
-
-#[cfg(not(test))]
-unsafe extern "C" {
-    fn rt_fatal(fmt: *const c_char, ...) -> !;
-}
-#[cfg(test)]
-unsafe fn rt_fatal(why: *const c_char) -> ! {
-    panic!("rt_fatal: {:?}", unsafe { CStr::from_ptr(why) })
-}
-
-/// Stops the game with the fault, which holds no %.
-fn fatal(why: &'static CStr) -> ! {
-    unsafe { rt_fatal(why.as_ptr()) }
-}
 
 fn silence(n: usize) -> Option<Vec<f32>> {
     let layout = Layout::array::<f32>(n).ok().filter(|l| l.size() != 0)?;

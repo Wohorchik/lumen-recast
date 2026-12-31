@@ -126,8 +126,8 @@ fn verify(json: &[u8], files: &[Entry], hash_of: impl Fn(&Entry) -> io::Result<[
     if times.iter().all(|&n| n == 1) { Ok(()) } else { Err(Phrase::FileUnlisted.into()) }
 }
 
-/// Only the one at the top of the source counts; empty when there is none. One that is there but cannot be read is an
-/// error: without it the hashes would go unchecked.
+/// Only the one at the top of the source counts; empty when there is none. One that cannot be read beside a save/ is an
+/// error: it is most likely ours, and without it the hashes would go unchecked. Elsewhere it is some other program's.
 fn manifest(source: &Path) -> Result<Vec<u8>, Message> {
     let path = source.join("manifest.json");
     let mut text = Vec::new();
@@ -137,7 +137,11 @@ fn manifest(source: &Path) -> Result<Vec<u8>, Message> {
         Err(e) if gone(&e) => Ok(0),
         Err(e) => Err(e),
     };
-    if read.is_ok_and(|n| n as u64 <= MAX_MANIFEST) { Ok(text) } else { Err(Phrase::ManifestDamaged.into()) }
+    match read {
+        Ok(n) if n as u64 <= MAX_MANIFEST => Ok(text),
+        _ if source.join("save").is_dir() => Err(Phrase::ManifestDamaged.into()),
+        _ => Ok(Vec::new()),
+    }
 }
 
 // ---- which save to take
@@ -577,6 +581,8 @@ mod tests {
         t.put("s/main", made_up_save(2));
         assert_eq!(manifest(&t.join("s")).unwrap().len(), 23);
         File::options().write(true).open(big).unwrap().set_len(MAX_MANIFEST + 1).unwrap();
+        assert_eq!(manifest(&t.join("s")), Ok(Vec::new())); // no save/ beside it: another program's
+        t.put("s/save/main", made_up_save(2));
         assert_eq!(manifest(&t.join("s")), Err(Phrase::ManifestDamaged.into()));
         assert_eq!(manifest(&t.join("none")), Ok(Vec::new()));
         fs::create_dir_all(t.join("d/manifest.json")).unwrap();
