@@ -354,6 +354,39 @@ def test_prune(base: Path):
     print('prune ok')
 
 
+def test_old_report_in_use(base: Path):
+    """An old report or session folder held open costs nothing but itself: the new report is ready, the rest is tidied."""
+    root, session = make_install(base)
+    reports = root / 'reports'
+    for i in range(12):
+        write(reports / f'report-{i:02d}.zip', b'x')
+        os.utime(reports / f'report-{i:02d}.zip', (1_000_000 + i, 1_000_000 + i))
+    for i in range(22):
+        write(reports / 'sessions' / f's{i:02d}' / 'status.json', '{}')
+        os.utime(reports / 'sessions' / f's{i:02d}', (1_000_000 + i, 1_000_000 + i))
+    unlink, rmtree = Path.unlink, rc.shutil.rmtree
+
+    def held_file(self, *a, **k):
+        if self.name == 'report-00.zip':
+            raise PermissionError(13, 'in use', str(self))
+        return unlink(self, *a, **k)
+
+    def held_folder(path, *a, **k):
+        if Path(path).name == 's00':
+            raise PermissionError(13, 'in use', str(path))
+        return rmtree(path, *a, **k)
+    out = reports / 'report-new.zip'
+    with mock.patch.object(Path, 'unlink', held_file), mock.patch.object(rc.shutil, 'rmtree', held_folder):
+        code = rc.main(['--session', str(session), '--root', str(root), '--out', str(out), '--prune', str(reports)])
+    assert code == 0, code
+    assert 'status.json' in zip_names(out)
+    left = sorted(p.name for p in reports.glob('report-*.zip'))
+    assert left == ['report-00.zip'] + [f'report-{i:02d}.zip' for i in range(3, 12)] + ['report-new.zip'], left
+    left = sorted(p.name for p in (reports / 'sessions').iterdir())
+    assert left == ['s00'] + [f's{i:02d}' for i in range(3, 22)] + ['sess1'], left
+    print('old report in use ok')
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -371,6 +404,7 @@ if __name__ == '__main__':
         test_linked_dump_refused(base / 'k')
         test_missing_status_and_list_only(base / 'f')
         test_prune(base / 'g')
+        test_old_report_in_use(base / 'n')
         test_long_log_is_packed(base / 'l')
         os.chdir(ROOT)   # Windows cannot remove the folder it is standing in
     print('report_collect tests ok')

@@ -392,19 +392,26 @@ def build(session: Path, root: Path, level: str, out: Path, cfg_c: Path | None,
 
 
 def prune(reports: Path) -> None:
-    """Keep the newest KEEP_ZIPS archives and KEEP_SESSIONS session folders inside reports/."""
+    """Keep the newest KEEP_ZIPS archives and KEEP_SESSIONS session folders inside reports/. An old one that cannot be
+    deleted (open in another program) is named on stderr and left for the next run."""
     if not reports.is_dir():
         return
     zips = sorted(reports.glob('report-*.zip'), key=lambda p: p.stat().st_mtime, reverse=True)
     for p in zips[KEEP_ZIPS:]:
-        check_no_symlink(p)
-        p.unlink()
+        try:
+            check_no_symlink(p)
+            p.unlink()
+        except (ReportError, OSError) as e:
+            print(f'old report kept: {e}', file=sys.stderr)
     sessions = reports / 'sessions'
     if sessions.is_dir():
         dirs = sorted((d for d in sessions.iterdir() if d.is_dir() and not d.is_symlink()),
                       key=lambda p: p.stat().st_mtime, reverse=True)
         for d in dirs[KEEP_SESSIONS:]:
-            shutil.rmtree(d)
+            try:
+                shutil.rmtree(d)
+            except OSError as e:
+                print(f'old session kept: {e}', file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -424,11 +431,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ReportError('--out is required unless --list-only')
         result = build(args.session, args.root, args.level, args.out or Path('.'),
                        args.cfg_c or default_cfg_c(), args.extra_name, args.list_only)
-        if args.prune:
-            prune(args.prune)
     except (ReportError, OSError, json.JSONDecodeError) as e:
         print(json.dumps({'error': str(e)}), file=sys.stderr)
         return 1
+    if args.prune:
+        try:
+            prune(args.prune)
+        except OSError as e:   # the report itself is ready
+            print(f'old reports not tidied: {e}', file=sys.stderr)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
