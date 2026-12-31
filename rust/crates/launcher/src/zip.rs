@@ -25,12 +25,22 @@ fn extract(zip: &Path, dest: &Path) -> Result<(), Refusal> {
         let under = |parts: &[&str]| parts.iter().fold(dest.to_path_buf(), |p, part| p.join(part));
         match item {
             Item::Folder(parts) => {
-                let _ = fs::create_dir_all(under(&parts)); // an empty folder is no loss
+                let folder = under(&parts);
+                if os::reachable(&folder, true) {
+                    let _ = fs::create_dir_all(folder); // an empty folder is no loss
+                }
             }
             Item::File { parts, data, .. } => {
                 let target = under(&parts);
-                let made = target.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&target, &data));
-                made.map_err(|_| Refusal(Error::Write, target.to_string_lossy().into()))?;
+                let made = os::reachable(&target, false)
+                    && target
+                        .parent()
+                        .map_or(Ok(()), fs::create_dir_all)
+                        .and_then(|()| fs::write(&target, &data))
+                        .is_ok();
+                if !made {
+                    return Err(Refusal(Error::Write, target.to_string_lossy().into()));
+                }
             }
         }
         Ok(())

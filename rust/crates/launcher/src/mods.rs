@@ -403,23 +403,6 @@ fn remove_tree(p: &Path) -> io::Result<()> {
     }
 }
 
-/// The game and C++'s file functions stop at 259 characters of a path and 247 of a folder's: a file beyond that would
-/// install and never be read.
-#[cfg(windows)]
-fn reachable(mods: &Path, name: &str, rel: &str, folder: bool) -> bool {
-    use std::os::windows::ffi::OsStrExt;
-    let units = |s: &str| s.encode_utf16().count();
-    let whole = std::path::absolute(mods).unwrap_or_else(|_| mods.to_path_buf());
-    let above = whole.as_os_str().encode_wide().count() + 1 + units(name) + 1;
-    let folders = if folder { rel } else { rel.rsplit_once('/').map_or("", |(folders, _)| folders) };
-    above + units(rel) <= 259 && above + units(folders) <= 247
-}
-
-#[cfg(not(windows))]
-fn reachable(_: &Path, _: &str, _: &str, _: bool) -> bool {
-    true
-}
-
 type Zip = Archive<File>;
 
 /// The archive and what it installs. Writes nothing.
@@ -508,7 +491,9 @@ fn apply(
         it.install = c.install && it.files > 0 && (c.exists || !it.exists);
     }
     plan.files.retain(|f| plan.items[f.item].install);
-    if let Some(f) = plan.files.iter().find(|f| !reachable(mods, &plan.items[f.item].name, &f.rel, f.folder)) {
+    if let Some(f) =
+        plan.files.iter().find(|f| !os::reachable(&mods.join(&plan.items[f.item].name).join(&f.rel), f.folder))
+    {
         return Err(Refusal(Status::WriteFailed, f.rel.clone()));
     }
 
@@ -933,10 +918,9 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn paths_the_game_cannot_open_are_refused() {
-        let mods = Path::new("C:\\m");
-        assert!(reachable(mods, "n", &"x".repeat(252), false));
-        assert!(!reachable(mods, "n", &"x".repeat(253), false));
-        assert!(reachable(mods, "n", &"x".repeat(240), true) && !reachable(mods, "n", &"x".repeat(241), true));
+        let reachable = |n, folder| os::reachable(&Path::new("C:\\m\\n").join("x".repeat(n)), folder);
+        assert!(reachable(252, false) && !reachable(253, false));
+        assert!(reachable(240, true) && !reachable(241, true));
     }
 
     /// Only on a real Windows: Wine makes no junctions, and there the test ends before it has tested anything.

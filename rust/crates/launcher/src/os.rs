@@ -84,6 +84,22 @@ pub fn free_space(_: &std::path::Path) -> Option<u64> {
     None
 }
 
+/// Whether the game can open the path. It and C++'s file functions stop at 259 characters of a file's path and 247 of a
+/// folder's, std does not: a file beyond that would be written and never be read.
+#[cfg(windows)]
+pub fn reachable(p: &std::path::Path, folder: bool) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    let units = |p: &std::path::Path| p.as_os_str().encode_wide().count();
+    let whole = std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    let above = if folder { &whole } else { whole.parent().unwrap_or(&whole) };
+    units(&whole) <= 259 && units(above) <= 247
+}
+
+#[cfg(not(windows))]
+pub fn reachable(_: &std::path::Path, _: bool) -> bool {
+    true
+}
+
 /// Renames a file or folder in one step and has it on disk before it returns. A file at `to` is replaced; a folder is
 /// not on Windows, and only an empty one elsewhere. Never a copy to another drive: that would not be one step. Unlike
 /// std's calls it knows no path over MAX_PATH; the C++ code and the game do not either.

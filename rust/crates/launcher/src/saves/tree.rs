@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use lumen_core::{sha256::Sha256, zasave};
 
 use super::{Message, Phrase, shown};
+use crate::os;
 
 const MAX_SEEN: usize = 4000;
 const MAX_FILES: usize = 2000;
@@ -123,7 +124,8 @@ pub fn copy(src: &Path, dst: &Path) -> Result<(), Message> {
         let to = f.path.strip_prefix(src).map(|below| dst.join(below));
         let same = to.is_ok_and(|to| {
             let _ = to.parent().map(fs::create_dir_all); // the copy fails without it
-            copy_new(&f.path, &to).is_ok_and(|n| n == f.size)
+            os::reachable(&to, false)
+                && copy_new(&f.path, &to).is_ok_and(|n| n == f.size)
                 && hash(&f.path).is_ok_and(|a| hash(&to).is_ok_and(|b| a == b))
         });
         if !same {
