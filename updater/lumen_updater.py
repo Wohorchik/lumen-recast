@@ -222,6 +222,7 @@ def http_fetch(url, dest=None, limit=MAX_MANIFEST):
         with urllib.request.urlopen(req, timeout=60) as r:
             if not r.geturl().startswith('https://'):
                 raise UpdateError('redirected to a non-https URL')
+            expected = r.length   # Content-Length; None when the server does not say
             while True:
                 chunk = r.read(1 << 20)
                 if not chunk:
@@ -234,6 +235,8 @@ def http_fetch(url, dest=None, limit=MAX_MANIFEST):
                     out.write(chunk)
                 else:
                     buf += chunk
+            if expected is not None and total < expected:   # read(n) ends without an error when the connection is cut
+                raise UpdateError(f'download failed: the connection was cut after {total} of {expected} bytes')
     except UpdateError:
         raise
     except Exception as e:
@@ -296,11 +299,46 @@ class Updater:
 
     def installed_manifest(self):
         """The manifest of the installed release, or None. It says which files an update deletes, so it passes the same
-        checks as a downloaded one; a damaged one counts as none (nothing is deleted, the version comes from VERSION)."""
+        checks as a downloaded one; a damaged one counts as none (nothing is deleted, the version comes from VERSION), and
+        so does one that describes another release than the files (see _unpacked_over). After an update cut off between
+        VERSION and the manifest the old one still counts: its repair deletes what the new release dropped."""
+        m = self._last_manifest()
+        if m and self._unpacked_over(m) and not self._half_installed():
+            return None
+        return m
+
+    def _half_installed(self):
+        """Is VERSION from an update that did not finish and cannot be undone?"""
+        st = self.state()
+        return st.get('status') == 'damaged' and self._version_in(st.get('to_version'))
+
+    def _version_in(self, *versions):
+        """Does VERSION hold one of these? False too when it holds no version."""
+        try:
+            have = version_key((self.root / 'VERSION').read_text(encoding='utf-8'))
+            return have in [version_key(v) for v in versions if v]
+        except (OSError, UpdateError, ValueError):
+            return False
+
+    def _last_manifest(self):
+        """The manifest of the last update made here, or None; the files can be another release's by now."""
         try:
             return parse_manifest(self.installed_path.read_bytes(), allow_any_archive=True)
         except (FileNotFoundError, UpdateError):
             return None
+
+    def _unpacked_over(self, m):
+        """Was another release unpacked by hand over the one m describes? Then VERSION is not the file m lists. A missing
+        VERSION or one that holds no version is damage, not another release."""
+        want = next((f['sha256'] for f in m['files'] if f['path'].lower() == 'version'), None)
+        v = self.root / 'VERSION'
+        if want is None or not v.is_file() or sha256_file(v) == want:
+            return False
+        try:
+            version_key(v.read_text(encoding='utf-8'))
+        except (UpdateError, ValueError):
+            return False
+        return True
 
     def current_version(self):
         m = self.installed_manifest()
@@ -557,6 +595,7 @@ class Updater:
         except Exception as e:
             self._restore(bdir, journal)
             self._write_state(status='rolled-back', error=str(e))
+            shutil.rmtree(bdir, ignore_errors=True)   # every old file is back in its place
             raise UpdateError(f'update failed, previous version restored: {error_text(e)}')
         self._write_state(status='done', version=m['version'], backup=bdir.name,
                           requires_rebuild=bool(m.get('requires_rebuild')),
@@ -629,9 +668,18 @@ class Updater:
         elif not j.get('had_manifest'):
             self.installed_path.unlink(missing_ok=True)
 
+    def _other_release(self, j):
+        """Is VERSION from neither release of the interrupted run j?"""
+        try:
+            version_key((self.root / 'VERSION').read_text(encoding='utf-8'))
+        except (OSError, UpdateError, ValueError):
+            return False
+        return not self._version_in(j['from'], j.get('to'))
+
     def recover(self):
         """A run that died half way leaves status "applying" or "rolling-back": put (the rest of) the old files back.
-        Without a usable backup the status becomes "damaged" (see state()). Returns the status it found."""
+        Without a usable backup the status becomes "damaged" (see state()). A release unpacked by hand meanwhile stays
+        (status "replaced"): the backup holds only some files. Returns the status it found."""
         st = self.state()
         found = st.get('status')
         if found in ('applying', 'rolling-back'):
@@ -640,9 +688,17 @@ class Updater:
             except UpdateError as e:
                 self._write_state(status='damaged', error=f'an earlier update was interrupted and cannot be undone: {e}')
                 return found
+            if self._other_release(j):
+                for e in j['entries']:
+                    t = self.root / e['path']
+                    t.with_name(t.name + NEW_SUFFIX).unlink(missing_ok=True)
+                self._write_state(status='replaced', error=None)
+                shutil.rmtree(bdir, ignore_errors=True)
+                return found
             self._restore(bdir, j)
             if found == 'applying':
                 self._write_state(status='rolled-back', error='an earlier update was interrupted')
+                shutil.rmtree(bdir, ignore_errors=True)   # every old file is back in its place
             else:
                 self._write_state(status='rolled-back', version=j['from'], error=None)
         return found
@@ -659,6 +715,10 @@ class Updater:
             return {'status': 'rolled-back', 'version': self.current_version()}
         if st.get('status') != 'done':
             raise UpdateError('nothing to roll back')
+        m = self._last_manifest()
+        if m and self._unpacked_over(m):   # the backup holds only some files: putting them back would mix two releases
+            raise UpdateError(f'nothing to roll back: version {self.current_version()} was unpacked by hand over the last '
+                              f'update ({m["version"]})')
         bdir, j = self._backup(st)
         self._write_state(status='rolling-back')
         self._restore(bdir, j)

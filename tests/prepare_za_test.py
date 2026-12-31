@@ -8,6 +8,7 @@ import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / 'installer'), str(ROOT / 'updater'), str(ROOT / 'tools')]
@@ -121,6 +122,53 @@ class Tests(unittest.TestCase):
             self.assertEqual(got, prepare_za.PC_PROBLEM)
             self.assertIn(text, err)
 
+    def test_unpacked_files_of_a_failed_run_count(self):
+        """A failed extraction leaves unpacked NSPs. The next run takes the whole ones again and needs that much less; the
+        rest of what is left is deleted, not counted against the player."""
+        files = fill(self.dir / 'picked', {'base.nsz': b'b', 'update.nsz': b'u', 'plain.nsp': b'p', 'prod.keys': b'k'})
+        base, update, plain, keys = (files / n for n in ('base.nsz', 'update.nsz', 'plain.nsp', 'prod.keys'))
+        out = self.dir / 'release' / 'build' / 'lumen-prepare'
+        work, unit = out / 'prepare-work', 1000
+        disk = [0]
+
+        def usage(path):
+            used = sum(p.stat().st_size for p in out.rglob('*') if p.is_file())
+            return types.SimpleNamespace(free=disk[0] - used)
+
+        def unpack(source, folder, tag):
+            nsp = folder / f'{tag}.unpacked.nsp'
+            nsp.write_bytes(bytes(5 * unit))
+            return nsp
+
+        def fails(*a, **k):
+            raise SystemExit('decryption failed')
+        ncz = types.SimpleNamespace(compressed=lambda f: ('nsz', []) if Path(f).suffix == '.nsz' else None,
+                                    unpacked_size=lambda f: 5 * unit)
+        run = ('--base', base, '--update', update, '--keys', keys)
+        with mock.patch.dict(sys.modules, ncz=ncz), mock.patch.object(prepare_za, 'SPACE_FULL', 20 * unit), \
+                mock.patch.object(prepare_za.shutil, 'disk_usage', usage), \
+                mock.patch.object(za_recon, 'plain_container', unpack), mock.patch.object(za_recon, 'extract_exefs', fails):
+            disk[0] = 21 * unit
+            self.assertEqual(self.prepare(*run)[0], prepare_za.EXTRACT_FAILED)
+            self.assertEqual(self.prepare(*run)[0], prepare_za.EXTRACT_FAILED)   # not "too little space"
+            self.assertTrue((work / 'update.unpacked.nsp').is_file())
+            # what cannot be used again is deleted: half files, an NSP of another file, the extractor's folders
+            for half in (out / 'romfs.partial', out / 'romfs.work'):
+                fill(half, {'x': bytes(4 * unit)})
+            fill(work, {'base.unpacked.nsp': bytes(3 * unit), 'base.unpacked.nsp.part': bytes(4 * unit)})
+            self.assertEqual(self.prepare(*run)[0], prepare_za.EXTRACT_FAILED)
+            self.assertEqual([p.name for p in out.rglob('*') if p.is_file()], ['update.unpacked.nsp'])
+            # really too little space is still said, with what is left to find
+            disk[0] = 19 * unit
+            code, err = self.prepare(*run)
+            self.assertEqual(code, prepare_za.PC_PROBLEM)
+            self.assertIn('Мало места', err)
+            self.assertTrue((work / 'update.unpacked.nsp').is_file())
+            # one picked as the game file is never deleted; an NSP that needs no unpacking has no use for the old one
+            picked = unpack(None, work, 'base')
+            self.assertEqual(prepare_za.left_unpacked({'base': picked, 'update': plain}, work, out / 'romfs'), [])
+            self.assertEqual([p.name for p in work.iterdir() if p.is_file()], ['base.unpacked.nsp'])
+
     def test_dll_held_by_the_game_is_explained(self):
         exefs, romfs, gen = fill(self.dir / 'exefs', EXEFS), fill(self.dir / 'romfs', {}), fill(self.dir / 'gen', {})
 
@@ -134,6 +182,29 @@ class Tests(unittest.TestCase):
             prepare_za.copy_bin_payload, prepare_za.SPACE_REBUILD = plain, space
         self.assertEqual(code, prepare_za.BUILD_FAILED)
         self.assertIn('Закройте игру', err)
+
+    def test_no_warm_up_without_ooz(self):
+        """runtime/boot.c starts the shader preparation when its script and list are there; without ooz it always fails,
+        so both must be missing then, also after an earlier setup that copied them, and come back with ooz."""
+        boot = (ROOT / 'runtime' / 'boot.c').read_text(encoding='utf-8')
+        self.assertIn('!plat_file_exists(script) || !plat_file_exists(list)', boot)
+        exefs, romfs, gen = fill(self.dir / 'exefs', EXEFS), fill(self.dir / 'romfs', {}), fill(self.dir / 'gen', {})
+        fill(self.dir / 'release' / 'shader-prep', {name: b'x' for name, _ in prepare_za.SHADER_PAYLOAD})
+        out = self.dir / 'release' / 'build' / 'lumen-prepare'
+        script, listing, keys = (out / dst for _, dst in prepare_za.SHADER_PAYLOAD)
+        fill(out / 'tools', {'prepare_shaders.py': b'of an earlier setup'})
+        with mock.patch.multiple(prepare_za, copy_bin_payload=lambda *a: None, make_move_places=lambda *a: None,
+                                 SPACE_REBUILD=0, subprocess=types.SimpleNamespace(
+                                     run=lambda *a, **k: types.SimpleNamespace(returncode=0))):
+            for ooz in (False, True, False):
+                with self.subTest(ooz=ooz):
+                    if ooz:
+                        fill(out / 'ooz', {'ooz.pyd': b'x'})
+                    else:
+                        (out / 'ooz' / 'ooz.pyd').unlink(missing_ok=True)
+                    code, err = self.prepare('--exefs', exefs, '--romfs', romfs, '--gen', gen, '--no-prompts')
+                    self.assertEqual((code, err), (prepare_za.OK, ''))
+                    self.assertEqual([p.is_file() for p in (script, listing, keys)], [ooz, ooz, True])
 
     def test_ready_marker_names_the_release(self):
         """The launcher compares it with its own VERSION to see a game built by an older release."""

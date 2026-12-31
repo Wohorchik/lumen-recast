@@ -9,12 +9,14 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'installer'))
 import report_collect as rc  # noqa: E402
 
 USER = 'TestUser'
+real_user_names = rc.user_names
 rc.user_names = lambda: [USER]          # fixed for the test; the real collector reads the environment
 
 
@@ -183,6 +185,32 @@ def test_binary_encodings(base: Path):
     print('binary encodings ok')
 
 
+def test_profile_folder_in_dump(base: Path):
+    """The profile folder keeps its name when the account is renamed, and a name of one or two letters is looked for
+    as a folder under Users only: either drops the dump; a dump that merely holds those letters stays."""
+    cases = [('vanya', r'C:\Users\ivanpetrov', r'D:\x C:\Users\IVANPETROV\Games', True),
+             ('vanya', 'C:\\Users\\ivanpetrov\\', 'name ivanpetrov', True),
+             ('Ян', r'C:\Users\Ян', r'C:\Users\Ян\Games', True),
+             ('Ян', r'C:\Users\Ян', r'c:\users\ян\games', True),
+             ('Ян', r'C:\Users\Ян', 'C:/Users/Ян/Games', True),
+             ('Ян', r'C:\Users\Ян', r'{"dir": "C:\\Users\\Ян\\Games"}', True),
+             ('longname', r'C:\Users\jo', r'C:\Users\jo\Games', True),
+             ('Ян', r'C:\Users\Ян', 'Январь', False),
+             ('Ян', r'C:\Users\Ян', r'C:\Users\Public', False)]
+    with mock.patch.object(rc, 'user_names', real_user_names):
+        for i, (account, profile, text, dropped) in enumerate(cases):
+            env = dict.fromkeys(('USERNAME', 'USER', 'LOGNAME', 'LNAME'), account)
+            with mock.patch.dict(os.environ, env, USERPROFILE=profile):
+                for codec in ('utf-8', 'utf-16-le'):
+                    root, session = make_install(base / f'{i}-{codec}')
+                    write(session / 'crash.dmp', b'MDMP' + b'\x00' * 8 + text.encode(codec))
+                    out = base / 'out' / f'{i}-{codec}.zip'
+                    res = rc.build(session, root, 'extended', out, None, [], False)
+                    assert ('crash.dmp' in res['dropped']) == dropped, (account, profile, text, codec, res['dropped'])
+                    assert ('crash.dmp' in zip_names(out)) != dropped
+    print('profile folder in a dump ok')
+
+
 def test_trace_decoding(base: Path):
     import struct
     rec = struct.Struct('<IHHQIIQ')
@@ -326,6 +354,39 @@ def test_prune(base: Path):
     print('prune ok')
 
 
+def test_old_report_in_use(base: Path):
+    """An old report or session folder held open costs nothing but itself: the new report is ready, the rest is tidied."""
+    root, session = make_install(base)
+    reports = root / 'reports'
+    for i in range(12):
+        write(reports / f'report-{i:02d}.zip', b'x')
+        os.utime(reports / f'report-{i:02d}.zip', (1_000_000 + i, 1_000_000 + i))
+    for i in range(22):
+        write(reports / 'sessions' / f's{i:02d}' / 'status.json', '{}')
+        os.utime(reports / 'sessions' / f's{i:02d}', (1_000_000 + i, 1_000_000 + i))
+    unlink, rmtree = Path.unlink, rc.shutil.rmtree
+
+    def held_file(self, *a, **k):
+        if self.name == 'report-00.zip':
+            raise PermissionError(13, 'in use', str(self))
+        return unlink(self, *a, **k)
+
+    def held_folder(path, *a, **k):
+        if Path(path).name == 's00':
+            raise PermissionError(13, 'in use', str(path))
+        return rmtree(path, *a, **k)
+    out = reports / 'report-new.zip'
+    with mock.patch.object(Path, 'unlink', held_file), mock.patch.object(rc.shutil, 'rmtree', held_folder):
+        code = rc.main(['--session', str(session), '--root', str(root), '--out', str(out), '--prune', str(reports)])
+    assert code == 0, code
+    assert 'status.json' in zip_names(out)
+    left = sorted(p.name for p in reports.glob('report-*.zip'))
+    assert left == ['report-00.zip'] + [f'report-{i:02d}.zip' for i in range(3, 12)] + ['report-new.zip'], left
+    left = sorted(p.name for p in (reports / 'sessions').iterdir())
+    assert left == ['s00'] + [f's{i:02d}' for i in range(3, 22)] + ['sess1'], left
+    print('old report in use ok')
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
@@ -335,6 +396,7 @@ if __name__ == '__main__':
         test_private_values(base / 'privacy')
         test_binary_with_user_is_dropped(base / 'c')
         test_binary_encodings(base / 'i')
+        test_profile_folder_in_dump(base / 'm')
         test_utf16_log_scrub(base / 'd')
         test_trace_decoding(base / 'h')
         test_user_name_that_is_a_placeholder_word(base / 'j')
@@ -342,6 +404,7 @@ if __name__ == '__main__':
         test_linked_dump_refused(base / 'k')
         test_missing_status_and_list_only(base / 'f')
         test_prune(base / 'g')
+        test_old_report_in_use(base / 'n')
         test_long_log_is_packed(base / 'l')
         os.chdir(ROOT)   # Windows cannot remove the folder it is standing in
     print('report_collect tests ok')

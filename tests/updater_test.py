@@ -2,14 +2,17 @@
 """Synthetic tests of updater/lumen_updater.py: no network, keys made on the fly."""
 import base64
 import errno
+import http.client
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import types
 import unittest
 import zipfile
 from pathlib import Path
@@ -422,6 +425,36 @@ class Tests(unittest.TestCase):
         finally:
             lu.shutil.disk_usage = real
 
+    def http_answer(self, body, length):
+        """lu.http_fetch's answer for a body and a Content-Length header (None: no header), without a network."""
+        head = 'HTTP/1.1 200 OK\r\n' + ('' if length is None else f'Content-Length: {length}\r\n') + '\r\n'
+        r = http.client.HTTPResponse(types.SimpleNamespace(makefile=lambda *a: io.BytesIO(head.encode() + body)))
+        r.begin()
+        r.geturl = lambda: 'https://example.invalid/x'
+        return r
+
+    def test_cut_connection_is_not_a_wrong_file(self):
+        """http.client ends a body that is cut short like a whole one: no error, only fewer bytes."""
+        real, dest = lu.urllib.request.urlopen, self.w.tmp / 'x.zip'
+        body = b'x' * 3_000_000
+        m = {'archive': {'url': 'https://example.invalid/x', 'size': len(body), 'sha256': lu.hashlib.sha256(body).hexdigest()}}
+        try:
+            lu.urllib.request.urlopen = lambda *a, **k: self.http_answer(body[:1_500_000], len(body))
+            with self.assertRaisesRegex(lu.UpdateError, 'download failed: the connection was cut after 1500000 of 3000000'):
+                lu.Updater(self.w.root, pubkey=self.w.pub)._fetch_archive(m, dest)
+            with self.assertRaisesRegex(lu.UpdateError, 'download failed'):
+                lu.http_fetch('https://example.invalid/x', limit=len(body))
+            for length in (len(body), None):   # whole, with the header and without
+                lu.urllib.request.urlopen = lambda *a, **k: self.http_answer(body, length)
+                lu.Updater(self.w.root, pubkey=self.w.pub)._fetch_archive(m, dest)
+            # a whole answer that is another file, and a short one without the header, still fail the check
+            for wrong in (self.http_answer(b'y' * len(body), len(body)), self.http_answer(body[:-1], None)):
+                lu.urllib.request.urlopen = lambda *a, **k: wrong
+                with self.assertRaisesRegex(lu.UpdateError, 'does not match the manifest'):
+                    lu.Updater(self.w.root, pubkey=self.w.pub)._fetch_archive(m, dest)
+        finally:
+            lu.urllib.request.urlopen = real
+
     def test_only_the_backup_for_the_rollback_stays(self):
         u = self.w.updater()
         u.apply()
@@ -437,6 +470,42 @@ class Tests(unittest.TestCase):
         self.assertTrue((u.dir / 'other' / 'f').is_file())
         u.rollback()
         self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'new-exe')
+        self.data_intact()
+
+    def test_failed_update_leaves_no_backup(self):
+        u = self.w.updater()
+        undo = self.lock('tools/a.py', rename_too=True)
+        try:
+            for _ in range(2):
+                with self.assertRaisesRegex(lu.UpdateError, 'previous version restored'):
+                    u.apply()
+        finally:
+            undo()
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.assertEqual(list(u.dir.glob('backup-*')), [])
+        self.interrupt(u, 1)
+        with self.assertRaises(KeyboardInterrupt):
+            u.apply()
+        self.assertEqual(len(list(u.dir.glob('backup-*'))), 1)
+        self.assertEqual(self.w.updater().recover(), 'applying')
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
+        self.assertEqual(list(u.dir.glob('backup-*')), [])
+
+    def test_backup_stays_until_the_restore_has_worked(self):
+        u = self.w.updater()
+
+        def broken(bdir, journal):
+            raise OSError(errno.EIO, 'read error')
+        undo, u._restore = self.lock('tools/a.py', rename_too=True), broken
+        try:
+            with self.assertRaises(OSError):
+                u.apply()
+        finally:
+            undo()
+        self.assertEqual(u.state()['status'], 'applying')
+        self.assertEqual([p.name for p in u.dir.glob('backup-*')], [u.state()['backup']])
+        self.w.updater().recover()   # the next run puts the old files back from it
+        self.assertEqual((self.w.root / 'LumenRecast.exe').read_text(), 'old-exe')
         self.data_intact()
 
     def test_backups_stay_when_in_doubt(self):
@@ -643,6 +712,74 @@ class Tests(unittest.TestCase):
             self.assertEqual(u.check()['current'], '0.2.0')   # from VERSION
         self.assertEqual(u.apply()['removed'], 0)
         self.assertTrue((self.w.root / 'tools/a.py').is_file())
+
+    def test_release_unpacked_by_hand_over_an_update(self):
+        u = self.w.updater()
+        u.apply()
+        by_hand = {'LumenRecast.exe': 'v5', 'tools/a.py': 'v5-a', 'VERSION': '0.5.0+abc1234\n', 'v5.txt': 'x'}
+        for n, d in by_hand.items():
+            (self.w.root / n).write_bytes(d.encode())
+        self.w.publish('0.5.0', by_hand)
+        self.assertEqual(u.current_version(), '0.5.0+abc1234')
+        self.assertFalse(u.check()['update_available'])
+        with self.assertRaisesRegex(lu.UpdateError, r'nothing to roll back: version 0\.5\.0.*\(0\.2\.0\)'):
+            u.rollback()
+        self.assertEqual(u.state()['status'], 'done')
+        for n, d in by_hand.items():
+            self.assertEqual((self.w.root / n).read_bytes(), d.encode(), n)
+        # the next update by button works, deletes nothing by the old list, and can be undone
+        self.w.publish('0.6.0', {'LumenRecast.exe': 'v6', 'VERSION': '0.6.0'})
+        self.assertEqual((u.apply()['removed'], u.current_version()), (0, '0.6.0'))
+        self.assertEqual(u.rollback(), {'status': 'rolled-back', 'version': '0.5.0+abc1234'})
+        for n, d in by_hand.items():
+            self.assertEqual((self.w.root / n).read_bytes(), d.encode(), n)
+        self.data_intact()
+
+    def test_release_unpacked_by_hand_over_an_interrupted_update(self):
+        for again in ('check', 'rollback'):
+            with self.subTest(again), tempfile.TemporaryDirectory() as t:
+                w = World(t)
+                (w.root / 'tools').mkdir(exist_ok=True)
+                (w.root / 'VERSION').write_text('0.1.0')
+                w.publish('0.2.0', {'LumenRecast.exe': 'v2', 'tools/a.py': 'v2-a', 'VERSION': '0.2.0'})
+                u = w.updater()
+                self.interrupt(u, 2)
+                with self.assertRaises(KeyboardInterrupt):
+                    u.apply()
+                by_hand = {'LumenRecast.exe': 'v5', 'tools/a.py': 'v5-a', 'VERSION': '0.5.0'}
+                for n, d in by_hand.items():
+                    (w.root / n).write_text(d)
+                u = w.updater()
+                if again == 'check':
+                    self.assertEqual(u.check()['current'], '0.5.0')
+                else:
+                    with self.assertRaisesRegex(lu.UpdateError, 'nothing to roll back'):
+                        u.rollback()
+                self.assertEqual({n: (w.root / n).read_text() for n in by_hand}, by_hand)
+                self.assertEqual((u.state()['status'], list(u.dir.glob('backup-*'))), ('replaced', []))
+
+    def test_repair_of_a_cut_update_deletes_dropped_files(self):
+        u = self.w.updater()
+        u.apply()
+        kept = u.installed_path.read_bytes()
+        self.w.publish('0.3.0', {'LumenRecast.exe': 'v3', 'VERSION': '0.3.0'})
+        u.apply()
+        # the power went between VERSION and the manifest, before the delete was on the disk, and the backup is lost
+        u.installed_path.write_bytes(kept)
+        (self.w.root / 'tools/a.py').write_text('new-a')
+        u._write_state(status='applying')
+        shutil.rmtree(u.dir / u.state()['backup'])
+        self.assertTrue(u.check()['update_available'])
+        self.assertGreater(u.apply()['removed'], 0)
+        self.assertFalse((self.w.root / 'tools/a.py').exists())
+
+    def test_damaged_version_file_keeps_the_manifest(self):
+        u = self.w.updater()
+        u.apply()
+        for damage in (lambda v: v.write_bytes(b'\xff\0\0'), lambda v: v.write_text(''), lambda v: v.unlink()):
+            damage(self.w.root / 'VERSION')
+            self.assertEqual(u.check()['current'], '0.2.0')
+        self.assertEqual(u.rollback()['version'], '0.1.0')
 
     def test_second_run_is_refused(self):
         u = self.w.updater()

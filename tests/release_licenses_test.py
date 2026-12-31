@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
-"""The licence check of tools/make_release.py on a synthetic release folder: no download, no build."""
+"""tools/make_release.py: the licence check on a synthetic release folder, and a download from a server on this machine
+that cuts the connection. No outside network, no build."""
+import contextlib
+import hashlib
+import http.server
+import io
+import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tools'))
@@ -134,6 +142,49 @@ class Repository(unittest.TestCase):
         notices = (ROOT / 'THIRD_PARTY_NOTICES.md').read_text(encoding='utf-8')
         for name in required():
             self.assertIn(f'| `{name}` |', notices)
+
+
+class Download(unittest.TestCase):
+    BODY = bytes(range(256)) * 12_000
+
+    def fetch(self, cut, ranges=True, length=True):
+        """mr.fetch of BODY from a server that closes after `cut` bytes of each answer: (the file's bytes, the start
+        offsets asked for)."""
+        body, asked = self.BODY, []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                start = int((self.headers.get('Range') or 'bytes=0-')[6:-1])
+                asked.append(start)
+                part = body[start:] if ranges else body
+                self.send_response(206 if start and ranges else 200)
+                if length:
+                    self.send_header('Content-Length', str(len(part)))
+                self.end_headers()
+                self.wfile.write(part[:cut])
+
+            def log_message(self, *a):
+                pass
+        with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, tempfile.TemporaryDirectory() as t:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            pin = (f'http://127.0.0.1:{server.server_port}/f.zip', hashlib.sha256(body).hexdigest())
+            try:
+                with mock.patch.multiple(mr, DL=Path(t), PINS={'f': pin}), mock.patch.object(mr.time, 'sleep'), \
+                        mock.patch.dict(os.environ, {'no_proxy': '127.0.0.1'}), contextlib.redirect_stdout(io.StringIO()):
+                    return mr.fetch('f').read_bytes(), asked
+            finally:
+                server.shutdown()
+
+    def test_cut_download_is_resumed(self):
+        """http.client ends a body that is cut short like a whole one: no error, only fewer bytes."""
+        cut, whole = 2_000_000, len(self.BODY)
+        self.assertEqual(self.fetch(cut), (self.BODY, [0, cut]))
+        self.assertEqual(self.fetch(whole), (self.BODY, [0]))
+        self.assertEqual(self.fetch(whole, length=False), (self.BODY, [0]))   # nothing to compare with
+
+    def test_server_without_ranges_that_always_cuts(self):
+        with self.assertRaisesRegex(ConnectionError, 'cut after 2000000 of 3072000 bytes'):
+            self.fetch(2_000_000, ranges=False)
 
 
 if __name__ == '__main__':

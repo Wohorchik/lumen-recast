@@ -67,13 +67,27 @@ def check_no_symlink(path: Path) -> None:
         raise ReportError(f'symlink refused: {path.name}')
 
 
-def user_names() -> list[str]:
+def person_names() -> set[str]:
+    """The account's names and the name of its profile folder: Windows keeps the folder when the account is renamed."""
     names = {os.environ.get('USERNAME', ''), os.environ.get('USER', '')}
+    names.add(re.split(r'[\\/]', os.environ.get('USERPROFILE', '').rstrip('\\/'))[-1])
     try:
         names.add(getpass.getuser())
     except Exception:
         pass
-    return sorted({n for n in names if len(n) >= 3}, key=len, reverse=True)
+    return names - {''}
+
+
+def user_names() -> list[str]:
+    """The names long enough to be looked for anywhere; for shorter ones see profile_paths()."""
+    return sorted({n for n in person_names() if len(n) >= 3}, key=len, reverse=True)
+
+
+def profile_paths() -> list[str]:
+    r"""\Users\<name> for the names too short to be looked for alone, with either separator and with doubled ones."""
+    return [f'{sep}{users}{sep}{variant}' for name in sorted(person_names()) if len(name) < 3
+            for variant in sorted({name, name.lower(), name.upper(), name.title()})
+            for users in ('Users', 'users', 'USERS') for sep in ('\\', '/', '\\\\')]
 
 
 def scrub_text(text: str, root: Path, extra: list[str]) -> str:
@@ -113,17 +127,20 @@ def binary_encodings() -> list[str]:
 
 def contains_user(data: bytes, extra: list[str]) -> bool:
     """True if a user name appears in a binary dump in any encoding of binary_encodings(), as written or in lower,
-    upper or title case (Windows paths are case-insensitive). Fail closed: a name that one code page cannot encode
-    is still searched in the others. The dump is never edited; a hit drops it from the report."""
+    upper or title case (Windows paths are case-insensitive), or a short one as a profile folder. Fail closed: a name
+    that one code page cannot encode is still searched in the others. The dump is never edited; a hit drops it from
+    the report."""
+    wanted = profile_paths()
     for name in user_names() + extra:
-        for variant in {name, name.lower(), name.upper(), name.title()}:
-            for codec in binary_encodings():
-                try:
-                    encoded = variant.encode(codec)
-                except UnicodeEncodeError:
-                    continue
-                if encoded and encoded in data:
-                    return True
+        wanted += {name, name.lower(), name.upper(), name.title()}
+    for text in wanted:
+        for codec in binary_encodings():
+            try:
+                encoded = text.encode(codec)
+            except UnicodeEncodeError:
+                continue
+            if encoded and encoded in data:
+                return True
     return False
 
 
@@ -375,19 +392,26 @@ def build(session: Path, root: Path, level: str, out: Path, cfg_c: Path | None,
 
 
 def prune(reports: Path) -> None:
-    """Keep the newest KEEP_ZIPS archives and KEEP_SESSIONS session folders inside reports/."""
+    """Keep the newest KEEP_ZIPS archives and KEEP_SESSIONS session folders inside reports/. An old one that cannot be
+    deleted (open in another program) is named on stderr and left for the next run."""
     if not reports.is_dir():
         return
     zips = sorted(reports.glob('report-*.zip'), key=lambda p: p.stat().st_mtime, reverse=True)
     for p in zips[KEEP_ZIPS:]:
-        check_no_symlink(p)
-        p.unlink()
+        try:
+            check_no_symlink(p)
+            p.unlink()
+        except (ReportError, OSError) as e:
+            print(f'old report kept: {e}', file=sys.stderr)
     sessions = reports / 'sessions'
     if sessions.is_dir():
         dirs = sorted((d for d in sessions.iterdir() if d.is_dir() and not d.is_symlink()),
                       key=lambda p: p.stat().st_mtime, reverse=True)
         for d in dirs[KEEP_SESSIONS:]:
-            shutil.rmtree(d)
+            try:
+                shutil.rmtree(d)
+            except OSError as e:
+                print(f'old session kept: {e}', file=sys.stderr)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -407,11 +431,14 @@ def main(argv: list[str] | None = None) -> int:
             raise ReportError('--out is required unless --list-only')
         result = build(args.session, args.root, args.level, args.out or Path('.'),
                        args.cfg_c or default_cfg_c(), args.extra_name, args.list_only)
-        if args.prune:
-            prune(args.prune)
     except (ReportError, OSError, json.JSONDecodeError) as e:
         print(json.dumps({'error': str(e)}), file=sys.stderr)
         return 1
+    if args.prune:
+        try:
+            prune(args.prune)
+        except OSError as e:   # the report itself is ready
+            print(f'old reports not tidied: {e}', file=sys.stderr)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
