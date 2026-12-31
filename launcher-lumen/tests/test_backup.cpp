@@ -46,9 +46,9 @@ int main() {
     // another program holds files of the folders the game never loads: the copy is still made, and the game can start
     fs::create_directories(profile / L"save" / L"slot");
     put(profile / L"save" / L"slot" / L"main", "abc");
-    HANDLE held[3];
-    const wchar_t *names[3] = {L"work", L"new-2", L"new"};
-    for (int i = 0; i < 3; i++) {
+    HANDLE held[4];
+    const wchar_t *names[4] = {L"work", L"new-2", L"new", L"old"};
+    for (int i = 0; i < 4; i++) {
         fs::create_directories(profile / L"save-tx" / names[i]);
         put(profile / L"save-tx" / names[i] / L"main", "half");
         held[i] = CreateFileW((profile / L"save-tx" / names[i] / L"main").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
@@ -57,13 +57,22 @@ int main() {
     CHECK(backup_saves(profile, "4", "20260101-000003", &made, &err) && !made.empty() &&
               fs::exists(made / L"save-tx" / L"ready-1" / L"main") && fs::exists(made / L"save" / L"slot" / L"main") &&
               !fs::exists(made / L"save-tx" / L"work") && !fs::exists(made / L"save-tx" / L"new-2") &&
-              !fs::exists(made / L"save-tx" / L"new"),
+              !fs::exists(made / L"save-tx" / L"new") && !fs::exists(made / L"save-tx" / L"old"),
           "held copies the game never loads do not stop the backup");
+    CloseHandle(held[2]);
+    fs::remove_all(profile / L"save-tx" / L"new");
+    fs::remove_all(profile / L"save-tx" / L"ready-1");
     fs::remove_all(profile / L"save");
+    CHECK(!backup_saves(profile, "5", "20260101-000004", &made, &err), "a held save-tx/old alone is the save: no start");
+    CloseHandle(held[3]);
+    fs::create_directories(profile / L"save-tx" / L"new");
+    put(profile / L"save-tx" / L"new" / L"main", "half");
+    held[2] = CreateFileW((profile / L"save-tx" / L"new" / L"main").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0,
+                          nullptr);
     CHECK(!backup_saves(profile, "5", "20260101-000004", &made, &err) &&
               !fs::exists(profile / L"backups" / L"save-20260101-000004"),
           "a held save-tx/new with no save beside it may be the save: no copy, no start");
-    for (HANDLE h : held) CloseHandle(h);
+    for (int i = 0; i < 3; i++) CloseHandle(held[i]);
     fs::remove_all(root);
     printf("%s\n", fails ? "FAILED" : "passed");
     return fails != 0;
