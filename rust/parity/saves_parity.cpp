@@ -709,10 +709,25 @@ static void blocked_part() {
             const Held h(at(dir + "/main"), 0);
             install(api, log, 0, at("new"));
         });
-        // Rust refuses. The C++ code goes on without the manifest and its hashes, until it is fixed too (#59).
+        // A good source, but nobody can read its manifest: Rust refuses. The C++ code goes on without the hashes, until
+        // it is fixed too (#59).
+        const string data = good(1);
+        const Scene source = {
+            file("s/manifest.json",
+                 "{\"format\": \"LumenSave\", \"version\": 2, \"title_id\": \"0100F43008C44000\", \"game_version\": \"2.0.2\", "
+                 "\"entries\": [{\"path\": \"save/main\", \"size\": " + std::to_string(data.size()) + ", \"sha256\": \"" +
+                     old_sha256_hex((const unsigned char *)data.data(), data.size()) + "\"}]}"),
+            file("s/save/main", data)};
+        where = "manifest.json, read by nobody else";
+        both(source, [&](const Api &api, string &log) {
+            SaveSource out;
+            string err;
+            const bool ok = api.resolve(at("s"), at("tmp"), &out, &err);
+            log += step("resolve", ok, err);
+        }, [](const string &o, const string &n) { return o == n && n.find("resolve: ok") != string::npos; }, true);
         where = "another program has manifest.json for itself";
         both(
-            {file("s/manifest.json", "{\"format\": \"LumenSave\"}"), file("s/save/main", good(1))},
+            source,
             [&](const Api &api, string &log) {
                 const Held h(at("s/manifest.json"), 0);
                 SaveSource out;
