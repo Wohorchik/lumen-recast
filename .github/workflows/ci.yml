@@ -39,9 +39,9 @@ jobs:
         run: |
           clang -O2 -Wall -I runtime tests/input_actions_check.c runtime/input_actions.c runtime/input_map.c -lm -o /tmp/input_actions_check
           /tmp/input_actions_check
-      - name: Voices whose wave buffers hold nothing (runtime/audren.c)
+      - name: Voices whose wave buffers hold nothing (runtime/audren.c, audio_mixer.c)
         run: |
-          clang -O1 -Wall -Wno-bitwise-instead-of-logical -ffunction-sections -Wl,--gc-sections -I runtime tests/audio_voice_check.c -lm -o /tmp/audio_voice_check
+          clang -O1 -Wall -Wno-bitwise-instead-of-logical -ffunction-sections -Wl,--gc-sections -I runtime -I tests/stub tests/audio_voice_check.c -lm -o /tmp/audio_voice_check
           /tmp/audio_voice_check
       - name: Guest waits and virtual cores (runtime/kernel.c) on host threads
         run: |
