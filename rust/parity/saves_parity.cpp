@@ -301,7 +301,7 @@ using Run = std::function<void(const Api &, string &log)>;
 // Given for a scenario where Rust answers differently on purpose: is this the difference that was meant?
 using Expect = std::function<bool(const string &old_log, const string &new_log)>;
 
-// must: not to differ at all is wrong too.
+// must: expect has to hold when the two agree too.
 static void both(const Scene &scene, const Run &run, const Expect &expect = nullptr, bool must = false) {
     if (met++ % shares != share) return;
     string log[2];
@@ -320,7 +320,7 @@ static void both(const Scene &scene, const Run &run, const Expect &expect = null
     }
     compared++;
     if (log[0] == log[1] && !must) return;
-    if (log[0] != log[1] && expect && expect(log[0], log[1])) {
+    if ((must || log[0] != log[1]) && expect && expect(log[0], log[1])) {
         expected++;
         return;
     }
@@ -709,7 +709,7 @@ static void blocked_part() {
             const Held h(at(dir + "/main"), 0);
             install(api, log, 0, at("new"));
         });
-        // Only the old code goes on without the manifest and its hashes.
+        // Rust refuses. The C++ code goes on without the manifest and its hashes, until it is fixed too (#59).
         where = "another program has manifest.json for itself";
         both(
             {file("s/manifest.json", "{\"format\": \"LumenSave\"}"), file("s/save/main", good(1))},
@@ -720,10 +720,7 @@ static void blocked_part() {
                 const bool ok = api.resolve(at("s"), at("tmp"), &out, &err);
                 log += step("resolve", ok, err);
             },
-            [](const string &o, const string &n) {
-                return o.find("resolve: ok") != string::npos && n.find("resolve: no") != string::npos;
-            },
-            true);
+            [](const string &, const string &n) { return n.find("resolve: no") != string::npos; }, true);
 #endif
     }
 }
