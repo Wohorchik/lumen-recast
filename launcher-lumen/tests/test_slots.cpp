@@ -566,6 +566,20 @@ int main() {
         SlotStore c(z, idle);
         CHECK(c.load() && c.slots().empty(), "and read back");
         CHECK(!fs::exists(z / "slots.txt.tmp"), "no temp list left");
+        // slots.txt cannot be written: the list, the folders and the file stay as they were
+        CHECK(c.create("one") && c.create("two"), "two slots");
+        const std::string id = c.slots()[1].id, text = get(z / "slots.txt");
+        const fs::path folder = c.slots()[1].folder;
+        put(folder / "main", "main");
+        fs::create_directory(z / "slots.txt.tmp");
+        CHECK(!c.remove(id, "two", "20260106-000002") && c.slots().size() == 2 && c.slots()[1].id == id &&
+                  get(folder / "main") == "main" && get(z / "slots.txt") == text,
+              "a delete that cannot be noted is undone");
+        CHECK(!c.create("three") && !c.duplicate(id, "three") && c.slots().size() == 2 && !fs::exists(z / "slots" / "slot-3") &&
+                  get(z / "slots.txt") == text,
+              "nor does a new slot stay");
+        fs::remove(z / "slots.txt.tmp");
+        CHECK(c.remove(id, "two", "20260106-000003") && !fs::exists(folder), "and works the next time");
     }
     // 15. the name limit counts letters, not bytes
     {

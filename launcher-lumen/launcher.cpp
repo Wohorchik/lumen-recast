@@ -1879,18 +1879,21 @@ static void slot_say(const std::string &m, bool bad) {
 }
 
 // The player's current save becomes slot 1. The first game makes it after the list was read, so this looks each time;
-// tried again while a game has it, and every few seconds when it could not be copied.
+// tried again while a game has it. A copy that failed is tried after 5 s, then ever later up to 5 minutes: the window
+// stands still while a large profile is copied.
 static void adopt_profile() {
     static ULONGLONG next;
+    static int failed;
     std::error_code ec;
     if (g_adopt_off || g_slots->broken() || !g_slots->slots().empty() || !std::filesystem::is_directory(own_profile(), ec)) {
         g_adopt = false;
         g_adopt_msg.clear();
+        failed = 0;
         return;
     }
     if (g_adopt && GetTickCount64() < next) return;
     g_adopt = !g_slots->adopt_existing(own_profile(), tr("Основной", "Main"), stamp_now());
-    next = g_adopt && !g_slots->busy() ? GetTickCount64() + 5000 : 0;
+    next = g_adopt && !g_slots->busy() ? GetTickCount64() + (5000ull << (failed < 6 ? failed++ : 6)) : 0;
     const std::string was = g_adopt_msg;
     g_adopt_msg = next ? tr("Текущее сохранение ещё не добавлено в список слотов: ", "The current save is not in the slot list yet: ") +
                              g_slots->last_error() : std::string();

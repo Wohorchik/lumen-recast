@@ -395,7 +395,10 @@ bool SlotStore::create(const std::string &name) {
         return false;
     }
     slots_.push_back(Slot{id, name, folder, false});
-    return save();
+    if (save()) return true;
+    slots_.pop_back();
+    fs::remove(folder, ec);
+    return false;
 }
 
 bool SlotStore::rename(const std::string &id, const std::string &name) {
@@ -424,8 +427,8 @@ bool SlotStore::remove(const std::string &id, const std::string &typed_name, con
         return false;
     }
     std::error_code ec;
+    const fs::path dest = root_ / "_deleted" / (stamp + "-" + id);
     if (!s->adopted) {
-        const fs::path dest = root_ / "_deleted" / (stamp + "-" + id);
         fs::create_directories(dest.parent_path(), ec);
         hold.drop();   // Windows renames no folder with an open file in it; a game starting now has one open and wins
         fs::rename(s->folder, dest, ec);   // same volume: one step, nothing copied
@@ -435,12 +438,19 @@ bool SlotStore::remove(const std::string &id, const std::string &typed_name, con
         }
     }
     // An adopted slot keeps its folder: the player's existing save is never moved away by this action.
+    const std::vector<Slot> before = slots_;
     for (size_t i = 0; i < slots_.size(); i++)
         if (slots_[i].id == id) {
             slots_.erase(slots_.begin() + i);
             break;
         }
-    return save();
+    if (save()) return true;
+    slots_ = before;   // slots.txt still lists the slot, so its folder goes back too
+    if (const Slot *kept = find(id); kept && !kept->adopted) {
+        fs::rename(dest, kept->folder, ec);
+        if (ec) error_ += tr("; папка слота осталась в ", "; the slot's folder stayed in ") + dest.u8string();
+    }
+    return false;
 }
 
 bool SlotStore::duplicate(const std::string &id, const std::string &name) {
@@ -464,7 +474,10 @@ bool SlotStore::duplicate(const std::string &id, const std::string &name) {
         return false;
     }
     slots_.push_back(Slot{new_slot, name, dest, false});
-    return save();
+    if (save()) return true;
+    slots_.pop_back();
+    fs::remove_all(dest, ec);
+    return false;
 }
 
 std::string save_dir_name(const fs::path &profile) {
