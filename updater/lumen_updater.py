@@ -583,15 +583,24 @@ class Updater:
                     b.parent.mkdir(parents=True, exist_ok=True)
                     copy_synced(t, b)
                     shutil.copystat(t, b)
-                journal['entries'].append({'path': rel, 'existed': existed})
+                entry = {'path': rel, 'existed': existed}
+                if existed:
+                    entry['sha256'] = sha256_file(t)
+                    if sha256_file(b) != entry['sha256']:
+                        raise UpdateError('backup verification failed')
+                journal['entries'].append(entry)
             journal['had_manifest'] = bool(old)
             if old:
                 copy_synced(self.installed_path, bdir / 'installed-manifest.json')
+                journal['manifest_sha256'] = sha256_file(self.installed_path)
+                if sha256_file(bdir / 'installed-manifest.json') != journal['manifest_sha256']:
+                    raise UpdateError('backup verification failed')
             write_synced(bdir / 'journal.json', json.dumps(journal, indent=2).encode('utf-8'))
         except Exception:
             shutil.rmtree(bdir, ignore_errors=True)   # nothing is replaced yet: half a backup is of no use
             raise
-        self._write_state(status='applying', from_version=cur, to_version=m['version'], backup=bdir.name)
+        self._write_state(status='applying', from_version=cur, to_version=m['version'], backup=bdir.name,
+                          journal_backup=bdir.name, journal_sha256=sha256_file(bdir / 'journal.json'))
         try:
             for rel in todo:
                 self._put(files / rel, self.root / rel)
@@ -640,7 +649,10 @@ class Updater:
             raise UpdateError('the state file names no backup')
         bdir = self.dir / name
         try:
-            j = json.loads((bdir / 'journal.json').read_text(encoding='utf-8'))
+            raw = (bdir / 'journal.json').read_bytes()
+            if st.get('journal_backup') == name and hashlib.sha256(raw).hexdigest() != st.get('journal_sha256'):
+                raise UpdateError('the journal of the last update is damaged')
+            j = json.loads(raw.decode('utf-8'))
         except (FileNotFoundError, NotADirectoryError):
             raise UpdateError('the backup of the last update is gone') from None
         except ValueError:
@@ -656,6 +668,12 @@ class Updater:
                 raise UpdateError(f'the journal of the last update is damaged: {err}') from None
             if e['existed'] and not (bdir / 'files' / e['path']).is_file():
                 raise UpdateError(f'the backup of the last update lacks {e["path"]}')
+            if e['existed'] and 'sha256' in e and sha256_file(bdir / 'files' / e['path']) != e['sha256']:
+                raise UpdateError('damaged backup file')
+        if 'manifest_sha256' in j:
+            prev = bdir / 'installed-manifest.json'
+            if not prev.is_file() or sha256_file(prev) != j['manifest_sha256']:
+                raise UpdateError('damaged backup manifest')
         return bdir, j
 
     def _restore(self, bdir, j):
