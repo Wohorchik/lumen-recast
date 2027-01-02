@@ -339,6 +339,13 @@ class Tests(unittest.TestCase):
         self.assertTrue((self.w.root / 'LumenRecast.exe').is_file())
         self.assertEqual(u.state()['pending_delete'], [])
 
+    def test_state_without_status_is_damaged(self):
+        u = self.w.updater()
+        u.dir.mkdir(parents=True, exist_ok=True)
+        for text in ('{}', '{"status": "half"}', '{"version": "1.0.0"}'):
+            u.state_path.write_text(text)
+            self.assertEqual(u.state(), {'status': 'damaged'}, text)
+
     def test_temp_names_refused_in_manifest(self):
         for bad in ('a.lumen-new', 'bin/SDL3.dll.lumen-old', 'x.LUMEN-OLD.3'):
             with self.assertRaises(lu.UpdateError, msg=bad):
@@ -685,6 +692,36 @@ class Tests(unittest.TestCase):
             u._write_state(backup=bad)
             with self.assertRaises(lu.UpdateError, msg=bad):
                 u.rollback()
+
+    def test_cut_repair_of_an_older_updater_stays_damaged(self):
+        u = self.w.updater()
+        u.apply()
+        u._write_state(status='damaged')
+        (self.w.root / 'tools/a.py').write_text('half')
+        u.apply()
+
+        def old_journal(j):   # as v0.4.0 wrote a repair: the same version twice and no "damaged"
+            j['from'] = j['to']
+            j.pop('damaged', None)
+            j.pop('damaged_version', None)
+        self.edit_journal(u, old_journal)
+        u._write_state(status='applying', journal_backup=None)
+        u2 = self.w.updater()
+        u2.recover()
+        self.assertEqual(u2.state()['status'], 'damaged')
+        self.assertTrue(u2.check()['update_available'])
+
+    def test_unreadable_version(self):
+        u = self.w.updater()
+        for data in (b'', b'broken', b'\xff'):
+            (self.w.root / 'VERSION').write_bytes(data)
+            with self.assertRaisesRegex(lu.UpdateError, 'bad version in VERSION'):
+                u.check()
+        u._write_state(status='damaged')
+        self.assertTrue(u.check()['update_available'])
+        self.assertEqual(u.apply()['status'], 'updated')
+        self.assertEqual(u.current_version(), '0.2.0')
+        self.data_intact()
 
     def test_damaged_state_installs_again(self):
         """An interrupted update whose backup is lost, or an unreadable state file: the same version is offered again."""

@@ -282,7 +282,10 @@ class Updater:
             return {}
         except ValueError:
             st = None
-        if not isinstance(st, dict):
+        # A state that only lists files still to delete (cleanup_old) carries no status and is not damaged.
+        if not isinstance(st, dict) or (st.get('status') not in (
+                'done', 'applying', 'rolling-back', 'rolled-back', 'damaged', 'replaced')
+                and not (st and set(st) <= {'pending_delete', 'time'})):
             return {'status': 'damaged'}
         if not isinstance(st.get('pending_delete', []), list):
             del st['pending_delete']
@@ -345,7 +348,17 @@ class Updater:
         if m:
             return m['version']
         v = self.root / 'VERSION'
-        return v.read_text(encoding='utf-8').strip() if v.is_file() else '0'
+        if not v.is_file():
+            return '0'
+        try:
+            value = v.read_text(encoding='utf-8').strip()
+            version_key(value)
+        except (ValueError, UpdateError):
+            # A damaged install takes the latest release, whatever is left of its VERSION.
+            if self.state().get('status') != 'damaged':
+                raise UpdateError('bad version in VERSION') from None
+            return '0'
+        return value
 
     # -- files that are in use (Windows): rename out of the way, delete later
     def _aside(self, t):
@@ -580,15 +593,24 @@ class Updater:
                     b.parent.mkdir(parents=True, exist_ok=True)
                     copy_synced(t, b)
                     shutil.copystat(t, b)
-                journal['entries'].append({'path': rel, 'existed': existed})
+                entry = {'path': rel, 'existed': existed}
+                if existed:
+                    entry['sha256'] = sha256_file(t)
+                    if sha256_file(b) != entry['sha256']:
+                        raise UpdateError('backup verification failed')
+                journal['entries'].append(entry)
             journal['had_manifest'] = bool(old)
             if old:
                 copy_synced(self.installed_path, bdir / 'installed-manifest.json')
+                journal['manifest_sha256'] = sha256_file(self.installed_path)
+                if sha256_file(bdir / 'installed-manifest.json') != journal['manifest_sha256']:
+                    raise UpdateError('backup verification failed')
             write_synced(bdir / 'journal.json', json.dumps(journal, indent=2).encode('utf-8'))
         except Exception:
             shutil.rmtree(bdir, ignore_errors=True)   # nothing is replaced yet: half a backup is of no use
             raise
-        self._write_state(status='applying', from_version=cur, to_version=m['version'], backup=bdir.name)
+        self._write_state(status='applying', from_version=cur, to_version=m['version'], backup=bdir.name,
+                          journal_backup=bdir.name, journal_sha256=sha256_file(bdir / 'journal.json'))
         try:
             for rel in todo:
                 self._put(files / rel, self.root / rel)
@@ -637,13 +659,23 @@ class Updater:
             raise UpdateError('the state file names no backup')
         bdir = self.dir / name
         try:
-            j = json.loads((bdir / 'journal.json').read_text(encoding='utf-8'))
+            raw = (bdir / 'journal.json').read_bytes()
+            if st.get('journal_backup') == name and hashlib.sha256(raw).hexdigest() != st.get('journal_sha256'):
+                raise UpdateError('the journal of the last update is damaged')
+            j = json.loads(raw.decode('utf-8'))
         except (FileNotFoundError, NotADirectoryError):
             raise UpdateError('the backup of the last update is gone') from None
         except ValueError:
             j = None
         if not isinstance(j, dict) or not isinstance(j.get('entries'), list) or not isinstance(j.get('from'), str):
             raise UpdateError('the journal of the last update is damaged')
+        # Journals of v0.4.0 carry no "damaged" flag. It installed the version it found only to repair it.
+        if j.get('to') and not j.get('damaged'):
+            try:
+                if version_key(j['from']) == version_key(j['to']):
+                    j.update(damaged=True, damaged_version=j['to'])
+            except UpdateError:
+                raise UpdateError('the journal of the last update is damaged') from None
         for e in j['entries']:
             if not isinstance(e, dict) or not isinstance(e.get('existed'), bool):
                 raise UpdateError('the journal of the last update is damaged')
@@ -653,6 +685,12 @@ class Updater:
                 raise UpdateError(f'the journal of the last update is damaged: {err}') from None
             if e['existed'] and not (bdir / 'files' / e['path']).is_file():
                 raise UpdateError(f'the backup of the last update lacks {e["path"]}')
+            if e['existed'] and 'sha256' in e and sha256_file(bdir / 'files' / e['path']) != e['sha256']:
+                raise UpdateError('damaged backup file')
+        if 'manifest_sha256' in j:
+            prev = bdir / 'installed-manifest.json'
+            if not prev.is_file() or sha256_file(prev) != j['manifest_sha256']:
+                raise UpdateError('damaged backup manifest')
         return bdir, j
 
     def _restore(self, bdir, j):
