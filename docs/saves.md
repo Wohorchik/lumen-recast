@@ -10,6 +10,8 @@ A folder, a `.zip` or `.lumensave`, or a single `main` file. The launcher looks 
 simplest source is the folder opened by "Open User Save Directory" or "Open Save Data Location". In a Ryujinx save
 folder the committed copy `0` wins over the working copy `1`. Folder names are only hints; the file contents decide.
 
+Select a slot, choose **Import from ZIP**, then **Replace: pick a ZIP**. The dialog initially shows `.zip` and `.lumensave`. Select **All files** to pick a file named exactly `main`. Cancel leaves the slot unchanged.
+
 All files of the save folder are copied, not only `main`. A single picked `main` brings only itself and the game's
 `backup` next to it; nothing else from its folder. Left out: `.nx_save_meta.bin` (JKSV), `.DS_Store`,
 `desktop.ini`, `Thumbs.db`. Symbolic links and junctions inside a save are refused.
@@ -47,9 +49,12 @@ it. The hashes catch damage; they do not prove who made the file.
 
 ## The slot list
 
+Slot names accept up to 40 Unicode code points. The first migration copies the original folder to `saves/backup/<stamp>-migrate` and keeps using the original.
+
 `saves/slots.txt` names the slots. The `profile` folder, where the first game saves, becomes the slot "Основной"
-("Main") by itself while the list is empty; if it cannot be copied, no other slot is made first. Deleting that slot only
-takes it off the list, and a button under the list puts it back. A `slots.txt` that is empty or damaged is reported and
+("Main") automatically if there are no slots and the list is not damaged; if it cannot be copied, no other slot is made first. Deleting that slot only
+takes it off the list, and a button under the list puts it back. If it was the only slot, the next start of the launcher
+adds it again. The original folder stays in place. A missing list allows initial setup. An empty or damaged `slots.txt` is reported and
 never written over.
 
 ## One game per profile

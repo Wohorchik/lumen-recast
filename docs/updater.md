@@ -116,7 +116,7 @@ a release by hand and delete the old secret.
 
 **Every release.**
 
-1. Raise `VERSION` (the updater compares only it; the commit after `+` does not count) and tag `v<VERSION>`.
+1. Raise `VERSION` (the updater compares only it; the commit after `+` does not count) and tag `v<VERSION>`. Use a fresh output folder. Confirm that the ZIP contains a nonempty `updater/update-pubkey.txt` matching the tag before publishing.
 2. Build on the PC: `tools/make_release.py --out ... --zip build\release\LumenRecast.zip`.
 3. Sign, one of two ways:
    - **Actions (key stays in GitHub):** publish the GitHub release for the tag with `LumenRecast.zip` and
@@ -128,12 +128,12 @@ a release by hand and delete the old secret.
      without `--requires-rebuild` or replacing an earlier manifest.
    - **On the PC:** add `--sign` to step 2 with the key in `LUMEN_UPDATE_SIGNING_KEY` or `--sign-key FILE`
      (`--release-tag`, `--requires-rebuild`, `--notes` as needed); the manifest and its `.sig` land beside the zip.
-     Upload all four files to the release.
+     Upload all four files to the release. The published event still runs. With a manifest already attached, the workflow refuses to sign again unless replacement is explicitly requested. For runtime changes pass `--requires-rebuild` when signing locally.
 4. Either way the signing step refuses a zip whose `updater/update-pubkey.txt` holds another key, and warns when it
    is empty. `make_update_manifest.py verify --manifest update-manifest.json --pubkey updater/update-pubkey.txt` checks
    a signed manifest as a player's updater would.
 
-The first release that ships the public key cannot update itself from an older one: players install it by hand once.
+Install the first release with the public key manually. Version 0.3.13 has no updater and 0.4.0 points to Releases. Reinstall the game from the new launcher. Later checks need both manifest files on the latest release. A missing file can produce HTTP 404 until signing finishes.
 
 ## Not done
 
