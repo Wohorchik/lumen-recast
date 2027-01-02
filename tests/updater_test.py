@@ -339,6 +339,13 @@ class Tests(unittest.TestCase):
         self.assertTrue((self.w.root / 'LumenRecast.exe').is_file())
         self.assertEqual(u.state()['pending_delete'], [])
 
+    def test_state_without_status_is_damaged(self):
+        u = self.w.updater()
+        u.dir.mkdir(parents=True, exist_ok=True)
+        for text in ('{}', '{"status": "half"}', '{"version": "1.0.0"}'):
+            u.state_path.write_text(text)
+            self.assertEqual(u.state(), {'status': 'damaged'}, text)
+
     def test_temp_names_refused_in_manifest(self):
         for bad in ('a.lumen-new', 'bin/SDL3.dll.lumen-old', 'x.LUMEN-OLD.3'):
             with self.assertRaises(lu.UpdateError, msg=bad):

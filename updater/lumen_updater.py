@@ -282,7 +282,10 @@ class Updater:
             return {}
         except ValueError:
             st = None
-        if not isinstance(st, dict):
+        # A state that only lists files still to delete (cleanup_old) carries no status and is not damaged.
+        if not isinstance(st, dict) or (st.get('status') not in (
+                'done', 'applying', 'rolling-back', 'rolled-back', 'damaged', 'replaced')
+                and not (st and set(st) <= {'pending_delete', 'time'})):
             return {'status': 'damaged'}
         if not isinstance(st.get('pending_delete', []), list):
             del st['pending_delete']
