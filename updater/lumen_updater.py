@@ -659,6 +659,13 @@ class Updater:
             j = None
         if not isinstance(j, dict) or not isinstance(j.get('entries'), list) or not isinstance(j.get('from'), str):
             raise UpdateError('the journal of the last update is damaged')
+        # Journals of v0.4.0 carry no "damaged" flag. It installed the version it found only to repair it.
+        if j.get('to') and not j.get('damaged'):
+            try:
+                if version_key(j['from']) == version_key(j['to']):
+                    j.update(damaged=True, damaged_version=j['to'])
+            except UpdateError:
+                raise UpdateError('the journal of the last update is damaged') from None
         for e in j['entries']:
             if not isinstance(e, dict) or not isinstance(e.get('existed'), bool):
                 raise UpdateError('the journal of the last update is damaged')

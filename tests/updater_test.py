@@ -693,6 +693,24 @@ class Tests(unittest.TestCase):
             with self.assertRaises(lu.UpdateError, msg=bad):
                 u.rollback()
 
+    def test_cut_repair_of_an_older_updater_stays_damaged(self):
+        u = self.w.updater()
+        u.apply()
+        u._write_state(status='damaged')
+        (self.w.root / 'tools/a.py').write_text('half')
+        u.apply()
+
+        def old_journal(j):   # as v0.4.0 wrote a repair: the same version twice and no "damaged"
+            j['from'] = j['to']
+            j.pop('damaged', None)
+            j.pop('damaged_version', None)
+        self.edit_journal(u, old_journal)
+        u._write_state(status='applying', journal_backup=None)
+        u2 = self.w.updater()
+        u2.recover()
+        self.assertEqual(u2.state()['status'], 'damaged')
+        self.assertTrue(u2.check()['update_available'])
+
     def test_damaged_state_installs_again(self):
         """An interrupted update whose backup is lost, or an unreadable state file: the same version is offered again."""
         u = self.w.updater()
