@@ -214,6 +214,9 @@ static void intr_handler(int sig, siginfo_t *si, void *uc) {
     __atomic_store_n(&t->state, INTR_IDLE, __ATOMIC_RELEASE);
 }
 
+void plat_lock_track(void) {}
+void plat_lock_dump(PlatLogFn line) { (void)line; }
+
 void plat_thread_stacks(PlatStackFn fn, void *arg) {
     (void)fn;
     (void)arg;

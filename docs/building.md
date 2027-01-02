@@ -1,5 +1,7 @@
 # Building from source
 
+For Windows releases, `tools/make_release.py` needs 7-Zip (set `SEVEN_ZIP` to the executable if needed) and Windows expand.exe to extract Tcl/Tk on a cold build. It sets `UV_CACHE_DIR` to `<MAIN_ROOT>/toolchain/uv-cache` for the bundled Python packages. For a one-off retry with a suspect cache, set `UV_NO_CACHE=1` only in the build process environment. Use a fresh disposable output directory. The script removes an existing output tree.
+
 How to build Lumen Recast, the PC port of Pokémon Legends: Z-A 2.0.2 (game profile `games/za/game.toml`, version name `v202`), from source. The repository grew out of the base project's port of another game, and some tools below still carry that game's versions; each step says which it is.
 
 Windows 10 or later, an x86-64 CPU with SSE4.2, and a GPU with Vulkan 1.3; `VK_EXT_external_memory_host` is recommended
@@ -20,7 +22,7 @@ Versions are the ones the build was verified with; newer patch releases are fine
 | Visual Studio Build Tools | 2026, C++ workload, Windows SDK 10.0.26100 | winget `Microsoft.VisualStudio.BuildTools` with `--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended` | the linker .NET NativeAOT calls |
 | .NET SDK | 10.0 | winget `Microsoft.DotNet.SDK.10` | the shader translator (`totk_xlate.exe`) |
 | Vulkan SDK | 1.4.363 | winget `KhronosGroup.VulkanSDK` | validation layers, `vulkaninfo` |
-| uv | 0.13 | standalone installer from astral.sh | the two Python environments |
+| uv | 0.13 | standalone installer from astral.sh | the two Python environments and the Windows release bundle |
 | hactool | 1.4.0 @ `1d64a83` | `.venv\Scripts\python tools\build_hactool.py`, see below | NCA and update extraction |
 
 MSYS2 packages, after `pacman -Syuu` (run it twice; the first pass updates the core and exits):

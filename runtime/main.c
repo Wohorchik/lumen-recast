@@ -624,6 +624,7 @@ static int profile_claim(void) {
 int main(int argc, char **argv) {
     plat_console_policy();   // no console window for the player (LUMEN_CONSOLE=1 keeps it)
     mem_init();   // first: claim the guest address space before anything else can land there; reads lumen.ini
+    if (cfg_bool("TOTK_HANG_LOCKS")) plat_lock_track();
     // The build that wrote the log, at its top: an attached log from another install or version shows at a glance.
     rt_log("version: Lumen Recast %s, game %d.%d.%d", rt_port_version, rt_game_version / 100, rt_game_version / 10 % 10,
            rt_game_version % 10);

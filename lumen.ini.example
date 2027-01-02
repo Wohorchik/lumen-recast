@@ -1,10 +1,12 @@
 # lumen.ini: settings for lumen.exe. Copy this file to lumen.ini next to lumen.exe and remove the '#' of a line to change it.
 # Each line shows the default; on a Steam Deck the device profile ([display]) changes a few of them. A TOTK_*
-# environment variable of the same name (TOTK_FPS_LIMIT for fps_limit) overrides the file. Keys are case-insensitive;
+# environment variable of the same name (TOTK_FPS_LIMIT for fps_limit) overrides the file. LUMEN_FPS_LIMIT takes priority over TOTK_FPS_LIMIT.
+# Keys are case-insensitive;
 # '#' and ';' start a comment; [sections] only group lines.
+# If the file stays unreadable for about two seconds at startup, the game stops to avoid selecting another save. Close the editor or sync tool and retry.
 
 [frame rate]
-# Frame rate limit: 30 or 60. A higher value (90, 120, 144) gives 60 unless za_highfps = 1 (experimental,
+# Frame rate limit: 30, 40, 45 or 60. A higher value (90, 120, 144) gives 60 unless za_highfps = 1 (experimental,
 # docs/za-frame-timing.md). Changes while the game runs take effect at once.
 # fps_limit = 60
 # Z-A 2.0.2, experimental, read at start; also in the menu (F1), Game tab: za_highfps = 1 allows limits above 60,

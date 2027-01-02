@@ -6,18 +6,18 @@ The setup is `installer/prepare_za.py`. It has no window of its own; the Lumen R
 
 ## What the player does
 
-1. Downloads the release archive from GitHub Releases (`LumenRecast-Preview.zip` of `v0.4.0`) and unpacks it anywhere. The release folder holds `LumenRecast.exe` (the launcher, `launcher-lumen/`).
+1. Downloads the release archive from GitHub Releases and unpacks it anywhere. The release folder holds `LumenRecast.exe` (the launcher, `launcher-lumen/`).
 2. Starts `LumenRecast.exe`. While the game is not installed, its main button reads "Установить игру" (Install the game) and opens the setup screen (the same screen opens from "Установить заново" later). On it the player picks, with buttons:
    - the base game (NSP, NSZ or XCI, title `0100F43008C44000`) and the 2.0.2 update (NSP or NSZ, title `0100F43008C44800`); an NSZ is unpacked by the setup itself;
    - their `prod.keys` (read by the tools, never printed);
    - the setup screen always builds into `build\lumen-prepare` of the release folder, where the launcher looks for the game; another output folder (`--out`) is a command-line option of `--prepare` only.
-3. The screen checks each pick (file type, size, the NSP/XCI header; for `prod.keys`, that it holds the key names; the values are never shown) and writes what is wrong in Russian under the field. "Установить" starts the setup with a progress bar, the time passed and a cancel button; the window can be closed, which stops the setup. A failure shows its reason in Russian and a button that opens `logs\prepare.log`. The ooz download is a checkbox, off by default.
+3. The screen checks each pick (file type, size, the NSP/XCI header; for `prod.keys`, that it holds the key names; the values are never shown) and writes what is wrong in the launcher language under the field. "Установить" starts the setup with a progress bar, the time passed and a cancel button; the window can be closed, which stops the setup. A failure shows its reason in the launcher language and a button that opens `logs\prepare.log`. The ooz download is a checkbox, off by default.
    The command line does the same without a window: `LumenRecast.exe --prepare --base <game> --update <update> --keys <prod.keys> [--out DIR]` runs the bundled `python\python.exe installer\prepare_za.py --root <release folder>` with the same arguments, without a console window. The launcher asks, in a dialog (skipped once `build\lumen-prepare\ooz\ooz.pyd` exists; with another `--out` it asks every run), whether the Oodle decompressor ooz (GPLv3, not shipped) may be downloaded from PyPI for the shader warm-up (`pyooz 0.0.8`, hash-checked); a yes adds `--ooz-consent`.
 4. Waits for the setup, one time. It exits with a code the launcher passes on: 0 ready, 1 the ExeFS is missing or unreadable (also a file missing from `bin`, or the bundled Python not starting), 2 the game is not 2.0.2 (the message names the file, the expected build id and the one found), 3 lifting or `build_game.py` failed, 4 extracting the ExeFS or RomFS failed, 5 the PC or folder cannot hold the setup (no AVX2, a folder that cannot be written, less than about 20 GB free, or 3 GB when the RomFS is already extracted; or another setup or update is running in the same release folder).
    A setup that failed or was cancelled leaves its unpacked NSPs in the work folder: the next one takes the whole ones again and asks for that much less free space, and deletes the unfinished files.
 
 To update Lumen Recast, unpack the new release over the old folder, open the launcher and press "Установить заново" (pick the three files again; the setup does not remember them): the game folder and its `profile` stay. Until then the launcher says that the game was built by another version (`.lumen-ready` holds the `VERSION` of the release that built it) and still starts it. Before the first start of a new build the launcher copies the saves to `profile\backups` and never removes older copies.
-5. Plays `lumen.exe` from the output folder. The source NSP, NSZ or XCI can be deleted.
+5. Plays `lumen.exe` from the output folder. Keep your source files for Reinstall after a release changes the runtime.
 
 The game folder after a successful run (`prepare_za.py` writes `.lumen-ready` last, only after the build succeeded, so an old `lumen.exe` left in the folder never counts as ready):
 
@@ -65,11 +65,13 @@ The unpacked release; `tools/make_release.py` assembles it and `--zip` packs it:
 
 ```
 LumenRecast.exe       the launcher (launcher-lumen/: Dear ImGui over DirectX 11); --prepare runs installer/prepare_za.py
-installer/            prepare_za.py and za_check.py
+installer/            prepare_za.py and za_check.py and config-keys.txt (setting names for reports)
+updater/              update client, folder lock and update-pubkey.txt
+ru-patcher/           builds the translation mod locally
 python/               Python 3.14.9 embeddable + numpy, lz4, cryptography, cffi, pycparser, fontTools, Pillow (+ tkinter)
 recomp/, tools/       the lifter and the build, extraction and shader scripts the setup runs (copied from the repo)
 games/                the game profiles (games/za: ids and version values, no game data)
-shader-prep/          Z-A's first-start shader warm-up: prepare_shaders.py, ooz_fetch.py, za-shader-list.bin
+shader-prep/          Z-A's first-start shader warm-up: prepare_shaders.py, ooz_fetch.py, za-shader-list.bin, pipeline-keys-starter.bin
 llvm/                 llvm-mingw, x86_64-only subset (Apache-2.0 with LLVM exception; mingw-w64 parts permissive)
 runtime/              libtotkrt.a, libtotkrt-v2.a and the headers the generated code and modules.c/romfs.c/patches.c
                       include; liblumen_rt.a when the release was made with --rust (rust/README.md)
@@ -93,7 +95,7 @@ The game asks for the console's shared fonts at start (`nn::pl`, `0-standard.bft
 
 - The keys file path is passed to the tools; key values never appear in logs or files.
 - Paths may hold any Unicode characters (a Cyrillic user name puts the work and game folders under it). Every exe the setup runs or builds reads its arguments and paths as UTF-8 through an `activeCodePage` manifest: hactool (our patch, [building.md](building.md)), lumen.exe (`runtime/lumen.rc`), ninja (upstream). The Python steps write their files and logs as UTF-8, and `build_game.py` quotes paths with spaces on its Ninja command lines.
-- NSZ input is unpacked through `tools/za_recon.py` and `tools/ncz.py` (`prepare_za.py` takes NSZ or NSP files); the unpacked NSPs are deleted at the end.
+- NSZ input is unpacked through `tools/za_recon.py` and `tools/ncz.py` (`prepare_za.py` accepts NSZ or NSP for either input and XCI for the base game); the unpacked NSPs are deleted at the end.
 - Unsigned exe: SmartScreen warns on first start.
 
 ## Later

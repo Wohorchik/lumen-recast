@@ -1,6 +1,6 @@
 # Architecture
 
-""How the Switch build of *Pokémon Legends: Z-A* (version 2.0.2) becomes a native Windows x86-64 program. The upstream projects it builds on are listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and named in the [README](../README.md).
+How the Switch build of *Pokémon Legends: Z-A* (version 2.0.2) becomes a native Windows x86-64 program. The upstream projects it builds on are listed in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md) and named in the [README](../README.md).
 
 The code base grew out of the base project, a port of *The Legend of Zelda: Tears of the Kingdom* (TotK), and a good part of what follows was written and measured there. Where a statement is about that game, it says so; where it is about Z-A and the code settles it, it cites the file. Anything else is unverified for Z-A.
 
@@ -24,7 +24,7 @@ Pokémon Legends: Z-A is a third game on the same runtime. `games/za/game.toml` 
 
 ### 1. Input
 
-- Base 1.0.0 (`0100F43008C44000`) and the 2.0.2 update (`0100F43008C44800`), NSP or NSZ, plus the keys of the user's console. 2.0.2 is the only version the port builds: `installer/za_check.py` accepts an ExeFS only when `main` has the build id `B1F12FD919EAE86A` and `main.npdm` names the base title.
+- Base 1.0.0 (`0100F43008C44000`, NSP, NSZ or XCI) and the 2.0.2 update (`0100F43008C44800`, NSP or NSZ), plus the keys of the user's console. 2.0.2 is the only version the port builds: `installer/za_check.py` accepts an ExeFS only when `main` has the build id `B1F12FD919EAE86A` and `main.npdm` names the base title.
 - ExeFS and RomFS extraction: `tools/za_recon.py` unpacks NSZ files and extracts the ExeFS with MacNativeGames' Python extractor (`tools/vendor/macnativegames/extract_exefs.py`, Python 3.14 for `compression.zstd`, `.venv-py314`); `tools/extract_game_romfs.py --game za` merges the update onto the base RomFS with hactool.
 - Update merging: hactool at `1d64a83` with MacNativeGames' BKTR patches, built by `tools/build_hactool.py`.
 - Verification: no hashes of the game's files are shipped. The build id and title id are checked, and the hashes of the modules are written on the player's machine from the player's own ExeFS (`expected-local.json`) for the build step.

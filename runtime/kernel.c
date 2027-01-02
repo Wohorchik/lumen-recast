@@ -1095,6 +1095,7 @@ static void hang_stack(uint32_t tid, const char *name, const uint64_t *pc, int n
 
 // Not under G: a thread stuck while it holds G is one of those to show.
 static void hang_stacks(void) {
+    plat_lock_dump(rt_log);
     rt_log("hang: host stacks of every thread, innermost first (exe offsets: totk.map):");
     plat_thread_stacks(hang_stack, NULL);
     rt_log("hang: end of host stacks");

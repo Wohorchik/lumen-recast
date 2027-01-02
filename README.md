@@ -8,11 +8,11 @@ A PC port of *Pokémon Legends: Z-A* (Nintendo Switch, version 2.0.2). The game'
 
 **Windows only. Linux is not supported and has not been tested.**
 
-**Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`; the Preview is on the [Releases](https://github.com/wohorchik/lumen-recast/releases) page as `v0.4.0` (`LumenRecast-Preview.zip`).
+**Status: Preview, in development. Unofficial project, not affiliated with Nintendo, Game Freak or The Pokémon Company.** This repository holds the sources. The launcher and setup (`LumenRecast.exe`, no game files in it) is built from these sources by `tools/make_release.py`. Download the launcher archive from [Releases](https://github.com/Wohorchik/lumen-recast/releases).
 
 ## The Preview and this source tree
 
-The downloadable Preview, `v0.4.0` (30 December 2026), was built from these sources; `master` may move ahead of it.
+The `master` branch may be ahead of the download. Use the release tag to build the same version.
 
 ## Features
 
@@ -27,7 +27,7 @@ The downloadable Preview, `v0.4.0` (30 December 2026), was built from these sour
 - **Saves.** Several save slots; import from a folder, a ZIP or a single `main` file (JKSV, Checkpoint, Ryujinx, yuzu and Eden layouts) and export to a ZIP. A copy is made before an import and before the first start of a new build. Only one game runs on a save profile at a time ([docs/saves.md](docs/saves.md)).
 - **DLC.** The setup can unpack your own Mega Dimension DLC, for now only from the command line (`--prepare ... --dlc <file>`). Not tested in depth ([docs/installer.md](docs/installer.md)).
 - **Problem reports.** After a crash or a hang, or from the "Сообщить о проблеме" button, the launcher builds a report ZIP on your PC. It sends nothing. Memory dumps are written only if you switch them on.
-- **Updates.** The launcher has a button that checks for, installs and undoes updates ([docs/updater.md](docs/updater.md)). It is not enabled in 0.4.0, which shipped without the public key: there the button only points to the Releases page. Install the next version by hand once; from that version on the button can update.
+- **Updates.** Upgrade manually from 0.3.13 or 0.4.0 using the instructions below. There is no button in 0.3.13. In 0.4.0 it points to Releases. In a version with the public key, select **Check for updates**. If prompted, choose **Reinstall** to rebuild the game. [Details](docs/updater.md).
 
 ## Compatibility
 
@@ -105,9 +105,9 @@ The button names are those of the current sources.
 Saves live in `build\lumen-prepare\profile` inside the Lumen Recast folder (other slots in `build\lumen-prepare\saves`). Unpacking a new version over the old folder keeps them; then open the launcher, press «Reinstall» and pick the game, the update and `prod.keys` again, or the game stays the old build. If you unpack it into a new folder:
 
 1. Install the game in the new version, close the game.
-2. In the launcher's settings, find the save slots. If the list is empty, type a name and press «Новый слот», then «Сделать активным».
-3. Press «Импорт из папки» twice and pick `build\lumen-prepare\profile` of the old folder. Repeat into another slot for each further slot.
-4. Press «Сохранить и назад».
+2. In the launcher's settings, find the save slots. If the list is empty, type a name and press «New slot», then «Make active».
+3. Select the destination slot. Click **Import from folder**, then **Replace: pick a folder** and select the old `build\lumen-prepare\profile`. Use a separate slot for each additional save. For a single `main`, choose **Import from ZIP**, then **Replace: pick a ZIP** and switch the filter to **All files**.
+4. Press **Save and back**.
 
 Do not delete the old folder until you have seen your save in the new one. Before a new build first starts, the launcher also copies the saves to `profile\backups`; these copies are listed under «Копии» and can be restored there.
 
