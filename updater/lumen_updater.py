@@ -348,7 +348,17 @@ class Updater:
         if m:
             return m['version']
         v = self.root / 'VERSION'
-        return v.read_text(encoding='utf-8').strip() if v.is_file() else '0'
+        if not v.is_file():
+            return '0'
+        try:
+            value = v.read_text(encoding='utf-8').strip()
+            version_key(value)
+        except (ValueError, UpdateError):
+            # A damaged install takes the latest release, whatever is left of its VERSION.
+            if self.state().get('status') != 'damaged':
+                raise UpdateError('bad version in VERSION') from None
+            return '0'
+        return value
 
     # -- files that are in use (Windows): rename out of the way, delete later
     def _aside(self, t):

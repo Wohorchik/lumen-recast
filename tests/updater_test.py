@@ -711,6 +711,18 @@ class Tests(unittest.TestCase):
         self.assertEqual(u2.state()['status'], 'damaged')
         self.assertTrue(u2.check()['update_available'])
 
+    def test_unreadable_version(self):
+        u = self.w.updater()
+        for data in (b'', b'broken', b'\xff'):
+            (self.w.root / 'VERSION').write_bytes(data)
+            with self.assertRaisesRegex(lu.UpdateError, 'bad version in VERSION'):
+                u.check()
+        u._write_state(status='damaged')
+        self.assertTrue(u.check()['update_available'])
+        self.assertEqual(u.apply()['status'], 'updated')
+        self.assertEqual(u.current_version(), '0.2.0')
+        self.data_intact()
+
     def test_damaged_state_installs_again(self):
         """An interrupted update whose backup is lost, or an unreadable state file: the same version is offered again."""
         u = self.w.updater()
