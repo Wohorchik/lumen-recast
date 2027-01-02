@@ -58,6 +58,12 @@ int plat_intr_resume(PlatIntr *t, uint64_t to);
 typedef void (*PlatStackFn)(uint32_t tid, const char *name, const uint64_t *pc, int n, void *arg);
 void plat_thread_stacks(PlatStackFn fn, void *arg);
 
+// The lock record for the hang report: which plat_ locks each thread holds and waits for. plat_lock_track turns it on
+// (TOTK_HANG_LOCKS=1), plat_lock_dump writes it line by line. Nothing is recorded on Linux.
+typedef void (*PlatLogFn)(const char *fmt, ...);
+void plat_lock_track(void);
+void plat_lock_dump(PlatLogFn line);
+
 // Fibers: execution contexts with stacks of their own that threads switch between; a fiber may resume on another
 // thread. Each switch keeps the callee-saved registers and the floating-point control state.
 typedef struct PlatFiber PlatFiber;

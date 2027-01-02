@@ -121,6 +121,7 @@ UNUSED(void report_hang, uint64_t ms)
 UNUSED(void report_resume, void)
 
 void plat_thread_stacks(PlatStackFn fn, void *arg) { (void)fn; (void)arg; }
+void plat_lock_dump(PlatLogFn line) { (void)line; }
 int plat_module_of(uintptr_t addr, char *name, size_t cap, uintptr_t *base) {
     (void)addr; (void)name; (void)cap; (void)base;
     return 0;

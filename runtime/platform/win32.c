@@ -500,22 +500,92 @@ void plat_sleep_ms(uint32_t ms) { Sleep(ms); }
 
 // ---- locks and condition variables
 
-void plat_mutex_init(PlatMutex *m) { InitializeSRWLock((PSRWLOCK)m); }
-void plat_mutex_lock(PlatMutex *m) { AcquireSRWLockExclusive((PSRWLOCK)m); }
-int plat_mutex_trylock(PlatMutex *m) { return TryAcquireSRWLockExclusive((PSRWLOCK)m) != 0; }
-void plat_mutex_unlock(PlatMutex *m) { ReleaseSRWLockExclusive((PSRWLOCK)m); }
+#include <stdatomic.h>
 
-void plat_mutex_lock_shared(PlatMutex *m) { AcquireSRWLockShared((PSRWLOCK)m); }
-int plat_mutex_trylock_shared(PlatMutex *m) { return TryAcquireSRWLockShared((PSRWLOCK)m) != 0; }
-void plat_mutex_unlock_shared(PlatMutex *m) { ReleaseSRWLockShared((PSRWLOCK)m); }
+// TOTK_HANG_LOCKS=1: what each thread holds and waits for, for the hang report. Only the plat_ locks are seen.
+static int track;
+static _Atomic unsigned used, overflow;
+typedef struct {
+    _Atomic unsigned tid;
+    _Atomic uintptr_t waiting, held[32];
+} LockRow;
+static LockRow rows[2048];
+static __thread LockRow *row;
+void plat_lock_track(void) { track = 1; }
+static void pending_lock(void *p) {
+    if (!track) return;
+    if (!row) {
+        unsigned i = atomic_fetch_add(&used, 1);
+        if (i >= 2048) { overflow = 1; return; }
+        row = rows + i;
+        row->tid = GetCurrentThreadId();
+    }
+    row->waiting = (uintptr_t)p;
+}
+static void acquired_lock(void *p, int shared) {
+    if (!row) return;
+    row->waiting = 0;
+    for (int i = 0; i < 32; i++) if (!row->held[i]) {
+        row->held[i] = (uintptr_t)p | shared;
+        return;
+    }
+    overflow = 1;
+}
+static void drop_lock(void *p) {
+    if (!row) return;
+    for (int i = 0; i < 32; i++) if ((row->held[i] & ~(uintptr_t)1) == (uintptr_t)p) {
+        row->held[i] = 0;
+        return;
+    }
+}
+void plat_lock_dump(PlatLogFn logline) {
+    if (!track) return;
+    unsigned n = used;
+    logline("hang locks: rows=%u overflow=%u", n, (unsigned)overflow);
+    for (unsigned i = 0; i < n && i < 2048; i++) {
+        LockRow *r = rows + i;
+        uintptr_t p = r->waiting;
+        if (p) logline("host-tid %u waiting mutex/cv %p", (unsigned)r->tid, (void *)p);
+        for (int j = 0; j < 32; j++) {
+            p = r->held[j];
+            if (p) logline("host-tid %u holds %s %p", (unsigned)r->tid, p & 1 ? "shared" : "exclusive",
+                           (void *)(p & ~(uintptr_t)1));
+        }
+    }
+}
+void plat_mutex_init(PlatMutex *m) { InitializeSRWLock((PSRWLOCK)m); }
+void plat_mutex_lock(PlatMutex *m) { pending_lock(m); AcquireSRWLockExclusive((PSRWLOCK)m); acquired_lock(m, 0); }
+int plat_mutex_trylock(PlatMutex *m) {
+    int ok = TryAcquireSRWLockExclusive((PSRWLOCK)m) != 0;
+    if (ok) pending_lock(m), acquired_lock(m, 0);
+    return ok;
+}
+void plat_mutex_unlock(PlatMutex *m) { drop_lock(m); ReleaseSRWLockExclusive((PSRWLOCK)m); }
+
+void plat_mutex_lock_shared(PlatMutex *m) { pending_lock(m); AcquireSRWLockShared((PSRWLOCK)m); acquired_lock(m, 1); }
+int plat_mutex_trylock_shared(PlatMutex *m) {
+    int ok = TryAcquireSRWLockShared((PSRWLOCK)m) != 0;
+    if (ok) pending_lock(m), acquired_lock(m, 1);
+    return ok;
+}
+void plat_mutex_unlock_shared(PlatMutex *m) { drop_lock(m); ReleaseSRWLockShared((PSRWLOCK)m); }
 
 void plat_cond_init(PlatCond *c) { InitializeConditionVariable((PCONDITION_VARIABLE)c); }
-void plat_cond_wait(PlatCond *c, PlatMutex *m) { SleepConditionVariableSRW((PCONDITION_VARIABLE)c, (PSRWLOCK)m, INFINITE, 0); }
+void plat_cond_wait(PlatCond *c, PlatMutex *m) {
+    drop_lock(m);
+    pending_lock(c);
+    SleepConditionVariableSRW((PCONDITION_VARIABLE)c, (PSRWLOCK)m, INFINITE, 0);
+    acquired_lock(m, 0);
+}
 
 int plat_cond_wait_ns(PlatCond *c, PlatMutex *m, uint64_t ns) {
     uint64_t ms = (ns + 999999) / 1000000;
     DWORD to = ms >= INFINITE ? INFINITE - 1 : (DWORD)ms;
-    return SleepConditionVariableSRW((PCONDITION_VARIABLE)c, (PSRWLOCK)m, to, 0) ? 1 : GetLastError() != ERROR_TIMEOUT;
+    drop_lock(m);
+    pending_lock(c);
+    int ok = SleepConditionVariableSRW((PCONDITION_VARIABLE)c, (PSRWLOCK)m, to, 0) ? 1 : GetLastError() != ERROR_TIMEOUT;
+    acquired_lock(m, 0);
+    return ok;
 }
 
 void plat_cond_signal(PlatCond *c) { WakeConditionVariable((PCONDITION_VARIABLE)c); }
