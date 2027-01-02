@@ -1175,7 +1175,13 @@ void plat_test_foreign_fault(void) {
 static int g_no_console;
 static DWORD child_flags(void) { return g_no_console ? CREATE_NO_WINDOW : 0; }
 
+#define STARTED_BY_PLAYER "TOTK_STARTED_BY_PLAYER"   // set for a restarted process, which has no console to close
+static int double_click;
+int plat_double_click(void) { return double_click; }
+
 void plat_console_policy(void) {
+    char v[4];
+    double_click = __argc < 2 && plat_getenv(STARTED_BY_PLAYER, v, sizeof v);
     const char *keep = getenv("LUMEN_CONSOLE");
     if (!keep) keep = getenv("TOTK_CONSOLE");
     if (keep && *keep && *keep != '0') return;
@@ -1187,6 +1193,7 @@ void plat_console_policy(void) {
     if (GetConsoleProcessList(owners, 2) == 1) {   // this process alone owns the window: close it
         FreeConsole();
         g_no_console = 1;
+        if (__argc < 2) double_click = 1, plat_setenv(STARTED_BY_PLAYER, "1");   // a test run or a tool has arguments
     }
 }
 

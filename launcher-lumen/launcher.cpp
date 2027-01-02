@@ -2073,9 +2073,9 @@ static void slots_block(float s) {
         }
         else if (!st.remove(pick->id, name, stamp_now())) slot_say(st.last_error(), true);
         else {
+            g_adopt_off |= adopted;   // before the list is looked at again: an empty one takes the profile back
             slot_store_save();
             g_slot_pick.clear();
-            g_adopt_off |= adopted;
             if (adopted) slot_say(tr("Слот убран из списка. Его сохранение осталось в папке profile; вернуть слот можно кнопкой под списком.",
                 "Slot taken off the list. Its save stays in the “profile” folder; the button under the list puts the slot back."), false);
             else if (forget_profile_dir(pi, shown, saved)) slot_say(tr("Слот удалён (папка в _deleted).",

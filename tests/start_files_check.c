@@ -22,10 +22,17 @@ static uint8_t *shim_read(const char *path, uint64_t *size) {
 }
 #define plat_sleep_ms shim_sleep_ms
 #define plat_file_read shim_read
+static int double_click, box;   // a start without any output, and its message box
+static int shim_double_click(void) { return double_click; }
+static void shim_message(const char *title, const char *text) { (void)title, box += text && *text; }
+#define plat_double_click shim_double_click
+#define plat_message shim_message
 #include "../runtime/cfg.c"
 #include "../runtime/playtime.c"
 #undef plat_sleep_ms
 #undef plat_file_read
+#undef plat_double_click
+#undef plat_message
 #include "../runtime/dispatch.h"
 #include "../runtime/ov_gift.h"
 
@@ -38,12 +45,13 @@ void rt_log(const char *f, ...) {
     vsnprintf(logged + n, sizeof logged - n, f, a);
     va_end(a);
 }
+const char *menu_text(UiTextId id) { return id == UI_MENU_INI_BUSY ? "busy" : ""; }
 _Noreturn void rt_fatal(const char *f, ...) {
     va_list a;
     va_start(a, f);
     vprintf(f, a);
     va_end(a);
-    _exit(3);
+    _exit(3 + box);
 }
 const int rt_game_version = 202;
 static RtConfig config = {.profile = "."};
@@ -93,6 +101,14 @@ static void ini_held_for_good(void) {
     int status;
     waitpid(pid, &status, 0);
     CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 3, " <- lumen.ini held for good: no start with another save");
+    fflush(stdout);
+    if (!(pid = fork())) {
+        double_click = 1;
+        cfg_init();
+        _exit(0);
+    }
+    waitpid(pid, &status, 0);
+    CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 4, " <- the same after a double click: a message box says it");
 }
 static void ini_missing(void) {
     ini(NULL);
@@ -117,6 +133,7 @@ static void long_variable(void) {
 }
 static void gift_on(void) {
     ini("mystery_gift = 1\ndevice_profile = deck\n");
+    cfg_get("TOTK_TEX_HEAP_EXTRA_MB");   // mem_init reads it before cfg_init
     cfg_init();
     if (gift_init) gift_init();   // rt_boot
     CHECK(za_gift_on() && wraps == 1, "mystery_gift = 1 in lumen.ini: on %d, login hooks %d", za_gift_on(), wraps);

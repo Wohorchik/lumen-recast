@@ -24,6 +24,7 @@ enum Kind {
     GAME_FILES,
     SAVE_ACCESS,
     MISSING_DLL,
+    FILE_BUSY,
 };
 
 struct Ending {
@@ -64,12 +65,17 @@ inline bool gpu_driver(const std::string &module) {
     return false;
 }
 
+// lumen.ini (cfg.c) or a mod's file (romfs.c) that another program has open: nothing is damaged.
+inline bool file_busy(const std::string &fatal) {
+    return has(fatal, "another program may hold it") && !has(fatal, "fs: ");
+}
+
 inline Kind classify(const Ending &e) {
     if (!e.has_status) {
         // No status: the game never got as far as writing one, or reports were off.
         if (e.exit_code == 0) return NONE;
         if (e.exit_code == 0xC0000135ul || e.exit_code == 0xC0000139ul) return MISSING_DLL;   // DLL or entry point
-        return INTERNAL;
+        return file_busy(e.fatal_line) ? FILE_BUSY : INTERNAL;   // lumen.ini is read before the status is made
     }
     if (e.state == "exited") return NONE;
     if (e.state == "hang") return HANG;
@@ -79,6 +85,7 @@ inline Kind classify(const Ending &e) {
     if (e.state == "device_lost" || e.category == "DEVICE_LOST") return DEVICE_LOST;
     // The save messages first: they speak of commits and folders, which are not memory.
     if (has(line, "fs: ") && (has(line, "save") || has(line, "cannot create directory"))) return SAVE_ACCESS;
+    if (file_busy(line)) return FILE_BUSY;
     if (has(line, "loader: cannot read") || has(line, "has sha-256") || has(line, "is not an nso") ||
         has(line, "data is corrupt") || has(line, "romfs") || has(line, "generated c and game files differ"))
         return GAME_FILES;
@@ -140,6 +147,11 @@ inline Text text(Kind k) {
                 tr("Windows не нашла нужную библиотеку рядом с игрой. Проверьте, не удалил ли её антивирус, и "
                 "установите игру заново. Сохранения останутся.",
                 "Windows did not find a needed library next to the game. Check whether your antivirus removed it and install the game again. Your saves are kept.")};
+    case FILE_BUSY:
+        return {tr("Файл занят другой программой", "Another program is using a file"),
+                tr("Игра не смогла открыть файл настроек или мода: его держит антивирус, синхронизация папок или редактор. "
+                "Закройте эту программу и запустите игру снова. Переустанавливать игру не нужно.",
+                "The game could not open its settings file or a mod's file: an antivirus, a sync program or an editor is holding it. Close that program and start the game again. There is no need to reinstall the game.")};
     case INTERNAL:
     case NONE:
         break;

@@ -773,6 +773,80 @@ class Tests(unittest.TestCase):
         self.assertGreater(u.apply()['removed'], 0)
         self.assertFalse((self.w.root / 'tools/a.py').exists())
 
+    def damaged(self, t, first):
+        """0.3.0 half installed, over 0.2.0 made by the button or (first) by hand, and its backup lost."""
+        w = World(t)
+        old = {'VERSION': '0.2.0', 'a.txt': 'a2', 'b.txt': 'b2'}
+        if first:
+            for n, d in old.items():
+                (w.root / n).write_text(d)
+        else:
+            w.publish('0.2.0', old)
+            w.updater().apply()
+        w.publish('0.3.0', {'VERSION': '0.3.0', 'a.txt': 'a3', 'b.txt': 'b3'})
+        u = w.updater()
+        self.interrupt(u, 1)
+        with self.assertRaises(KeyboardInterrupt):
+            u.apply()
+        self.assertEqual([(w.root / n).read_text() for n in ('VERSION', 'a.txt', 'b.txt')], ['0.3.0', 'a2', 'b2'])
+        shutil.rmtree(u.dir / u.state()['backup'])
+        self.assertTrue(w.updater().check()['update_available'])
+        return w
+
+    def test_failed_repair_is_offered_again(self):
+        def cut(u):
+            self.interrupt(u, 1)
+            with self.assertRaises(KeyboardInterrupt):
+                u.apply()
+
+        def cut_and_go_back(u):
+            cut(u)
+            del u._put
+            self.assertEqual(u.rollback()['status'], 'rolled-back')
+
+        def fail(u):
+            put = u._put
+
+            def full(src, t):
+                if src.parent.name == 'files' and src.parent.parent.name == 'staging' and t.name == 'b.txt':
+                    raise OSError(errno.ENOSPC, 'No space left on device')
+                put(src, t)
+            u._put = full
+            with self.assertRaisesRegex(lu.UpdateError, 'previous version restored'):
+                u.apply()
+
+        def fail_at_version(u):   # cut before VERSION, which is still that of the update cut first
+            self.interrupt(u, 0)
+            with self.assertRaises(KeyboardInterrupt):
+                u.apply()
+
+        for first in (False, True):
+            for to in ('0.3.0', '0.4.0'):
+                for how in (cut, cut_and_go_back, fail, fail_at_version):
+                    with self.subTest(how.__name__, first=first, to=to), tempfile.TemporaryDirectory() as t:
+                        w = self.damaged(t, first)
+                        new = {'VERSION': to, 'a.txt': 'a' + to, 'b.txt': 'b' + to}
+                        w.publish(to, new)
+                        how(w.updater())
+                        u = w.updater()
+                        self.assertTrue(u.check()['update_available'])
+                        self.assertEqual(u.state()['status'], 'damaged')
+                        self.assertEqual(u.apply()['status'], 'updated')
+                        self.assertEqual({n: (w.root / n).read_text() for n in new}, new)
+                        self.assertFalse(u.check()['update_available'])
+
+    def test_repair_is_not_undone(self):
+        """Its backup holds the damaged files."""
+        with tempfile.TemporaryDirectory() as t:
+            w = self.damaged(t, False)
+            u = w.updater()
+            u.apply()
+            self.assertEqual((u.state()['from_version'], u.state()['to_version']), ('0.3.0', '0.3.0'))
+            with self.assertRaisesRegex(lu.UpdateError, 'nothing to roll back: the last update repaired'):
+                u.rollback()
+            self.assertEqual((w.root / 'b.txt').read_text(), 'b3')
+            self.assertFalse(u.check()['update_available'])
+
     def test_damaged_version_file_keeps_the_manifest(self):
         u = self.w.updater()
         u.apply()

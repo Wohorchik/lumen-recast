@@ -17,6 +17,7 @@
 #include "cfg.h"
 #include "host.h"
 #include "platform/platform.h"
+#include "ui_text.h"
 
 #define PREFIX "TOTK_"
 #define PREFIX_LEN 5
@@ -787,7 +788,9 @@ static void load_ini(void) {
             return;
         }
         if (i == LOAD_TRIES) {
-            // the default settings also mean another save: profile_dir names the player's slot
+            // The default settings also mean another save: profile_dir names the player's slot. There is no log file and
+            // no status for the launcher yet: it takes the line below from the output, a double click shows nothing.
+            if (plat_double_click()) plat_message("Lumen Recast", menu_text(UI_MENU_INI_BUSY));
             rt_fatal("cfg: cannot read the settings file %s: another program may hold it (close that and start the game "
                      "again)", ini_path);
         }
@@ -835,6 +838,7 @@ static void alias_env(void) {
 void cfg_init(void) {
     alias_env();
     load_ini();
+    __atomic_store_n(&profile, -1, __ATOMIC_RELEASE);   // memory.c asked for a setting before: decided without lumen.ini
     if (!profile_of()) screen_default();
     if (profile_of())
         rt_log("cfg: device profile Steam Deck: defaults for the keys lumen.ini does not set (TOTK_DEVICE_PROFILE=desktop "

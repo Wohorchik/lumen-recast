@@ -301,7 +301,7 @@ using Run = std::function<void(const Api &, string &log)>;
 // Given for a scenario where Rust answers differently on purpose: is this the difference that was meant?
 using Expect = std::function<bool(const string &old_log, const string &new_log)>;
 
-// must: not to differ at all is wrong too.
+// must: expect has to hold when the two agree too.
 static void both(const Scene &scene, const Run &run, const Expect &expect = nullptr, bool must = false) {
     if (met++ % shares != share) return;
     string log[2];
@@ -320,7 +320,7 @@ static void both(const Scene &scene, const Run &run, const Expect &expect = null
     }
     compared++;
     if (log[0] == log[1] && !must) return;
-    if (log[0] != log[1] && expect && expect(log[0], log[1])) {
+    if ((must || log[0] != log[1]) && expect && expect(log[0], log[1])) {
         expected++;
         return;
     }
@@ -709,10 +709,24 @@ static void blocked_part() {
             const Held h(at(dir + "/main"), 0);
             install(api, log, 0, at("new"));
         });
-        // Only the old code goes on without the manifest and its hashes.
+        // A good source, but nobody can read its manifest: both refuse (#59), it would go in without its hashes checked.
+        const string data = good(1);
+        const Scene source = {
+            file("s/manifest.json",
+                 "{\"format\": \"LumenSave\", \"version\": 2, \"title_id\": \"0100F43008C44000\", \"game_version\": \"2.0.2\", "
+                 "\"entries\": [{\"path\": \"save/main\", \"size\": " + std::to_string(data.size()) + ", \"sha256\": \"" +
+                     old_sha256_hex((const unsigned char *)data.data(), data.size()) + "\"}]}"),
+            file("s/save/main", data)};
+        where = "manifest.json, read by nobody else";
+        both(source, [&](const Api &api, string &log) {
+            SaveSource out;
+            string err;
+            const bool ok = api.resolve(at("s"), at("tmp"), &out, &err);
+            log += step("resolve", ok, err);
+        }, [](const string &o, const string &n) { return o == n && n.find("resolve: ok") != string::npos; }, true);
         where = "another program has manifest.json for itself";
         both(
-            {file("s/manifest.json", "{\"format\": \"LumenSave\"}"), file("s/save/main", good(1))},
+            source,
             [&](const Api &api, string &log) {
                 const Held h(at("s/manifest.json"), 0);
                 SaveSource out;
@@ -720,10 +734,7 @@ static void blocked_part() {
                 const bool ok = api.resolve(at("s"), at("tmp"), &out, &err);
                 log += step("resolve", ok, err);
             },
-            [](const string &o, const string &n) {
-                return o.find("resolve: ok") != string::npos && n.find("resolve: no") != string::npos;
-            },
-            true);
+            [](const string &o, const string &n) { return o == n && n.find("resolve: no") != string::npos; }, true);
 #endif
     }
 }

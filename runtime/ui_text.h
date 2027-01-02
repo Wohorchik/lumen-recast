@@ -25,6 +25,7 @@ typedef enum {
     UI_MENU_SAVE_FAILED,
     UI_MENU_GAME_SAVE_FAILED,   // over the game while a save Commit could not be written (fs_save_failed)
     UI_MENU_PROFILE_BUSY,       // message box at start: another copy of the game or the launcher holds the saves (main.c)
+    UI_MENU_INI_BUSY,           // message box at start: another program holds lumen.ini (cfg.c)
     UI_MENU_VERSION,          // "Lumen Recast %s, game %s": the port version and the game update, beside the title
 
     // Screen
